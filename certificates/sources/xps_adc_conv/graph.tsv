@@ -1,0 +1,37 @@
+catalog	xps_library/ADCs/conv
+parameter	bit_width	8
+node	258:259:260	In1	Inport
+node	258:259:261	Concat	hdlBasic/Concat
+setting	258:259:261	num_inputs	2
+node	258:259:262	Inverter	hdlBasic/Inverter
+setting	258:259:262	en	off
+setting	258:259:262	latency	0
+node	258:259:263	Reinterpret	hdlBasic/Reinterpret
+setting	258:259:263	force_arith_type	on
+setting	258:259:263	arith_type	Signed  (2's comp)
+setting	258:259:263	force_bin_pt	on
+setting	258:259:263	bin_pt	bit_width-1
+node	258:259:264	Slice	hdlBasic/Slice
+setting	258:259:264	nbits	1
+setting	258:259:264	boolean_output	off
+setting	258:259:264	mode	Upper Bit Location + Width
+setting	258:259:264	bit1	0
+setting	258:259:264	base1	MSB of Input
+setting	258:259:264	bit0	0
+setting	258:259:264	base0	LSB of Input
+node	258:259:265	Slice1	hdlBasic/Slice
+setting	258:259:265	nbits	bit_width-1
+setting	258:259:265	boolean_output	off
+setting	258:259:265	mode	Lower Bit Location + Width
+setting	258:259:265	bit1	0
+setting	258:259:265	base1	MSB of Input
+setting	258:259:265	bit0	0
+setting	258:259:265	base0	LSB of Input
+node	258:259:266	Out1	Outport
+wire	258:259:260#out:1	258:259:264#in:1
+wire	258:259:260#out:1	258:259:265#in:1
+wire	258:259:261#out:1	258:259:263#in:1
+wire	258:259:262#out:1	258:259:261#in:1
+wire	258:259:263#out:1	258:259:266#in:1
+wire	258:259:264#out:1	258:259:262#in:1
+wire	258:259:265#out:1	258:259:261#in:2

@@ -1,0 +1,2 @@
+  memory_initialization_radix = 16;
+  memory_initialization_vector = B, 35, B7, 1C4, 35B, 538, 6E2, 7DE, 0, 0, 0, 0, 0, 0, 0, 0;

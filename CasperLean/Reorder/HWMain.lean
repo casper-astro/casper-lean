@@ -1,0 +1,50 @@
+import CasperLean.Reorder.Emit
+
+/-! Axiom audit of the cycle-accurate theorems (phase 2). -/
+
+#print axioms Reorder.HW.spram_fan
+#print axioms Reorder.HW.mem_lane
+#print axioms Reorder.HW.msb_testBit
+#print axioms Reorder.HW.Cfg.mapSrc_eq
+#print axioms Reorder.HW.Cfg.src_window
+#print axioms Reorder.HW.Cfg.cmem_eq
+#print axioms Reorder.HW.Cfg.mapMux_cmem
+#print axioms Reorder.HW.Cfg.ip_refines
+#print axioms Reorder.HW.Cfg.ip_C3_patched
+#print axioms Reorder.HW.Cfg.ip_C3_stock
+#print axioms Reorder.HW.Cfg.hazard
+#print axioms Reorder.HW.Cfg.inplace_domain
+#print axioms Reorder.HW.Cfg.ctr2_eq
+#print axioms Reorder.HW.Cfg.o2_refines
+#print axioms Reorder.HW.Cfg.o2_C3_patched
+#print axioms Reorder.HW.Cfg.o2_C3_stock
+#print axioms Reorder.db_C3
+#print axioms Reorder.stock_eq_patched_db
+#print axioms Reorder.stock_db_C3_on_legal
+#print axioms Reorder.HW.Cfg.db_refines
+#print axioms Reorder.HW.Cfg.db_hw_correct
+#print axioms Reorder.HW.Cfg.db_C3_patched
+#print axioms Reorder.HW.Cfg.db_C3_stock
+#print axioms Reorder.HW.Cfg.sw_correct
+#print axioms Reorder.HW.Cfg.sw_stable
+#print axioms Reorder.HW.Cfg.o1_delay
+#print axioms Reorder.HW.Cfg.o1_C3
+#print axioms Reorder.HW.Cfg.o1_variant
+#print axioms Reorder.HW.Cfg.syncOut_iff
+#print axioms Reorder.HW.Cfg.marker_exists_iff
+#print axioms Reorder.HW.Cfg.marker_contiguous
+#print axioms Reorder.HW.Cfg.no_marker_after_sync
+#print axioms Reorder.HW.Cfg.no_marker_before_first
+#print axioms Reorder.HW.Cfg.marker_end
+#print axioms Reorder.HW.Cfg.C3_3
+#print axioms Reorder.HW.Cfg.C3_3c
+#print axioms Reorder.HW.Cfg.syncOut_variant
+#print axioms Reorder.HW.Cfg.reorder_C3_patched
+#print axioms Reorder.HW.Cfg.reorder_C3_stock
+#print axioms Reorder.HW.Cfg.T1
+#print axioms Reorder.HW.Cfg.valid_eq
+#print axioms Reorder.HW.Cfg.genCm0_ne
+#print axioms Reorder.Emit.cm0Sat_eq
+#print axioms Reorder.Emit.lat_ipD
+#print axioms Reorder.Emit.lat_dbD
+#print axioms Reorder.Emit.lat_K

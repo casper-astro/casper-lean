@@ -1,0 +1,150 @@
+{
+  "schema": "casper.xps-adc-of1.source-graph.v1",
+  "catalog_entry": "xps_library/ADCs/of1",
+  "node_order": [
+    "258:325:326",
+    "258:325:327",
+    "258:325:328",
+    "258:325:329",
+    "258:325:330",
+    "258:325:331",
+    "258:325:332",
+    "258:325:333",
+    "258:325:334"
+  ],
+  "nodes": [
+    {
+      "sid": "258:325:326",
+      "name": "s0",
+      "kind": "Inport",
+      "parameters": {}
+    },
+    {
+      "sid": "258:325:327",
+      "name": "s1",
+      "kind": "Inport",
+      "parameters": {
+        "Port": "2"
+      }
+    },
+    {
+      "sid": "258:325:328",
+      "name": "Compare\nTo Constant1",
+      "kind": "Reference",
+      "parameters": {
+        "SourceBlock": "simulink/Logic and Bit\nOperations/Compare\nTo Constant",
+        "SourceType": "Compare To Constant",
+        "relop": ">",
+        "const": "2^n_adc_bits-1",
+        "OutDataTypeStr": "boolean",
+        "ZeroCross": "off"
+      }
+    },
+    {
+      "sid": "258:325:329",
+      "name": "Compare\nTo Constant2",
+      "kind": "Reference",
+      "parameters": {
+        "SourceBlock": "simulink/Logic and Bit\nOperations/Compare\nTo Constant",
+        "SourceType": "Compare To Constant",
+        "relop": ">",
+        "const": "2^n_adc_bits-1",
+        "OutDataTypeStr": "boolean",
+        "ZeroCross": "off"
+      }
+    },
+    {
+      "sid": "258:325:330",
+      "name": "Compare\nTo Constant6",
+      "kind": "Reference",
+      "parameters": {
+        "SourceBlock": "simulink/Logic and Bit\nOperations/Compare\nTo Constant",
+        "SourceType": "Compare To Constant",
+        "relop": "<",
+        "const": "0",
+        "OutDataTypeStr": "boolean",
+        "ZeroCross": "off"
+      }
+    },
+    {
+      "sid": "258:325:331",
+      "name": "Compare\nTo Constant7",
+      "kind": "Reference",
+      "parameters": {
+        "SourceBlock": "simulink/Logic and Bit\nOperations/Compare\nTo Constant",
+        "SourceType": "Compare To Constant",
+        "relop": "<",
+        "const": "0",
+        "OutDataTypeStr": "boolean",
+        "ZeroCross": "off"
+      }
+    },
+    {
+      "sid": "258:325:332",
+      "name": "Gain",
+      "kind": "Gain",
+      "parameters": {
+        "Gain": "2^(bit_num)"
+      }
+    },
+    {
+      "sid": "258:325:333",
+      "name": "Logical\nOperator1",
+      "kind": "Logic",
+      "parameters": {
+        "Operator": "OR",
+        "Inputs": "4",
+        "AllPortsSameDT": "off",
+        "OutDataTypeStr": "boolean"
+      }
+    },
+    {
+      "sid": "258:325:334",
+      "name": "of",
+      "kind": "Outport",
+      "parameters": {}
+    }
+  ],
+  "edges": [
+    [
+      "258:325:326#out:1",
+      "258:325:328#in:1"
+    ],
+    [
+      "258:325:326#out:1",
+      "258:325:330#in:1"
+    ],
+    [
+      "258:325:327#out:1",
+      "258:325:329#in:1"
+    ],
+    [
+      "258:325:327#out:1",
+      "258:325:331#in:1"
+    ],
+    [
+      "258:325:328#out:1",
+      "258:325:333#in:2"
+    ],
+    [
+      "258:325:329#out:1",
+      "258:325:333#in:4"
+    ],
+    [
+      "258:325:330#out:1",
+      "258:325:333#in:1"
+    ],
+    [
+      "258:325:331#out:1",
+      "258:325:333#in:3"
+    ],
+    [
+      "258:325:332#out:1",
+      "258:325:334#in:1"
+    ],
+    [
+      "258:325:333#out:1",
+      "258:325:332#in:1"
+    ]
+  ]
+}

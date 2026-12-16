@@ -1,0 +1,277 @@
+{
+  "schema": "casper.of1.source-graph.v1",
+  "catalog_entry": "casper_library_misc/of1",
+  "node_order": [
+    "87",
+    "88",
+    "89",
+    "90",
+    "91",
+    "92",
+    "93",
+    "94",
+    "95"
+  ],
+  "nodes": [
+    {
+      "sid": "87",
+      "name": "s0",
+      "kind": "Inport",
+      "parameters": {}
+    },
+    {
+      "sid": "88",
+      "name": "s1",
+      "kind": "Inport",
+      "parameters": {
+        "Port": "2"
+      }
+    },
+    {
+      "sid": "89",
+      "name": "Compare\nTo Constant1",
+      "kind": "Reference",
+      "parameters": {
+        "Ports": "[1, 1]",
+        "SourceBlock": "simulink/Logic and Bit\nOperations/Compare\nTo Constant",
+        "SourceType": "Compare To Constant",
+        "SourceProductBaseCode": "SL",
+        "relop": ">",
+        "const": "2^n_adc_bits-1",
+        "OutDataTypeStr": "boolean",
+        "ZeroCross": "off"
+      }
+    },
+    {
+      "sid": "90",
+      "name": "Compare\nTo Constant2",
+      "kind": "Reference",
+      "parameters": {
+        "Ports": "[1, 1]",
+        "SourceBlock": "simulink/Logic and Bit\nOperations/Compare\nTo Constant",
+        "SourceType": "Compare To Constant",
+        "SourceProductBaseCode": "SL",
+        "relop": ">",
+        "const": "2^n_adc_bits-1",
+        "OutDataTypeStr": "boolean",
+        "ZeroCross": "off"
+      }
+    },
+    {
+      "sid": "91",
+      "name": "Compare\nTo Constant6",
+      "kind": "Reference",
+      "parameters": {
+        "Ports": "[1, 1]",
+        "SourceBlock": "simulink/Logic and Bit\nOperations/Compare\nTo Constant",
+        "SourceType": "Compare To Constant",
+        "SourceProductBaseCode": "SL",
+        "relop": "<",
+        "const": "0",
+        "OutDataTypeStr": "boolean",
+        "ZeroCross": "off"
+      }
+    },
+    {
+      "sid": "92",
+      "name": "Compare\nTo Constant7",
+      "kind": "Reference",
+      "parameters": {
+        "Ports": "[1, 1]",
+        "SourceBlock": "simulink/Logic and Bit\nOperations/Compare\nTo Constant",
+        "SourceType": "Compare To Constant",
+        "SourceProductBaseCode": "SL",
+        "relop": "<",
+        "const": "0",
+        "OutDataTypeStr": "boolean",
+        "ZeroCross": "off"
+      }
+    },
+    {
+      "sid": "93",
+      "name": "Gain",
+      "kind": "Gain",
+      "parameters": {
+        "Gain": "2^(bit_num)"
+      }
+    },
+    {
+      "sid": "94",
+      "name": "Logical\nOperator1",
+      "kind": "Logic",
+      "parameters": {
+        "Ports": "[4, 1]",
+        "Operator": "OR",
+        "Inputs": "4",
+        "AllPortsSameDT": "off",
+        "OutDataTypeStr": "boolean"
+      }
+    },
+    {
+      "sid": "95",
+      "name": "of",
+      "kind": "Outport",
+      "parameters": {
+        "VectorParamsAs1DForOutWhenUnconnected": "off"
+      }
+    }
+  ],
+  "edges": [
+    [
+      "87#out:1",
+      "89#in:1"
+    ],
+    [
+      "87#out:1",
+      "91#in:1"
+    ],
+    [
+      "88#out:1",
+      "90#in:1"
+    ],
+    [
+      "88#out:1",
+      "92#in:1"
+    ],
+    [
+      "89#out:1",
+      "94#in:2"
+    ],
+    [
+      "90#out:1",
+      "94#in:4"
+    ],
+    [
+      "91#out:1",
+      "94#in:1"
+    ],
+    [
+      "92#out:1",
+      "94#in:3"
+    ],
+    [
+      "93#out:1",
+      "95#in:1"
+    ],
+    [
+      "94#out:1",
+      "93#in:1"
+    ]
+  ],
+  "block_defaults": {
+    "Gain": {
+      "Gain": "1",
+      "Multiplication": "Element-wise(K.*u)",
+      "ParamMin": "[]",
+      "ParamMax": "[]",
+      "ParamDataTypeStr": "Inherit: Inherit via internal rule",
+      "OutMin": "[]",
+      "OutMax": "[]",
+      "OutDataTypeStr": "Inherit: Inherit via internal rule",
+      "LockScale": "off",
+      "RndMeth": "Floor",
+      "SaturateOnIntegerOverflow": "off",
+      "SampleTime": "-1"
+    },
+    "Inport": {
+      "Port": "1",
+      "IconDisplay": "Port number",
+      "OutputFunctionCall": "off",
+      "OutMin": "[]",
+      "OutMax": "[]",
+      "OutDataTypeStr": "Inherit: auto",
+      "LockScale": "off",
+      "BusOutputAsStruct": "off",
+      "Unit": "inherit",
+      "PortDimensions": "-1",
+      "VarSizeSig": "Inherit",
+      "SampleTime": "-1",
+      "SignalType": "auto",
+      "SamplingMode": "auto",
+      "LatchByDelayingOutsideSignal": "off",
+      "LatchInputForFeedbackSignals": "off",
+      "Interpolate": "on"
+    },
+    "Logic": {
+      "Operator": "AND",
+      "Inputs": "2",
+      "IconShape": "rectangular",
+      "AllPortsSameDT": "on",
+      "OutDataTypeStr": "Inherit: Logical (see Configuration Parameters: Optimization)",
+      "SampleTime": "-1"
+    },
+    "Outport": {
+      "Port": "1",
+      "IconDisplay": "Port number",
+      "OutputFunctionCall": "off",
+      "OutMin": "[]",
+      "OutMax": "[]",
+      "OutDataTypeStr": "Inherit: auto",
+      "LockScale": "off",
+      "BusOutputAsStruct": "off",
+      "Unit": "inherit",
+      "PortDimensions": "-1",
+      "VarSizeSig": "Inherit",
+      "SampleTime": "-1",
+      "SignalType": "auto",
+      "SamplingMode": "auto",
+      "EnsureOutportIsVirtual": "off",
+      "SourceOfInitialOutputValue": "Dialog",
+      "OutputWhenDisabled": "held",
+      "InitialOutput": "[]",
+      "MustResolveToSignalObject": "off",
+      "OutputWhenUnConnected": "off",
+      "OutputWhenUnconnectedValue": "0",
+      "VectorParamsAs1DForOutWhenUnconnected": "on"
+    },
+    "SubSystem": {
+      "ShowPortLabels": "FromPortIcon",
+      "Permissions": "ReadWrite",
+      "PermitHierarchicalResolution": "All",
+      "TreatAsAtomicUnit": "off",
+      "MinAlgLoopOccurrences": "off",
+      "ScheduleAs": "Sample time",
+      "SystemSampleTime": "-1",
+      "RTWSystemCode": "Auto",
+      "RTWFcnNameOpts": "Auto",
+      "RTWFileNameOpts": "Auto",
+      "FunctionInterfaceSpec": "void_void",
+      "FunctionWithSeparateData": "off",
+      "MatchGraphicalInterface": "off",
+      "RTWMemSecFuncInitTerm": "Inherit from model",
+      "RTWMemSecFuncExecute": "Inherit from model",
+      "RTWMemSecDataConstants": "Inherit from model",
+      "RTWMemSecDataInternal": "Inherit from model",
+      "RTWMemSecDataParameters": "Inherit from model",
+      "SimViewingDevice": "off",
+      "DataTypeOverride": "UseLocalSettings",
+      "DataTypeOverrideAppliesTo": "AllNumericTypes",
+      "MinMaxOverflowLogging": "UseLocalSettings",
+      "Opaque": "off",
+      "MaskHideContents": "off",
+      "SFBlockType": "NONE",
+      "Variant": "off",
+      "VariantControlMode": "expression",
+      "VariantActivationTime": "update diagram",
+      "AllowZeroVariantControls": "off",
+      "PropagateVariantConditions": "off",
+      "TreatAsGroupedWhenPropagatingVariantConditions": "on",
+      "ContentPreviewEnabled": "off",
+      "IsWebBlock": "off",
+      "IsInjectorSS": "off",
+      "Latency": "0",
+      "AutoFrameSizeCalculation": "off",
+      "IsWebBlockPanel": "off"
+    }
+  },
+  "mask_parameter_defaults": {
+    "Evaluate": "on",
+    "Tunable": "on",
+    "NeverSave": "off",
+    "Internal": "off",
+    "ReadOnly": "off",
+    "Enabled": "on",
+    "Visible": "on",
+    "ToolTip": "on"
+  }
+}

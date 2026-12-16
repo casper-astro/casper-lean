@@ -1,0 +1,1561 @@
+import CasperLean.Core.Bits
+import CasperLean.Core.BusAlgebra
+import CasperLean.Core.ComplexBits
+import CasperLean.Core.Fixed
+import CasperLean.Core.FixedProofs
+import CasperLean.Core.Netlist
+import CasperLean.Core.ArithmeticProofs
+import CasperLean.Core.AddSubProofs
+import CasperLean.Core.UserArithmeticProofs
+import CasperLean.Core.EvalLemmas
+import CasperLean.Core.RegisteredCombLemmas
+import CasperLean.Core.LibraryLemmas
+import CasperLean.Core.LibraryStreamLemmas
+import CasperLean.Core.RunScheduleLemmas
+import CasperLean.Core.StructureLemmas
+import CasperLean.Core.EvaluatorBoundary
+import CasperLean.Core.RunCorrespondence
+import CasperLean.Blocks.Bus
+import CasperLean.Blocks.BusProofs
+import CasperLean.Blocks.BusCreateProofs
+import CasperLean.Blocks.BusCreateRunProofs
+import CasperLean.Blocks.BusExpandProofs
+import CasperLean.Blocks.BusExpandRunProofs
+import CasperLean.Blocks.BusExpandEqualProofs
+import CasperLean.Blocks.BusExpandEqualRunProofs
+import CasperLean.Blocks.BusExpandEqualBoolRunProofs
+import CasperLean.Blocks.BusExpandBroadcast
+import CasperLean.Blocks.BusComposition
+import CasperLean.Blocks.BusRoundTrip
+import CasperLean.Blocks.BusRunProofs
+import CasperLean.Blocks.FFTPlumbingRunProofs
+import CasperLean.Blocks.BusReplicateProofs
+import CasperLean.Blocks.BusReplicateRunProofs
+import CasperLean.Blocks.BusReplicateShallowRunProofs
+import CasperLean.Blocks.BitReverseProofs
+import CasperLean.Blocks.Convert
+import CasperLean.Blocks.ConvertProofs
+import CasperLean.Blocks.ConvertOfProofs
+import CasperLean.Blocks.BusConvert
+import CasperLean.Blocks.BusConvertProofs
+import CasperLean.Blocks.BusConvertComplexProofs
+import CasperLean.Blocks.BusArith
+import CasperLean.Blocks.BusMuxProofs
+import CasperLean.Blocks.BusMuxComplexProofs
+import CasperLean.Blocks.BusMuxSingleProofs
+import CasperLean.Blocks.BusAddsubProofs
+import CasperLean.Blocks.BusAddsubComplexProofs
+import CasperLean.Blocks.BusScaleProofs
+import CasperLean.Blocks.BusRelationalProofs
+import CasperLean.Blocks.Butterfly
+import CasperLean.Blocks.Timing
+import CasperLean.Blocks.PipelineProofs
+import CasperLean.Blocks.PipelineRunProofs
+import CasperLean.Blocks.EdgeDetectProofs
+import CasperLean.Blocks.SyncDelayProofs
+import CasperLean.Blocks.SyncDelayEnProofs
+import CasperLean.Blocks.SyncDelayProgProofs
+import CasperLean.Blocks.AdderTree
+import CasperLean.Blocks.AdderTreeDepthLemmas
+import CasperLean.Blocks.AdderTreeProofs
+import CasperLean.Blocks.Delay
+import CasperLean.Blocks.BusDelayProofs
+import CasperLean.Blocks.BusDelayComplexProofs
+import CasperLean.Blocks.BusDelayEnabledProofs
+import CasperLean.Blocks.BusDelayEnabledStartupProofs
+import CasperLean.Blocks.BusDelayEnabledComplexProofs
+import CasperLean.Blocks.DelayEnableProofs
+import CasperLean.Blocks.DelayEnableLemmas
+import CasperLean.Blocks.CountLimitedProofs
+import CasperLean.Blocks.SpramProofs
+import CasperLean.Blocks.DelayBramProofs
+import CasperLean.Blocks.DelayBramRunProofs
+import CasperLean.Blocks.DelayBramValueProofs
+import CasperLean.Blocks.Cmult
+import CasperLean.Blocks.CmultProofs
+import CasperLean.Blocks.BusMult
+import CasperLean.Blocks.BusMultProofs
+import CasperLean.Blocks.BusNegateProofs
+import CasperLean.Blocks.BusNegateOutputProofs
+import CasperLean.Blocks.BusNegateEvalProofs
+import CasperLean.Blocks.BusNegateComplexProofs
+import CasperLean.Blocks.BusNegateBroadcastProofs
+import CasperLean.Blocks.BusNegateRunProofs
+import CasperLean.Blocks.PowerProofs
+import CasperLean.Blocks.PowerRunProofs
+import CasperLean.Blocks.ComplexConjProofs
+import CasperLean.Blocks.ComplexConjCorrectness
+import CasperLean.Blocks.Snapshot
+import CasperLean.Blocks.Munge
+import CasperLean.Blocks.MungeOneProofs
+import CasperLean.Blocks.MungeProofs
+import CasperLean.Blocks.MungeRunProofs
+import CasperLean.FFT.DFT
+import CasperLean.Blocks.Cosin
+import CasperLean.Blocks.CoeffGen
+import CasperLean.Blocks.Twiddle
+import CasperLean.Blocks.Reorder
+import CasperLean.Reorder.Defs
+import CasperLean.Reorder.Basic
+import CasperLean.Reorder.InPlace
+import CasperLean.Reorder.Order2
+import CasperLean.Reorder.Correct
+import CasperLean.Reorder.Equiv
+import CasperLean.Reorder.SEU
+import CasperLean.Reorder.Main
+import CasperLean.Reorder.DB
+import CasperLean.Reorder.HW.Prims
+import CasperLean.Reorder.HW.Cfg
+import CasperLean.Reorder.HW.InPlace
+import CasperLean.Reorder.HW.InPlaceProof
+import CasperLean.Reorder.HW.InPlaceC3
+import CasperLean.Reorder.HW.Hazard
+import CasperLean.Reorder.HW.O2DB
+import CasperLean.Reorder.HW.Order1
+import CasperLean.Reorder.HW.SyncOut
+import CasperLean.Reorder.HW.Marker
+import CasperLean.Reorder.HW.Top
+import CasperLean.Reorder.Emit
+import CasperLean.Reorder.HWMain
+import CasperLean.Reorder.L5Compose
+import CasperLean.Reorder.Connection
+import CasperLean.Blocks.CountLimitedEnabledProofs
+import CasperLean.Blocks.SpramEnabledProofs
+import CasperLean.Blocks.DelayBramEnabledProofs
+import CasperLean.Blocks.DelayBramEnabledRunProofs
+import CasperLean.Blocks.DelayBramEnabledValueProofs
+import CasperLean.Blocks.BusExpandMixedProofs
+import CasperLean.Blocks.BusExpandMixedCleanProofs
+import CasperLean.Blocks.BusExpandMixedRunProofs
+import CasperLean.Blocks.BusExpandMixedEmptyProofs
+import CasperLean.Blocks.BusExpandMixedErrorProofs
+import CasperLean.Blocks.BusReplicateTreeStructure
+import CasperLean.Blocks.DelayBramEnabledCleanProofs
+import CasperLean.Blocks.ComplexConjRunCore
+import CasperLean.Blocks.ComplexConjRunProofs
+import CasperLean.Core.RunRegisteredCombLemmas
+import CasperLean.Blocks.CmultTimedProofs
+import CasperLean.Blocks.CmultTimedArithmetic
+import CasperLean.Blocks.CmultTimedRunProofs
+import CasperLean.Blocks.CmultTimedInputProofs
+import CasperLean.Blocks.CmultTimedValueLemmas
+import CasperLean.Blocks.CmultTimedValueProofs
+
+import CasperLean.Blocks.BusMultComplexStructure
+import CasperLean.Blocks.BusMultComplexGenerator
+import CasperLean.Blocks.BusMultComplexChild
+import CasperLean.Blocks.BusMultComplexValues
+import CasperLean.Blocks.BusMultComplexEvalProofs
+import CasperLean.Blocks.BusMultComplexImplGraph
+import CasperLean.Blocks.BusMultComplexImplRun
+import CasperLean.Blocks.BusMultComplexAnyEval
+import CasperLean.Blocks.BusMuxSingleRunProofs
+
+import CasperLean.Blocks.BusMultComplexRunProofs
+import CasperLean.Blocks.BusMultComplexRunValue
+import CasperLean.Blocks.BusReplicateTreeRunProofs
+import CasperLean.Blocks.ConvertOfFlagArithmetic
+import CasperLean.Blocks.ConvertOfRunStreams
+import CasperLean.Blocks.ConvertOfStageValueProofs
+
+import CasperLean.Blocks.CmultTreeInputProofs
+import CasperLean.Blocks.CmultTreeValueProofs
+
+import CasperLean.Blocks.ConvertOfRunZero
+
+import CasperLean.Blocks.ConvertOfRunLemmas
+import CasperLean.Blocks.ConvertOfRunStructure
+import CasperLean.Blocks.ConvertOfRunProofs
+
+import CasperLean.Blocks.BusConvertOfStructure
+import CasperLean.Blocks.BusConvertOfGenerator
+import CasperLean.Blocks.BusConvertOfBroadcast
+import CasperLean.Blocks.BusConvertOfRunProofs
+import CasperLean.Blocks.BusConvertOfRunValue
+import CasperLean.Blocks.BusConvertOfComplexRunValue
+import CasperLean.Blocks.BusConvertOfButterflyValues
+import CasperLean.Blocks.BusAddsubRunProofs
+import CasperLean.Blocks.BusAddsubRunValue
+import CasperLean.Blocks.BusAddsubComplexRunProofs
+
+import CasperLean.Blocks.ConvertOfValueProofs
+import CasperLean.Blocks.TwiddleSimpleProofs
+import CasperLean.Blocks.BusMultFanoutLemmas
+import CasperLean.Blocks.BusConvertRunProofs
+import CasperLean.Blocks.BusConvertRunValue
+import CasperLean.Blocks.BusConvertRunComplex
+import CasperLean.Blocks.BusConvertRunBroadcast
+import CasperLean.Blocks.BusConvertRunFFT
+
+import CasperLean.Blocks.BusScaleRunProofs
+import CasperLean.Blocks.BusScaleRunBroadcast
+import CasperLean.Blocks.BusRelationalRunStructure
+import CasperLean.Blocks.BusRelationalRunStreams
+import CasperLean.Blocks.BusRelationalRunProofs
+import CasperLean.Blocks.BusRelationalRunValue
+import CasperLean.Blocks.BusRelationalRunBroadcast
+
+import CasperLean.Blocks.BusAddsubButterflyProofs
+import CasperLean.Blocks.TwiddleCoeffZeroProofs
+
+import CasperLean.Blocks.BusMultTwiddleStructure
+import CasperLean.Blocks.BusMultTwiddleGenerator
+import CasperLean.Blocks.BusMultTwiddleRunProofs
+import CasperLean.Blocks.BusMultTwiddleRunValue
+import CasperLean.Blocks.BusMultTwiddleOutput
+import CasperLean.Blocks.BusMultTwiddleCorrectness
+
+import CasperLean.Blocks.BusMuxMultiRunStructure
+import CasperLean.Blocks.BusMuxMultiRunStreams
+import CasperLean.Blocks.BusMuxMultiRunCore
+import CasperLean.Blocks.BusMuxMultiRunProofs
+import CasperLean.Blocks.BusMuxMultiRunValue
+import CasperLean.Blocks.BusMuxMultiRunOutput
+
+import CasperLean.Blocks.CoeffGenStaticStructure
+import CasperLean.Blocks.CoeffGenStaticRunProofs
+import CasperLean.Blocks.CoeffGenStaticValue
+
+import CasperLean.Blocks.BusDelayRunProofs
+import CasperLean.Blocks.ButterflyGraph
+import CasperLean.Blocks.ButterflyGenerator
+import CasperLean.Blocks.ButterflyFlagProofs
+
+import CasperLean.Blocks.ButterflyRunStructure
+import CasperLean.Blocks.ButterflyRunStreams
+import CasperLean.Blocks.ButterflyRunCore
+import CasperLean.Blocks.ButterflyRunProofs
+import CasperLean.Blocks.TwiddleGeneralStructure
+import CasperLean.Blocks.TwiddleGeneralGenerator
+import CasperLean.Blocks.TwiddleGeneralRunProofs
+
+import CasperLean.Blocks.ButterflyFlagRunValues
+import CasperLean.Blocks.ButterflySyncProofs
+import CasperLean.Blocks.ButterflyPassStageProofs
+import CasperLean.Blocks.ButterflyControlValues
+import CasperLean.Blocks.ButterflyPassOutputProofs
+import CasperLean.Blocks.TwiddleGeneralInputs
+import CasperLean.Blocks.TwiddleGeneralValues
+import CasperLean.Blocks.TwiddleGeneralOutput
+import CasperLean.Blocks.TwiddleGeneralErrors
+import CasperLean.Blocks.BusNegateBroadcastRunProofs
+import CasperLean.Blocks.TwiddleStageTwoStructure
+import CasperLean.Blocks.TwiddleStageTwoRunStreams
+import CasperLean.Blocks.TwiddleStageTwoRunCore
+import CasperLean.Blocks.TwiddleStageTwoRunProofs
+import CasperLean.Blocks.TwiddleStageTwoCounter
+import CasperLean.Blocks.TwiddleStageTwoTiming
+import CasperLean.Blocks.BitReverseRunStructure
+import CasperLean.Blocks.BitReverseRunProofs
+import CasperLean.Blocks.CoeffGenBitReverseProofs
+import CasperLean.Blocks.TwiddleStageTwoPhase
+import CasperLean.Blocks.TwiddleStageTwoDataInputs
+import CasperLean.Blocks.ButterflyArithmeticStages
+import CasperLean.Blocks.ButterflyGrowthValues
+import CasperLean.Blocks.ButterflyTwiddleInputs
+import CasperLean.Blocks.ButterflyPassArithmeticProofs
+import CasperLean.Blocks.TwiddleStageTwoDataValues
+import CasperLean.Blocks.TwiddleStageTwoDataProofs
+import CasperLean.Blocks.TwiddleStageTwoAlignment
+import CasperLean.Blocks.TwiddleStageTwoOutput
+
+import CasperLean.Blocks.ButterflyCoeffZeroGrowthProofs
+
+import CasperLean.Blocks.ButterflyGeneralStaticInputs
+
+import CasperLean.Blocks.ButterflyStaticShiftStages
+
+import CasperLean.Blocks.ButterflyStaticShiftOutputs
+
+import CasperLean.Blocks.ButterflyGeneralStaticOutput
+
+import CasperLean.Blocks.CoeffGenTableStructure
+
+import CasperLean.Blocks.CoeffGenTableRunStreams
+
+import CasperLean.Blocks.CoeffGenTableRunCore
+
+import CasperLean.Blocks.CoeffGenTableRunProofs
+
+import CasperLean.Blocks.CoeffGenTableGenerator
+
+import CasperLean.Blocks.CoeffGenTableAddress
+
+import CasperLean.Blocks.CoeffGenTableAddressLemmas
+
+import CasperLean.Blocks.CoeffGenTableEight
+
+import CasperLean.Blocks.CosinRunDirectStructure
+
+import CasperLean.Blocks.CosinRunDirectStreams
+
+import CasperLean.Blocks.CosinRunDirectCore
+
+import CasperLean.Blocks.CosinRunDirectProofs
+
+import CasperLean.Blocks.CosinRunDirectValues
+
+import CasperLean.Blocks.CosinRunInvertProofs
+
+import CasperLean.Blocks.CosinRunInvertValues
+
+import CasperLean.Blocks.CosinRunPackedStructure
+
+import CasperLean.Blocks.CosinRunPackedStreams
+
+import CasperLean.Blocks.CosinRunPackedCore
+
+import CasperLean.Blocks.CosinRunPackedProofs
+
+import CasperLean.Blocks.CosinRunPackedInputs
+
+import CasperLean.Blocks.CosinRunPackedValues
+
+import CasperLean.Blocks.CosinRunPackedTiming
+
+import CasperLean.Blocks.CosinRunPackedMisc
+
+import CasperLean.Blocks.CosinRunPackedOutput
+
+import CasperLean.Blocks.ButterflyDynamicShiftStages
+
+import CasperLean.Blocks.ButterflyDynamicShiftOutputs
+
+import CasperLean.Blocks.CoeffGenTableEightInputs
+
+import CasperLean.Blocks.CoeffGenTableEightValues
+
+import CasperLean.Blocks.CoeffGenTableEightOutput
+
+import CasperLean.Core.DpramReadProofs
+
+import CasperLean.Blocks.ButterflyStageTwoInputs
+
+import CasperLean.Blocks.ButterflyStageTwoOutput
+
+import CasperLean.Blocks.BusSinglePortRamPlan
+
+import CasperLean.Blocks.CoeffGenTablePlanBridge
+
+import CasperLean.Blocks.CoeffGenStageLemmas
+
+import CasperLean.Blocks.CosinRunHalfCore
+
+import CasperLean.Blocks.CosinRunHalfInputs
+
+import CasperLean.Blocks.CosinRunHalfInterpretation
+
+import CasperLean.Blocks.CosinRunHalfProofs
+
+import CasperLean.Blocks.CosinRunHalfStreams
+
+import CasperLean.Blocks.CosinRunHalfStructure
+
+import CasperLean.Blocks.CosinRunHalfValues
+
+import CasperLean.Blocks.CosinRunInvertControl
+
+import CasperLean.Blocks.CosinRunSharedCore
+
+import CasperLean.Blocks.CosinRunSharedInputs
+
+import CasperLean.Blocks.CosinRunSharedMisc
+
+import CasperLean.Blocks.CosinRunSharedOutput
+
+import CasperLean.Blocks.CosinRunSharedProofs
+
+import CasperLean.Blocks.CosinRunSharedRam
+
+import CasperLean.Blocks.CosinRunSharedStreams
+
+import CasperLean.Blocks.CosinRunSharedStructure
+
+import CasperLean.Blocks.CosinRunSharedTiming
+
+import CasperLean.Blocks.CosinRunSharedValues
+
+import CasperLean.Blocks.ButterflyStageTwoStaticShift
+
+import CasperLean.Blocks.ButterflyStageTwoDynamicShift
+
+import CasperLean.Blocks.CoeffGenStagePlan
+
+import CasperLean.Blocks.CoeffGenStageSharedMask
+
+import CasperLean.Blocks.CoeffGenStageSharedInputs
+
+import CasperLean.Blocks.CoeffGenStageSharedSource
+
+import CasperLean.Blocks.CoeffGenStageSharedValues
+
+import CasperLean.Blocks.CoeffGenStageSharedOutput
+
+import CasperLean.Blocks.CosinRunPackedHalfAddress
+
+import CasperLean.Blocks.CosinRunPackedHalfCore
+
+import CasperLean.Blocks.CosinRunPackedHalfInputs
+
+import CasperLean.Blocks.CosinRunPackedHalfMisc
+
+import CasperLean.Blocks.CosinRunPackedHalfOutput
+
+import CasperLean.Blocks.CosinRunPackedHalfProofs
+
+import CasperLean.Blocks.CosinRunPackedHalfStreams
+
+import CasperLean.Blocks.CosinRunPackedHalfStructure
+
+import CasperLean.Blocks.CosinRunPackedHalfTiming
+
+import CasperLean.Blocks.CosinRunPackedHalfValues
+
+import CasperLean.Blocks.CosinRunQuarterAddressValues
+
+import CasperLean.Blocks.CosinRunQuarterArithmetic
+
+import CasperLean.Blocks.CosinRunQuarterCore
+
+import CasperLean.Blocks.CosinRunQuarterInputs
+
+import CasperLean.Blocks.CosinRunQuarterProofs
+
+import CasperLean.Blocks.CosinRunQuarterSharedCore
+
+import CasperLean.Blocks.CosinRunQuarterSharedInputs
+
+import CasperLean.Blocks.CosinRunQuarterSharedMisc
+
+import CasperLean.Blocks.CosinRunQuarterSharedOutput
+
+import CasperLean.Blocks.CosinRunQuarterSharedProofs
+
+import CasperLean.Blocks.CosinRunQuarterSharedRam
+
+import CasperLean.Blocks.CosinRunQuarterSharedStreams
+
+import CasperLean.Blocks.CosinRunQuarterSharedStructure
+
+import CasperLean.Blocks.CosinRunQuarterSharedTiming
+
+import CasperLean.Blocks.CosinRunQuarterSharedValues
+
+import CasperLean.Blocks.CosinRunQuarterStreams
+
+import CasperLean.Blocks.CosinRunQuarterStructure
+
+import CasperLean.Blocks.CosinRunQuarterValues
+
+import CasperLean.Blocks.CoeffGenStagePackedMask
+
+import CasperLean.Blocks.CoeffGenStagePackedInputs
+
+import CasperLean.Blocks.CoeffGenStagePackedValues
+
+import CasperLean.Blocks.CoeffGenStagePackedSource
+
+import CasperLean.Blocks.CoeffGenStagePackedOutput
+
+import CasperLean.Blocks.CoeffGenStagePackedDecimation
+
+import CasperLean.Blocks.CoeffGenStagePackedDecimationOutput
+
+import CasperLean.Blocks.CoeffGenStageSharedReversion
+
+import CasperLean.Blocks.CoeffGenStageSharedReversionOutput
+
+import CasperLean.Blocks.CoeffGenStageDefaultOutput
+
+import CasperLean.Blocks.CoeffGenStageQuarterMask
+
+import CasperLean.Blocks.CoeffGenStageQuarterInputs
+
+import CasperLean.Blocks.CoeffGenStageQuarterValues
+
+import CasperLean.Blocks.CoeffGenStageQuarterSource
+
+import CasperLean.Blocks.CoeffGenStageQuarterOutput
+
+import CasperLean.Blocks.BusSinglePortRamZero
+
+import CasperLean.Blocks.BusSinglePortRamZeroStructure
+
+import CasperLean.Blocks.BusSinglePortRamZeroGenerator
+
+import CasperLean.Blocks.BusSinglePortRamZeroIndex
+
+import CasperLean.Blocks.BusSinglePortRamZeroStreams
+
+import CasperLean.Blocks.BusSinglePortRamZeroEquations
+
+import CasperLean.Blocks.BusSinglePortRamZeroRunCore
+
+import CasperLean.Blocks.BusSinglePortRamZeroRunProofs
+
+import CasperLean.Blocks.CoeffGenStageDefaultMask
+
+import CasperLean.Blocks.FftStageN
+
+import CasperLean.Blocks.FftStageNSourceLemmas
+
+import CasperLean.Blocks.BusSinglePortRamZeroValues
+
+import CasperLean.Blocks.TwiddleGeneralTableControls
+
+import CasperLean.Blocks.TwiddleGeneralTableExpand
+
+import CasperLean.Blocks.TwiddleGeneralTableGenerator
+
+import CasperLean.Blocks.TwiddleGeneralTableInputs
+
+import CasperLean.Blocks.TwiddleGeneralTableMisc
+
+import CasperLean.Blocks.TwiddleGeneralTableMiscCore
+
+import CasperLean.Blocks.TwiddleGeneralTableOutput
+
+import CasperLean.Blocks.TwiddleGeneralTableProofs
+
+import CasperLean.Blocks.TwiddleGeneralTableTiming
+
+import CasperLean.Blocks.TwiddleGeneralTableValues
+
+import CasperLean.Blocks.FftStageNSyncDistCore
+
+import CasperLean.Blocks.FftStageNSyncDistOutput
+
+import CasperLean.Blocks.FftStageNSyncDistRunProofs
+
+import CasperLean.Blocks.FftStageNSyncDistStreams
+
+import CasperLean.Blocks.FftStageNSyncDistStructure
+
+import CasperLean.Blocks.FftStageNSyncBramCore
+
+import CasperLean.Blocks.FftStageNSyncBramOutput
+
+import CasperLean.Blocks.FftStageNSyncBramRunProofs
+
+import CasperLean.Blocks.FftStageNSyncBramStreams
+
+import CasperLean.Blocks.FftStageNSyncBramStructure
+
+import CasperLean.Blocks.ButterflyGeneralTableDynamic
+
+import CasperLean.Blocks.ButterflyGeneralTableGrowth
+
+import CasperLean.Blocks.ButterflyGeneralTableInputs
+
+import CasperLean.Blocks.ButterflyGeneralTableOutput
+
+import CasperLean.Blocks.ButterflyGeneralTableProofs
+
+import CasperLean.Blocks.ButterflyGeneralTableStartup
+
+import CasperLean.Blocks.ButterflyGeneralTableStaticShift
+
+import CasperLean.Blocks.ButterflyGeneralTableTiming
+
+import CasperLean.Blocks.BusDelayEnabledRunCore
+
+import CasperLean.Blocks.BusDelayEnabledRunOutput
+
+import CasperLean.Blocks.BusDelayEnabledRunProofs
+
+import CasperLean.Blocks.BusDelayEnabledRunStreams
+
+import CasperLean.Blocks.BusDelayEnabledRunStructure
+
+import CasperLean.Blocks.BusDelayEnabledRunValue
+
+import CasperLean.Blocks.BusSinglePortRamZeroBankTrace
+
+import CasperLean.Blocks.BusSinglePortRamZeroBankValues
+
+import CasperLean.Blocks.BusSinglePortRamZeroOutputValues
+
+import CasperLean.Blocks.BusSinglePortRamZeroFieldValues
+
+import CasperLean.Blocks.FftStageNSyncDistPrimitives
+
+import CasperLean.Blocks.FftStageNSyncDistData
+
+import CasperLean.Blocks.FftStageNSyncDistControls
+
+import CasperLean.Blocks.FftStageNSyncDistFits
+
+import CasperLean.Blocks.CoeffGenTableResetStreams
+
+import CasperLean.Blocks.CoeffGenTableResetOutput
+
+import CasperLean.Blocks.SyncDelayRunStructure
+
+import CasperLean.Blocks.SyncDelayRunEngine
+
+import CasperLean.Blocks.SyncDelayRunFeedback
+
+import CasperLean.Blocks.SyncDelayRunReplay
+
+import CasperLean.Blocks.SyncDelayRunTrace
+
+import CasperLean.Blocks.SyncDelayRunPass
+
+import CasperLean.Blocks.SyncDelayRunCycle
+
+import CasperLean.Blocks.SyncDelayRunProofs
+
+import CasperLean.Blocks.SyncDelayRunValue
+
+import CasperLean.Blocks.SyncDelayRunOutput
+
+import CasperLean.Blocks.FftStageNSyncDistSync
+
+import CasperLean.Blocks.BusSinglePortRamZeroRingCore
+
+import CasperLean.Blocks.BusSinglePortRamZeroRingValues
+
+import CasperLean.Blocks.BusSinglePortRamZeroFftStage
+
+import CasperLean.Blocks.TwiddleGeneralTableResetCore
+
+import CasperLean.Blocks.TwiddleGeneralTableResetStreams
+
+import CasperLean.Blocks.TwiddleGeneralTableResetValues
+
+import CasperLean.Blocks.ButterflyGeneralTableResetInputs
+
+import CasperLean.Blocks.ButterflyGeneralTableResetValues
+
+import CasperLean.Blocks.FftStageNSyncDistTableDomain
+
+import CasperLean.Blocks.FftStageNSyncDistTableInputs
+
+import CasperLean.Blocks.FftStageNSyncDistTableValues
+
+import CasperLean.Blocks.FftStageNSyncDistTableFlags
+
+import CasperLean.Blocks.FftStageNSyncDistTableStartup
+
+import CasperLean.Blocks.FftStageNSyncDistTableOutput
+
+import CasperLean.Blocks.FftStageNSyncDistFlags
+
+import CasperLean.Blocks.FftStageNSyncBramPrimitives
+
+import CasperLean.Blocks.FftStageNSyncBramParams
+
+import CasperLean.Blocks.FftStageNSyncBramControls
+
+import CasperLean.Blocks.FftStageNSyncBramData
+
+import CasperLean.Blocks.FftStageNSyncBramFits
+
+import CasperLean.Blocks.FftStageNSyncBramTableDomain
+
+import CasperLean.Blocks.FftStageNSyncBramTableInputs
+
+import CasperLean.Blocks.FftStageNSyncBramTableValues
+
+import CasperLean.Blocks.FftStageNSyncBramTableFlags
+
+import CasperLean.Blocks.FftStageNSyncBramTableOutput
+
+import CasperLean.Blocks.FftStageNSyncBramTableUnified
+
+import CasperLean.Blocks.FftStageNSyncDistPassInputs
+
+import CasperLean.Blocks.FftStageNSyncDistPassValues
+
+import CasperLean.Blocks.FftStageNSyncDistPassFlags
+
+import CasperLean.Blocks.FftStageNSyncDistPassOutput
+
+import CasperLean.Blocks.FftStageNSyncDistFlagBounds
+
+import CasperLean.Blocks.FftStageNSyncBramPassDomain
+
+import CasperLean.Blocks.FftStageNSyncBramPassInputs
+
+import CasperLean.Blocks.FftStageNSyncBramPassValues
+
+import CasperLean.Blocks.FftStageNSyncBramPassFlags
+
+import CasperLean.Blocks.FftStageNSyncBramPassOutput
+
+import CasperLean.Blocks.TwiddleStageTwoResetCore
+
+import CasperLean.Blocks.TwiddleStageTwoResetStreams
+
+import CasperLean.Blocks.TwiddleStageTwoResetOutput
+
+import CasperLean.Blocks.ButterflyStageTwoResetInputs
+
+import CasperLean.Blocks.FftStageNSyncDistPassStartup
+
+import CasperLean.Blocks.FftStageNSyncDistTwoDomain
+
+import CasperLean.Blocks.FftStageNSyncDistTwoInputs
+
+import CasperLean.Blocks.FftStageNSyncDistTwoValues
+
+import CasperLean.Blocks.FftStageNSyncDistTwoFlags
+
+import CasperLean.Blocks.FftStageNSyncDistTwoOutput
+
+import CasperLean.Blocks.FftStageNSyncDistTwoStartup
+
+import CasperLean.Blocks.FftStageNSyncBramTwoDomain
+
+import CasperLean.Blocks.FftStageNSyncBramTwoInputs
+
+import CasperLean.Blocks.FftStageNSyncBramTwoPrefix
+
+import CasperLean.Blocks.FftStageNSyncBramTwoValues
+
+import CasperLean.Blocks.FftStageNSyncBramTwoFlags
+
+import CasperLean.Blocks.FftStageNSyncBramTwoOutput
+
+import CasperLean.Blocks.FftStageNSyncBramTwoStartup
+
+import CasperLean.Blocks.BiplexCore
+
+import CasperLean.Blocks.BiplexCoreSourceProofs
+
+import CasperLean.Blocks.BiplexCoreStructure
+
+import CasperLean.Blocks.BiplexCoreFormats
+
+import CasperLean.Blocks.FftStageNSyncDomain
+
+import CasperLean.Blocks.FftStageNSyncValues
+
+import CasperLean.Blocks.FftStageNSyncOutputs
+
+import CasperLean.Blocks.FftStageNSyncDistFramePhase
+
+import CasperLean.Blocks.FftStageNSyncDistFrameData
+
+import CasperLean.Blocks.FftStageNSyncDistFrameProofs
+
+import CasperLean.Blocks.BiplexCoreSyncDomain
+
+import CasperLean.Blocks.BiplexCoreSyncTrace
+
+import CasperLean.Blocks.BiplexCoreSyncInputs
+
+import CasperLean.Blocks.BiplexCoreSyncValues
+
+import CasperLean.Blocks.BiplexCoreSyncDefaults
+
+import CasperLean.Blocks.FftStageNSyncBramFramePhase
+
+import CasperLean.Blocks.FftStageNSyncBramFrameData
+
+import CasperLean.Blocks.FftStageNSyncBramFrameProofs
+
+import CasperLean.Blocks.BiplexCoreSyncLatency
+
+import CasperLean.Blocks.BiplexCoreRunStructure
+import CasperLean.Blocks.BiplexCoreRunCore
+import CasperLean.Blocks.BiplexCoreRunStreams
+import CasperLean.Blocks.BiplexCoreRunEquations
+import CasperLean.Blocks.BiplexCoreRunProofs
+import CasperLean.Blocks.BiplexCoreSyncStageBridge
+import CasperLean.Blocks.BiplexCoreSyncRunBridge
+import CasperLean.Blocks.BiplexCoreSyncPhysical
+import CasperLean.Blocks.BiplexCplxUnscramblerBarrel
+import CasperLean.Blocks.BiplexCplxUnscrambler
+import CasperLean.Blocks.BiplexCplxUnscramblerProofs
+import CasperLean.Blocks.BiplexCplxUnscramblerMaps
+import CasperLean.Blocks.FftBiplex
+import CasperLean.Blocks.FftBiplexProofs
+import CasperLean.Blocks.FftBiplexStructure
+import CasperLean.FFT.BiplexIndices
+import CasperLean.FFT.BiplexButterfly
+import CasperLean.FFT.BiplexOrder
+import CasperLean.FFT.BiplexIdeal
+import CasperLean.FFT.BiplexLayout
+import CasperLean.FFT.BiplexSource
+import CasperLean.FFT.BiplexTemporal
+import CasperLean.FFT.BiplexReorder
+import CasperLean.Blocks.FftBiplexClean
+
+import CasperLean.Blocks.BiplexBarrelRunStreams
+import CasperLean.Blocks.BiplexBarrelRunCore
+import CasperLean.Blocks.BiplexBarrelRunProofs
+import CasperLean.Blocks.BiplexBarrelRunValues
+import CasperLean.Blocks.BiplexBarrelRunOutput
+import CasperLean.Blocks.FftStageNSyncDistFrameMachine
+import CasperLean.Blocks.FftStageNSyncDistFrameCausality
+import CasperLean.Blocks.FftStageNSyncDistFrameArithmetic
+import CasperLean.FFT.BiplexMachine
+
+import CasperLean.Blocks.BiplexCplxUnscramblerRunStreams
+
+import CasperLean.Blocks.BiplexCplxUnscramblerRunStructure
+
+import CasperLean.Blocks.BiplexCplxUnscramblerRunNodes
+
+import CasperLean.Blocks.BiplexCplxUnscramblerRunRanks
+
+import CasperLean.Blocks.BiplexCplxUnscramblerRunEquations
+
+import CasperLean.Blocks.BiplexCplxUnscramblerRunSchedule
+
+import CasperLean.Blocks.BiplexCplxUnscramblerRunProofs
+
+import CasperLean.Blocks.DelayBramEnPlus
+
+import CasperLean.Blocks.DelayBramEnPlusRunProofs
+
+import CasperLean.Blocks.MemoryPrefixProofs
+
+import CasperLean.Blocks.DelayBramEnPlusBridge
+
+import CasperLean.FFT.BiplexLocalPrimitives
+
+import CasperLean.FFT.BiplexLocalArithmetic
+
+import CasperLean.FFT.BiplexLocalTable
+
+import CasperLean.FFT.BiplexLocalTwo
+
+import CasperLean.FFT.BiplexLocalStage
+
+import CasperLean.FFT.BiplexLocalFrame
+
+import CasperLean.FFT.BiplexLocalRecurrence
+
+import CasperLean.FFT.BiplexLocalWords
+
+import CasperLean.Blocks.ReorderSourceOrder2
+
+import CasperLean.Blocks.ReorderSourceOrder1
+
+import CasperLean.Blocks.ReorderOrderProofs
+
+import CasperLean.Blocks.BiplexCplxUnscramblerOrder
+
+import CasperLean.Blocks.BiplexCplxUnscramblerInit
+
+import CasperLean.Blocks.ReorderRunOrder2Streams
+
+import CasperLean.Blocks.ReorderRunOrder2Structure
+
+import CasperLean.Blocks.ReorderRunOrder2Equations
+
+import CasperLean.Blocks.ReorderRunOrder2Core
+
+import CasperLean.Blocks.ReorderRunOrder2Proofs
+
+import CasperLean.Blocks.ReorderRunOrder1Streams
+
+import CasperLean.Blocks.ReorderRunOrder1Structure
+
+import CasperLean.Blocks.ReorderRunOrder1Equations
+
+import CasperLean.Blocks.ReorderRunOrder1Core
+
+import CasperLean.Blocks.ReorderRunOrder1Proofs
+
+import CasperLean.Blocks.BiplexCplxUnscramblerChildren
+
+import CasperLean.Blocks.FftBiplexRunStreams
+
+import CasperLean.Blocks.FftBiplexRunNodes
+
+import CasperLean.Blocks.FftBiplexRunDrivers
+
+import CasperLean.Blocks.FftBiplexRunEquations
+
+import CasperLean.Blocks.FftBiplexRunRanks
+
+import CasperLean.Blocks.FftBiplexRunSchedule
+
+import CasperLean.Blocks.FftBiplexRunCollect
+
+import CasperLean.Blocks.FftBiplexRunOutput
+
+import CasperLean.Blocks.FftBiplexRunInit
+
+import CasperLean.Blocks.FftBiplexRunOut
+
+import CasperLean.FFT.BiplexNumericalFixed
+
+import CasperLean.FFT.BiplexNumericalQuantize
+
+import CasperLean.FFT.BiplexNumericalLanes
+
+import CasperLean.FFT.BiplexNumericalDyadic
+
+import CasperLean.FFT.BiplexNumericalAdd
+
+import CasperLean.FFT.BiplexNumericalError
+
+import CasperLean.FFT.BiplexNumericalProduct
+
+import CasperLean.Blocks.FftBiplexCoreInputs
+
+import CasperLean.Blocks.FftBiplexCoreValues
+
+import CasperLean.Blocks.FftBiplexCoreFrame
+
+import CasperLean.Blocks.FftBiplexOutputFields
+
+import CasperLean.Blocks.ReorderRunControlValues
+
+import CasperLean.Blocks.BiplexCplxUnscramblerControl
+
+import CasperLean.Blocks.BiplexCplxUnscramblerPhase
+
+import CasperLean.Blocks.BiplexCplxUnscramblerBarrelValues
+
+import CasperLean.FFT.BiplexDecodedFields
+
+import CasperLean.FFT.BiplexDecodedArithmetic
+
+import CasperLean.FFT.BiplexDecodedOutput
+
+import CasperLean.FFT.BiplexDecodedDynamic
+
+import CasperLean.FFT.BiplexDecodedNormalization
+
+import CasperLean.FFT.BiplexDecodedLocal
+
+import CasperLean.FFT.BiplexDecodedTable
+
+import CasperLean.FFT.BiplexDecodedRecurrence
+
+import CasperLean.FFT.BiplexDecodedBounds
+
+import CasperLean.FFT.BiplexDecodedTrace
+
+import CasperLean.FFT.BiplexDecodedResiduals
+
+import CasperLean.Blocks.BiplexCplxUnscramblerFinalValues
+
+import CasperLean.FFT.BiplexErrorPropagation
+
+import CasperLean.FFT.BiplexErrorBounds
+
+import CasperLean.FFT.BiplexCoreError
+
+import CasperLean.FFT.BiplexErrorCone
+
+import CasperLean.FFT.BiplexCoreErrorCone
+
+import CasperLean.Blocks.ReorderRunOrder1Write
+
+import CasperLean.Blocks.ReorderRunOrder1Counter
+
+import CasperLean.Blocks.ReorderRunOrder1MemoryCore
+
+import CasperLean.Blocks.ReorderRunOrder1DataHW
+
+import CasperLean.Blocks.ReorderRunSyncEnStructure
+
+import CasperLean.Blocks.ReorderRunSyncEnFeedback
+
+import CasperLean.Blocks.ReorderRunSyncEnTrace
+
+import CasperLean.Blocks.ReorderRunSyncEnPass
+
+import CasperLean.Blocks.ReorderRunSyncEnCycle
+
+import CasperLean.Blocks.ReorderRunSyncEnProofs
+
+import CasperLean.Blocks.ReorderRunSyncEnValue
+
+import CasperLean.Blocks.BiplexCplxUnscramblerReorderValues
+
+import CasperLean.Blocks.ReorderImpulseFrame
+
+import CasperLean.Blocks.BiplexCplxUnscramblerHardware
+
+import CasperLean.FFT.BiplexScaledError
+
+import CasperLean.FFT.BiplexScaledBounds
+
+import CasperLean.FFT.BiplexSourceGain
+
+import CasperLean.FFT.BiplexScaledCore
+
+import CasperLean.FFT.BiplexErrorConeFrame
+
+import CasperLean.FFT.BiplexForwardRoot
+
+import CasperLean.FFT.BiplexComplexLocal
+
+import CasperLean.FFT.BiplexComplexTrace
+
+import CasperLean.FFT.BiplexComplexResidual
+
+import CasperLean.FFT.BiplexComplexTableInputs
+
+import CasperLean.FFT.BiplexComplexTable
+
+import CasperLean.FFT.BiplexComplexScaledResidual
+
+import CasperLean.FFT.BiplexComplexErrorBounds
+
+import CasperLean.FFT.BiplexComplexTableBound
+
+import CasperLean.FFT.BiplexComplexPass
+
+import CasperLean.Blocks.ReorderRunSyncHWCore
+
+import CasperLean.Blocks.ReorderRunSyncOuter
+
+import CasperLean.Blocks.ReorderRunSyncOuterValues
+
+import CasperLean.Blocks.ReorderRunSyncOuterHW
+
+import CasperLean.Blocks.ReorderRunSyncSemHW
+
+import CasperLean.FFT.BiplexFrameErrorBudget
+
+import CasperLean.FFT.BiplexUnscramble
+
+import CasperLean.FFT.BiplexUnscrambleDecode
+
+import CasperLean.FFT.BiplexComplexTwoFields
+
+import CasperLean.FFT.BiplexComplexTwoNumerical
+
+import CasperLean.FFT.BiplexComplexTwoRotation
+
+import CasperLean.FFT.BiplexComplexTwoTrace
+
+import CasperLean.FFT.BiplexComplexTwoRoot
+
+import CasperLean.FFT.BiplexComplexTwoBound
+
+import CasperLean.Blocks.ReorderImpulseSync
+
+import CasperLean.Blocks.BiplexCplxUnscramblerSyncValues
+
+import CasperLean.FFT.FftBiplexOutputDecode
+
+import CasperLean.FFT.BiplexCToRiDecode
+
+import CasperLean.FFT.FftBiplexOutputComponents
+
+import CasperLean.Blocks.BiplexCplxUnscramblerFrameControl
+
+import CasperLean.Blocks.BiplexCplxUnscramblerFrameData
+
+import CasperLean.FFT.BiplexGrowthExact
+
+import CasperLean.FFT.BiplexGrowthStages
+
+import CasperLean.FFT.BiplexMixedStage
+
+import CasperLean.FFT.BiplexMixedFrame
+
+import CasperLean.FFT.BiplexMixedTrace
+
+import CasperLean.FFT.BiplexMixedPhysical
+
+import CasperLean.FFT.BiplexMixedError
+
+import CasperLean.FFT.BiplexMixedComplex
+
+import CasperLean.FFT.BiplexMixedBudget
+
+import CasperLean.FFT.BiplexMixedTable
+
+import CasperLean.FFT.BiplexMixedSpecial
+
+import CasperLean.FFT.BiplexMixedGrowth
+
+import CasperLean.Blocks.ReorderRunOrder2Counter
+
+import CasperLean.Blocks.ReorderRunOrder2Slices
+
+import CasperLean.Blocks.ReorderRunOrder2SliceHW
+
+import CasperLean.Blocks.ReorderRunOrder2Address
+
+import CasperLean.Blocks.ReorderRunOrder2Rom
+
+import CasperLean.Blocks.ReorderRunOrder2AddressValues
+
+import CasperLean.Blocks.ReorderRunOrder2MuxHW
+
+import CasperLean.Blocks.ReorderRunOrder2AddrChild
+
+import CasperLean.Blocks.ReorderRunOrder2Write
+
+import CasperLean.Blocks.ReorderRunOrder2InitMemCore
+
+import CasperLean.Blocks.ReorderRunOrder2InitMemHW
+
+import CasperLean.Blocks.ReorderRunOrder2DataHW
+
+import CasperLean.Blocks.BiplexCplxUnscramblerOrder2Values
+
+import CasperLean.Blocks.BiplexCplxUnscramblerNatural
+
+import CasperLean.FFT.BiplexMixedNatural
+
+import CasperLean.FFT.FftBiplexNaturalFrame
+
+import CasperLean.FFT.BiplexFormatBounds
+
+import CasperLean.FFT.BiplexTableCoarse
+
+import CasperLean.FFT.BiplexOutputCoarse
+
+import CasperLean.FFT.BiplexTableBudgetCoarse
+
+import CasperLean.FFT.BiplexMixedCoarse
+
+import CasperLean.Blocks.FftBiplexUnscramblerValues
+
+import CasperLean.FFT.FftBiplexCorrectness
+
+import CasperLean.Blocks.FftBiplexSyncValues
+
+import CasperLean.Blocks.SpramInitWashout
+
+import CasperLean.Blocks.BiplexCplxUnscramblerSmallChild
+
+import CasperLean.Blocks.BiplexCplxUnscramblerSmallFrame
+
+import CasperLean.Blocks.BiplexCplxUnscramblerSmallDelay
+
+import CasperLean.Blocks.DelayBramEnPlusSmall
+
+import CasperLean.FFT.BiplexCoefficientPeriod
+
+import CasperLean.Blocks.BusSinglePortRamInitGraph
+
+import CasperLean.Blocks.BusSinglePortRamInitStructure
+
+import CasperLean.Blocks.BusSinglePortRamInitStreams
+
+import CasperLean.Blocks.BusSinglePortRamInitRunCore
+
+import CasperLean.Blocks.BusSinglePortRamInitRunProofs
+
+import CasperLean.Blocks.BusSinglePortRamInitWashout
+
+import CasperLean.Blocks.FftStageNSyncBramInitChild
+
+import CasperLean.Blocks.BusSinglePortRamUserDataBinding
+
+import CasperLean.Blocks.BiplexCplxUnscramblerSmallDelayExec
+
+import CasperLean.FFT.FftBiplexInputDecode
+
+import CasperLean.FFT.BiplexMixedShiftSchedule
+
+import CasperLean.FFT.FftBiplexShiftCorrectness
+
+import CasperLean.Blocks.FftStageNSyncBramInitPresent
+
+import CasperLean.Blocks.FftStageNSyncBramInitInputs
+
+import CasperLean.Blocks.FftStageNSyncBramInitFrame
+
+import CasperLean.Blocks.BusSinglePortRamSourceSuffix
+
+import CasperLean.Blocks.FftStageNSyncBramSourceBinding
+
+import CasperLean.Blocks.FftStageNSyncBramInitAllValues
+
+import CasperLean.Blocks.FftStageNSyncBramInitCausality
+
+import CasperLean.Blocks.FftStageNSyncBramInitPass
+
+import CasperLean.Blocks.FftStageNSyncBramInitTwo
+
+import CasperLean.Blocks.TwiddleGeneralTableSyncMisc
+
+import CasperLean.FFT.BiplexTableHeadroom
+
+import CasperLean.FFT.BiplexOutputHeadroom
+
+import CasperLean.FFT.FftBiplexEight
+
+import CasperLean.FFT.BiplexMixedHeadroomBudget
+
+import CasperLean.FFT.FftBiplexHeadroomBudget
+
+import CasperLean.Blocks.FftStageNSyncBramInitTableRaw
+
+import CasperLean.Blocks.FftStageNSyncBramInitTableExpand
+
+import CasperLean.Blocks.FftStageNSyncBramInitTableStages
+
+import CasperLean.Blocks.FftStageNSyncBramInitTableControl
+
+import CasperLean.Blocks.FftStageNSyncBramInitTableSync
+
+import CasperLean.Blocks.FftStageNSyncBramInitTablePrefix
+
+import CasperLean.Blocks.FftStageNSyncBramInitTableValues
+
+import CasperLean.Blocks.FftStageNSyncBramInitTableCausality
+
+import CasperLean.Blocks.FftStageNSyncBramInitTableAfter
+
+import CasperLean.Blocks.FftStageNSyncBramInitUnified
+
+import CasperLean.Blocks.FftStageNSyncBramInitFrameValue
+
+import CasperLean.FFT.FftBiplexEightHeadroom
+
+import CasperLean.Blocks.BusSinglePortRamSourceLoop
+
+import CasperLean.Blocks.BusSinglePortRamSourceGenerate
+
+import CasperLean.Blocks.FftStageNSyncBramInitSyncRaw
+
+import CasperLean.Blocks.FftStageNSyncBramInitSyncTable
+
+import CasperLean.Blocks.FftStageNSyncBramInitSyncUnified
+
+import CasperLean.Blocks.FftStageNSyncBramInitSyncWitness
+
+import CasperLean.Blocks.FftStageNSyncBramSourceGenerated
+
+import CasperLean.Blocks.FftStageNSyncBramSourceGeneratedSync
+
+import CasperLean.FFT.BiplexMixedHeadroomMax
+
+import CasperLean.FFT.FftBiplexHeadroomMax
+
+import CasperLean.FFT.FftBiplexEightHeadroomMax
+
+import CasperLean.FFT.BiplexNormHeadroom
+
+import CasperLean.FFT.BiplexTwiddleNorm
+
+import CasperLean.FFT.BiplexRangeInduction
+
+import CasperLean.FFT.FftBiplexInputRange
+
+import CasperLean.FFT.FftBiplexEightInputHeadroom
+
+import CasperLean.FFT.FftBiplexEightCoefficientCertificate
+
+import CasperLean.Blocks.FftStageNSyncBramInitControlCausality
+
+import CasperLean.Blocks.FftStageNSyncBramInitControlFrame
+
+import CasperLean.Blocks.FftStageNSyncBramInitControlRom
+
+import CasperLean.Blocks.FftStageNSyncBramInitDataHistory
+
+import CasperLean.Blocks.FftStageNSyncBramInitFrameHistory
+
+import CasperLean.Blocks.BusSinglePortRamPackSource
+
+import CasperLean.Blocks.BusSinglePortRamPackStep
+
+import CasperLean.Blocks.BusSinglePortRamPackLoop
+
+import CasperLean.Blocks.BusSinglePortRamPackShape
+
+import CasperLean.Blocks.BusSinglePortRamPackTranslator
+
+import CasperLean.Blocks.BusSinglePortRamPackBinding
+
+import CasperLean.Blocks.FftStageNSyncBramInitTwiddleHistory
+
+import CasperLean.Blocks.FftStageNSyncBramInitOperandHistory
+
+import CasperLean.Blocks.FftStageNSyncBramInitArithmeticHistory
+
+import CasperLean.Blocks.FftStageNSyncBramInitOutputHistory
+
+import CasperLean.Blocks.FftStageNSyncBramInitPhysicalHistory
+
+import CasperLean.Blocks.FftStageNSyncBramInitSharpData
+
+import CasperLean.Blocks.FftStageNSyncBramInitSharpOperands
+
+import CasperLean.Blocks.FftStageNSyncBramInitSharpOutput
+
+import CasperLean.Blocks.FftStageNSyncBramInitSharpPhysical
+
+import CasperLean.Blocks.BusSinglePortRamPackSuccess
+
+import CasperLean.Blocks.BusSinglePortRamPackLayoutSuccess
+
+import CasperLean.FFT.FftBiplexEightWordCertificate
+
+import CasperLean.FFT.FftBiplexEightSourceRamCertificate
+
+import CasperLean.Blocks.FftStageNSyncDistHistoryControl
+
+import CasperLean.Blocks.FftStageNSyncDistHistoryData
+
+import CasperLean.Blocks.FftStageNSyncDistHistoryOperands
+
+import CasperLean.Blocks.FftStageNSyncDistHistoryOutput
+
+import CasperLean.Blocks.FftStageNSyncInitStage
+
+import CasperLean.Blocks.FftStageNSyncInitHistory
+
+import CasperLean.Blocks.BusSinglePortRamPackZero
+
+import CasperLean.Blocks.BusSinglePortRamSourcePlanBridge
+
+import CasperLean.Blocks.BusSinglePortRamResolvedZero
+
+import CasperLean.Blocks.FftStageNSyncBramSourceZero
+
+import CasperLean.Blocks.BusSinglePortRamPackBoundedMasks
+
+import CasperLean.Blocks.FftStageNSyncInitSyncPresence
+
+import CasperLean.Blocks.FftStageNSyncInitPresence
+
+import CasperLean.Blocks.BiplexCoreInitGraph
+
+import CasperLean.Blocks.BiplexCoreInitStreams
+
+import CasperLean.Blocks.BiplexCoreInitInputs
+
+import CasperLean.Blocks.BiplexCoreInitHistory
+
+import CasperLean.Blocks.BiplexCoreInitStageValues
+
+import CasperLean.Blocks.BiplexCoreInitWarm
+
+import CasperLean.Blocks.BiplexCoreInitOutput
+
+import CasperLean.Blocks.BiplexCoreInitSourceDomain
+
+import CasperLean.Blocks.BiplexCoreInitSourceGenerator
+
+import CasperLean.Blocks.BiplexCoreInitSourceCallbacks
+
+import CasperLean.Blocks.BiplexCplxUnscramblerBarrelHistory
+
+import CasperLean.Blocks.FftBiplexCoreSource
+
+import CasperLean.FFT.FftBiplexSourceCorrectness
+
+import CasperLean.Blocks.ReorderLateState
+
+import CasperLean.Blocks.BiplexCplxUnscramblerReorderDataHistory
+
+import CasperLean.Blocks.BiplexCplxUnscramblerReorderSyncHistory
+
+import CasperLean.Blocks.BiplexCplxUnscramblerDataPrefix
+
+import CasperLean.Blocks.BiplexCplxUnscramblerDataFrameHistory
+
+import CasperLean.Blocks.BiplexCplxUnscramblerFinalHistory
+
+import CasperLean.Blocks.BiplexCoreInitPresent
+
+import CasperLean.Blocks.FftBiplexInitCoreValues
+
+import CasperLean.Blocks.FftBiplexCoreSourceUnscrambler
+
+import CasperLean.Blocks.FftBiplexCoreSourceFields
+
+import CasperLean.Blocks.FftBiplexInitUnscramblerValues
+
+import CasperLean.Blocks.BiplexCplxUnscramblerSmallHistory
+
+import CasperLean.Blocks.BiplexCplxUnscramblerSmallFinalHistory
+
+import CasperLean.Blocks.FftBiplexCoreSourceStreams
+
+import CasperLean.Blocks.FftBiplexCoreSourceStructure
+
+import CasperLean.Blocks.FftBiplexCoreSourceClean
+
+import CasperLean.Blocks.FftBiplexCoreSourceEquations
+
+import CasperLean.Blocks.FftBiplexCoreSourceSchedule
+
+import CasperLean.Blocks.FftBiplexCoreSourceCollect
+
+import CasperLean.Blocks.FftBiplexCoreSourceOutput
+
+import CasperLean.Blocks.FftBiplexCoreSourceRun
+
+import CasperLean.Blocks.FftBiplexCoreSourceOut
+
+import CasperLean.FFT.FftBiplexInitNaturalFrame
+
+import CasperLean.FFT.FftBiplexInitCorrectness
+
+import CasperLean.Blocks.FftBiplexInitSmallValues
+
+import CasperLean.Blocks.FftBiplexInitSmallOutput
+
+import CasperLean.Blocks.FftBiplexInitSmallSync
+
+import CasperLean.FFT.FftBiplexInitInputCorrectness
+
+import CasperLean.FFT.FftBiplexShiftedRangeConditions
+
+import CasperLean.FFT.BiplexShiftedGain
+
+import CasperLean.FFT.FftBiplexShiftedRangeClosedForm
+
+import CasperLean.FFT.FftBiplexShiftedRangeExamples
+
+import CasperLean.FFT.BiplexShiftedCoefficientBudget
+
+import CasperLean.FFT.BiplexShiftedTotalBudget
+
+import CasperLean.FFT.FftBiplexInitHeadroomMax
+
+import CasperLean.FFT.FftBiplexShiftedRangeCorrectness
+
+import CasperLean.FFT.FftBiplexSixteen
+
+import CasperLean.FFT.FftBiplexSixteenSource
+
+import CasperLean.FFT.FftBiplexSixteenCorrectness
+import CasperLean.Blocks.AdderTreeRunArithmetic
+import CasperLean.Blocks.AdderTreeRunCollect
+import CasperLean.Blocks.AdderTreeRunCorrectness
+import CasperLean.Blocks.AdderTreeRunDrivers
+import CasperLean.Blocks.AdderTreeRunEquations
+import CasperLean.Blocks.AdderTreeRunNodeLaws
+import CasperLean.Blocks.AdderTreeRunNodeProofs
+import CasperLean.Blocks.AdderTreeRunNodeValues
+import CasperLean.Blocks.AdderTreeRunOrder
+import CasperLean.Blocks.AdderTreeRunOutput
+import CasperLean.Blocks.AdderTreeRunPrefix
+import CasperLean.Blocks.AdderTreeRunProofs
+import CasperLean.Blocks.AdderTreeRunSchedule
+import CasperLean.Blocks.AdderTreeRunSignalValues
+import CasperLean.Blocks.AdderTreeRunStageValues
+import CasperLean.Blocks.AdderTreeRunStreams
+import CasperLean.Blocks.AdderTreeRunStructure
+import CasperLean.Blocks.EdgeDetectRunCorrectness
+import CasperLean.Blocks.EdgeDetectRunProofs
+import CasperLean.Blocks.EdgeDetectRunStreams
+import CasperLean.Blocks.EdgeDetectRunStructure
+import CasperLean.Blocks.EdgeDetectRunValues
+import CasperLean.Blocks.MungeOneRunProofs
+import CasperLean.Blocks.SyncDelayProgRunArithmetic
+import CasperLean.Blocks.SyncDelayProgRunCommit
+import CasperLean.Blocks.SyncDelayProgRunCorrectness
+import CasperLean.Blocks.SyncDelayProgRunCycle
+import CasperLean.Blocks.SyncDelayProgRunFeedback
+import CasperLean.Blocks.SyncDelayProgRunPass
+import CasperLean.Blocks.SyncDelayProgRunProofs
+import CasperLean.Blocks.SyncDelayProgRunStructure
+import CasperLean.Blocks.SyncDelayProgRunTrace
+import CasperLean.Blocks.SyncDelayProgRunValues
+import CasperLean.Blocks.ConvertRunArithmetic
+import CasperLean.Blocks.ConvertRunBoundary
+import CasperLean.Blocks.ConvertRunCorrectness
+import CasperLean.Blocks.ConvertRunProofs
+import CasperLean.Blocks.ConvertRunStreams
+import CasperLean.Blocks.ConvertRunStructure
+import CasperLean.Blocks.ConvertRunValues
+import CasperLean.Blocks.BusMultRunCorrectness
+import CasperLean.Blocks.BusMultRunProofs
+import CasperLean.Blocks.BusMultRunStreams
+import CasperLean.Blocks.BusMultRunStructure
+import CasperLean.Blocks.BusMultRunValues
+import CasperLean.Blocks.ReorderBusDpramHistory
+import CasperLean.Blocks.ReorderBusDpramHwBridge
+import CasperLean.Blocks.ReorderBusDpramTrace
+import CasperLean.Blocks.ReorderBusDpramTraceCore
+import CasperLean.Blocks.ReorderBusDpramValues
+import CasperLean.Blocks.ReorderCurrentMapChild
+import CasperLean.Blocks.ReorderCurrentMapInit
+import CasperLean.Blocks.ReorderCurrentMapProofs
+import CasperLean.Blocks.ReorderRunInPlaceStructure
+import CasperLean.Blocks.ReorderSourceInPlace
+import CasperLean.Blocks.ReorderBusDpramCausal
+import CasperLean.Blocks.ReorderRunInPlaceBoundary
+import CasperLean.Blocks.ReorderRunInPlaceCommit
+import CasperLean.Blocks.ReorderRunInPlaceControl
+import CasperLean.Blocks.ReorderRunInPlaceCorrectness
+import CasperLean.Blocks.ReorderRunInPlaceCounter
+import CasperLean.Blocks.ReorderRunInPlaceInterface
+import CasperLean.Blocks.ReorderRunInPlacePrune
+import CasperLean.Blocks.ReorderRunInPlaceReplay
+import CasperLean.Blocks.ReorderRunInPlaceStart
+import CasperLean.Blocks.ReorderRunInPlaceTrace
+import CasperLean.Blocks.BiplexCoreStageSourceProofs
+import CasperLean.Blocks.CosinRunSharedResolvedMisc
+import CasperLean.Blocks.CosinRunSharedResolvedProofs
+import CasperLean.Blocks.CosinRunSharedResolvedRun
+import CasperLean.Blocks.CosinRunSharedResolvedStreams
+import CasperLean.Blocks.CosinRunSharedResolvedStructure
+import CasperLean.Blocks.CosinRunSharedResolvedTiming
+import CasperLean.Blocks.CosinRunSharedResolvedValues
+import CasperLean.Blocks.ReorderRunInPlaceAddress
+import CasperLean.Blocks.ReorderRunInPlacePositiveCorrectness
+import CasperLean.Blocks.ReorderRunInPlacePositiveEquations
+import CasperLean.Blocks.ReorderRunInPlacePositiveInitial
+import CasperLean.Blocks.ReorderRunInPlacePositiveProofs
+import CasperLean.Blocks.ReorderRunInPlacePositiveSeed
+import CasperLean.Blocks.ReorderRunInPlacePositiveSucc
+import CasperLean.Blocks.ReorderRunInPlacePositiveSuccBase
+import CasperLean.Blocks.ReorderRunInPlacePositiveSuccBuffer
+import CasperLean.Blocks.ReorderRunInPlacePositiveSuccExpand
+import CasperLean.Blocks.ReorderRunInPlacePositiveSuccFirst
+import CasperLean.Blocks.ReorderRunInPlacePositiveSuccMap
+import CasperLean.Blocks.ReorderRunInPlacePositiveSuccMux
+import CasperLean.Blocks.ReorderRunInPlacePositiveSuccReady
+import CasperLean.Blocks.ReorderRunInPlacePositiveSuccRep
+import CasperLean.Blocks.ReorderRunInPlacePositiveSuccRom
+import CasperLean.Blocks.ReorderRunInPlacePositiveSuccSecond
+import CasperLean.Blocks.ReorderRunInPlacePositiveSuccThird
+import CasperLean.Blocks.ReorderRunInPlacePositiveSuccWait
+import CasperLean.Blocks.ReorderRunInPlacePositiveTrace
+import CasperLean.Blocks.ReorderRunInPlacePositiveTraceCore
+import CasperLean.Blocks.ReorderRunInPlacePrefix
+import CasperLean.Blocks.TwiddleGeneralTableResolved
+import CasperLean.FFT.FftBiplexEightResolvedCoefficientAccuracy
+import CasperLean.FFT.FftBiplexEightResolvedRom
+import CasperLean.FFT.FftBiplexEightResolvedNumeric
+import CasperLean.FFT.FftBiplexEightResolvedNumericAlgebra
+import CasperLean.FFT.FftBiplexEightResolvedNumericTrace
+import CasperLean.FFT.FftBiplexEightResolvedStageGraph
+import CasperLean.FFT.FftBiplexEightResolvedCoeffGen
+import CasperLean.FFT.FftBiplexEightResolvedOuter
+import CasperLean.Blocks.CosinRunSharedResolvedFit
+import CasperLean.Blocks.CoeffGenStageThreeResolved
+import CasperLean.Blocks.CoeffGenStageThreeResolvedReset
+import CasperLean.Blocks.CoeffGenStageThreeResolvedMisc
+import CasperLean.FFT.FftBiplexEightResolvedOut
+import CasperLean.FFT.FftBiplexEightResolvedCoeffPhase
+import CasperLean.FFT.FftBiplexEightResolvedNumericBounds
+import CasperLean.FFT.FftBiplexEightResolvedNumericFrame
+import CasperLean.FFT.FftBiplexEightResolvedNumericDft
+import CasperLean.FFT.FftBiplexEightResolvedOuterSync
+import CasperLean.FFT.FftBiplexEightResolvedOuterDft
+import CasperLean.FFT.FftBiplexEightResolvedCore
+import CasperLean.FFT.FftBiplexEightResolved
+import CasperLean.FFT.FftBiplexEightResolvedStageRetimingCore
+import CasperLean.FFT.FftBiplexEightResolvedStagePorts
+import CasperLean.FFT.FftBiplexEightResolvedTwiddleInputs
+import CasperLean.FFT.FftBiplexEightResolvedTwiddleExpand
+import CasperLean.FFT.FftBiplexEightResolvedTwiddleValues
+import CasperLean.FFT.FftBiplexEightResolvedTwiddleControls
+import CasperLean.FFT.FftBiplexEightResolvedTwiddleTiming
+import CasperLean.FFT.FftBiplexEightResolvedButterflyValues
+import CasperLean.FFT.FftBiplexEightResolvedStageValues
+import CasperLean.FFT.FftBiplexEightResolvedStageRetiming
+import CasperLean.FFT.FftBiplexEightResolvedStageRetimingOutput
+import CasperLean.FFT.FftBiplexEightResolvedStageFrame
+import CasperLean.FFT.FftBiplexEightResolvedCoreFrame
+import CasperLean.FFT.FftBiplexEightResolvedCoreRetiming
+import CasperLean.FFT.FftBiplexEightResolvedCorePrefix
+import CasperLean.FFT.FftBiplexEightResolvedCorrectness
+
+import CasperLean.Core.Diagram
+import CasperLean.Core.SysgenExt
+import CasperLean.Certified
+import CasperLean.Candidates
+import CasperLean.Simulink

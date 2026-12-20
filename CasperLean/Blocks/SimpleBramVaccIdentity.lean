@@ -42,7 +42,7 @@ structure IdentityState (c : Config) where
   control : Control
 
 def IdentityState.initial (c : Config) : IdentityState c :=
-  ⟨DataState.initial [] c.memorySize, ⟨0, false⟩⟩
+  ⟨DataState.initial [] c.memorySize, initialControl⟩
 
 /-- Tag the current input event and retain exactly the feedback chosen by
 the real source control; no contributor specification is consulted here. -/

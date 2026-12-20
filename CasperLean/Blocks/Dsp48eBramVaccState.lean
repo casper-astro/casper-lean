@@ -38,18 +38,20 @@ theorem pulse_step_count_bound (c : Config) (s : PulseState) (input : Bool)
   · exact Nat.zero_le _
   · split
     · rename_i hvalid
-      have hne : s.count ≠ c.length := by simpa [pulseValid] using hvalid
+      have hne : s.count ≠ c.length := by
+        simp [pulseValid, extenderValid] at hvalid
+        exact hvalid.2
       omega
     · exact hs
 
 /-- All represented registers and memory cells initialize to zero; the edge
 detector initializes low. There is no unspecified initial accumulator token. -/
 theorem initial_state_exact :
-    initial.pulse.previous = false ∧ initial.pulse.count = 0 ∧
+    initial.pulse.previous = false ∧ initial.pulse.armed = false ∧ initial.pulse.count = 0 ∧
     initial.dsp.ab = 0 ∧ initial.dsp.c = 0 ∧ initial.dsp.op = 0 ∧
     initial.p = 0 ∧ initial.ram.cursor = 0 ∧
     (∀ a, initial.ram.slots a = 0) ∧ initial.read0 = 0 ∧ initial.read1 = 0 := by
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, rfl, rfl⟩
 
 structure StateBounds (c : Config) (s : CircuitState) : Prop where
   p : s.p < 2 ^ 48
@@ -139,12 +141,15 @@ theorem state_invariants (c : Config) (xs : Nat → Input) (t : Nat) :
     (run c xs t).ram.cursor < c.ramPeriod ∧
     (run c xs t).pulse.previous = previousInput (fun s => (xs s).newAcc) t ∧
     (run c xs t).pulse.count ≤ c.length ∧
-    (run c xs t).pulse.count = min c.length (t - epoch (fun s => (xs s).newAcc) t) := by
+    (run c xs t).pulse.armed = decide (0 < epoch (fun s => (xs s).newAcc) t) ∧
+    (run c xs t).pulse.count = countSpec c (fun s => (xs s).newAcc) t := by
   have h := run_state_bounds c xs t
   refine ⟨h.p, h.ab, h.cWord, h.op, h.memory, h.read0, h.read1, h.inactive,
-    h.cursor, ?_, h.count, ?_⟩
+    h.cursor, ?_, h.count, ?_, ?_⟩
   · rw [run_pulse]
     exact pulseRun_previous c (fun s => (xs s).newAcc) t
+  · rw [run_pulse]
+    exact pulseRun_armed c (fun s => (xs s).newAcc) t
   · rw [run_pulse]
     exact pulseRun_count c (fun s => (xs s).newAcc) t
 
@@ -155,7 +160,7 @@ theorem physical_clock (c : Config) (s : CircuitState) (x : Input) :
     let addr := s.ram.cursor % (c.length - 4)
     next.dsp.ab = (s.read1 % 2 ^ c.width) % 2 ^ 48 ∧
     next.dsp.c = (x.numerator % (2 ^ 48 : Int)).toNat ∧
-    next.dsp.op = (if s.pulse.count = c.length then 15 else 12) ∧
+    next.dsp.op = (if s.pulse.armed && s.pulse.count != c.length then 12 else 15) ∧
     next.p = (if s.dsp.op = 12 then s.dsp.c % 2 ^ 48
       else if s.dsp.op = 15 then (s.dsp.ab + s.dsp.c) % 2 ^ 48 else 0) ∧
     next.read0 = s.ram.slots addr ∧ next.read1 = s.read0 ∧
@@ -165,7 +170,8 @@ theorem physical_clock (c : Config) (s : CircuitState) (x : Input) :
   refine ⟨?_, rfl, ?_, rfl, rfl, rfl, rfl, fun _ => rfl⟩
   · simp only [step, dspLoad, split_join_exact, outputBits, trunc_idempotent]
     rfl
-  · by_cases h : s.pulse.count = c.length <;> simp [step, dspLoad, opmode, outputValid, pulseValid, h]
+  · change opmode (outputValid c s) = if outputValid c s then 12 else 15
+    cases outputValid c s <;> rfl
 
 theorem public_decode (c : Config) (s : CircuitState) :
     let bits := s.read1 % 2 ^ c.width

@@ -169,7 +169,7 @@ structure Drawing where
   adder : FormatRead
   delay : NumericRead
   pulse : NumericRead
-  counter : Option Value
+  counter : FormatRead
 
 def wired (d : Drawing) := d.inputOne && d.inputTwo && d.feedback
 
@@ -183,7 +183,7 @@ def reusable (d : Drawing) (f : Fields) : Bool :=
   let types := popupTypes f.arith
   wired d && agrees d.constant (types.1, w, b) &&
     agrees d.adder (types.2, w, b) && lengthsOK d n &&
-    agrees d.counter (doubleVal (nextPowerWidth n.toNat))
+    agrees d.counter (.text "Count Limited", doubleVal (n - 1), doubleVal (nextPowerWidth n.toNat))
 
 inductive Command where
   | munge (args : Args)
@@ -196,14 +196,15 @@ def redraw (args : Args) (f : Fields) (m : Bindings) : List Command :=
   let n := integerField f.len
   let delay := if m.len then "double(vec_len) - 4" else toString (n - 4)
   let pulse := if m.len then "double(vec_len)" else toString n
-  let counter := if m.len then "nextpow2(double(vec_len))" else toString (nextPowerWidth n.toNat)
+  let counterTo := if m.len then "double(vec_len) - 1" else toString (n - 1)
+  let counterBits := if m.len then "nextpow2(double(vec_len))" else toString (nextPowerWidth n.toNat)
   let width := if m.bits then "double(n_bits)" else toString (integerField f.bits)
   let point := if m.point then "double(bin_pt)" else toString (integerField f.point)
   let format := fun a => [("arith_type", a), ("n_bits", Value.text width), ("bin_pt", .text point)]
   [.munge args] ++ (managed .address).map Command.ensureActive ++
     [.restore "delay_bram" "DelayLen" delay (n - 4), .restore "pulse_ext" "pulse_len" pulse n,
      .write "delay_bram" [("DelayLen", .text delay)], .write "pulse_ext" [("pulse_len", .text pulse)],
-     .write "Counter" [("n_bits", .text counter)],
+     .write "Counter" [("cnt_type", .text "Count Limited"), ("cnt_to", .text counterTo), ("n_bits", .text counterBits)],
      .write "Constant" (format (popupTypes f.arith).1), .write "Adder" (format (popupTypes f.arith).2),
      .connectMissing "Delay8" 1 "Adder" 1, .connectMissing "Mux" 1 "Adder" 2,
      .connectMissing "Adder" 1 "delay_bram" 1]
@@ -493,7 +494,7 @@ theorem drawing_exact (d : Drawing) (f : Fields) :
       d.delay.workspace = some (.number "double" (n - 4)) ∧
       d.pulse.evaluated ∧ d.pulse.resolved = some (.number "double" n) ∧
       d.pulse.workspace = some (.number "double" n) ∧
-      d.counter = some (.number "double" (sourceCeilLog2 n.toNat)) := by
+      d.counter = some (.text "Count Limited", .number "double" (n - 1), .number "double" (sourceCeilLog2 n.toNat)) := by
   simp only [reusable, wired, lengthsOK, bindingOK, doubleVal, nextPowerWidth,
     sourceCeilLog2, Bool.and_eq_true, agrees_exact, and_assoc]
 
@@ -501,7 +502,8 @@ theorem redraw_exact (args : Args) (f : Fields) (m : Bindings) :
     let n := integerField f.len
     let d := if m.len then "double(vec_len) - 4" else toString (n - 4)
     let p := if m.len then "double(vec_len)" else toString n
-    let k := if m.len then "nextpow2(double(vec_len))" else toString (sourceCeilLog2 n.toNat)
+    let kt := if m.len then "double(vec_len) - 1" else toString (n - 1)
+    let kb := if m.len then "nextpow2(double(vec_len))" else toString (sourceCeilLog2 n.toNat)
     let w := if m.bits then "double(n_bits)" else toString (integerField f.bits)
     let b := if m.point then "double(bin_pt)" else toString (integerField f.point)
     redraw args f m =
@@ -509,7 +511,7 @@ theorem redraw_exact (args : Args) (f : Fields) (m : Bindings) :
        .ensureActive "pulse_ext", .ensureActive "Counter",
        .restore "delay_bram" "DelayLen" d (n - 4), .restore "pulse_ext" "pulse_len" p n,
        .write "delay_bram" [("DelayLen", .text d)], .write "pulse_ext" [("pulse_len", .text p)],
-       .write "Counter" [("n_bits", .text k)],
+       .write "Counter" [("cnt_type", .text "Count Limited"), ("cnt_to", .text kt), ("n_bits", .text kb)],
        .write "Constant" [("arith_type", (popupTypes f.arith).1), ("n_bits", .text w), ("bin_pt", .text b)],
        .write "Adder" [("arith_type", (popupTypes f.arith).2), ("n_bits", .text w), ("bin_pt", .text b)],
        .connectMissing "Delay8" 1 "Adder" 1, .connectMissing "Mux" 1 "Adder" 2,
@@ -599,7 +601,7 @@ def catalogDrawing (p : Parameters) : Drawing :=
    triple (if p.arithmetic == .signed then "Signed (2's comp)" else "Unsigned"),
    triple (if p.arithmetic == .signed then "Signed  (2's comp)" else "Unsigned"),
    numeric (p.vectorLength - 4), numeric p.vectorLength,
-   some (doubleVal (sourceCeilLog2 p.vectorLength.toNat))⟩
+   some (.text "Count Limited", doubleVal (p.vectorLength - 1), doubleVal (sourceCeilLog2 p.vectorLength.toNat))⟩
 
 theorem catalog_drawing_matches (p : Parameters) :
     reusable (catalogDrawing p) (readFields (callback p)) = true := by

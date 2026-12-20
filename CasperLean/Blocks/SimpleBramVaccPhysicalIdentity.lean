@@ -33,7 +33,7 @@ structure PhysicalIdentityState (c : Config) where
   control : Control
 
 def PhysicalIdentityState.initial (c : Config) : PhysicalIdentityState c :=
-  ⟨PhysicalDataState.initial [] (fun _ => []), ⟨0, false⟩⟩
+  ⟨PhysicalDataState.initial [] (fun _ => []), initialControl⟩
 
 /-- The physical machine selects the executed feedback tags and appends
 the current clock identity before the ordinary physical datapath advances. -/

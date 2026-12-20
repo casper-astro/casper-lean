@@ -82,6 +82,7 @@ namespace Casper.Dsp48eBramVacc.Client
 #check Casper.Dsp48eBramVacc.control_constants_exact
 #check Casper.Dsp48eBramVacc.ram_parameters_exact
 #check Casper.Dsp48eBramVacc.pulse_parameters_exact
+#check Casper.Dsp48eBramVacc.gate_parameters_exact
 #check Casper.Dsp48eBramVacc.edge_parameters_exact
 
 -- The public adapter preserves negative cases and the initializer's first error.
@@ -95,7 +96,7 @@ example (r : RawConfig) : validate r = none ↔ ∃ c : Config, c.raw = r :=
 -- A client can use the exact public event-window statement for every history.
 example (c : Config) (ns : Nat → Bool) (t : Nat) :
     pulseValid c (pulseRun c ns t) = true ↔
-      t < c.length ∨ ∃ s, s < t ∧ rising ns s = true ∧ t ≤ s + c.length := by
+      ∃ s, s < t ∧ rising ns s = true ∧ t ≤ s + c.length := by
   rw [pulseRun_valid]
   exact pulse_window c ns t
 
@@ -105,8 +106,13 @@ example (c : Config) (feedback : Nat) (x : Input) :
       trunc c.width (ingress x.numerator + trunc c.width feedback) := by
   simpa using dsp_arithmetic c feedback false x
 
-example (c : Config) : pulseValid c pulseInitial = true :=
-  pulse_initial_valid c
+example (c : Config) : pulseValid c pulseInitial = false :=
+  pulse_initial_quiet c
+
+example (c : Config) (xs : Nat → Input) (t : Nat)
+    (quiet : ∀ s < t, (xs s).newAcc = false) :
+    (observe c (run c xs t)).valid = false :=
+  cold_start_quiet c xs t quiet
 
 -- The client receives the complete runner-to-independent-specification result.
 example (c : Config) (xs : Nat → Input) (t : Nat) :
@@ -151,23 +157,25 @@ example (c : Config) (xs : Nat → Input) (s t : Nat)
   (restart_window c xs s t edge hst last).1
 
 example (c : Config) (xs : Nat → Input) (t : Nat) :
-    (run c xs (t+1)).dsp.op = 12 ↔ t < c.length ∨
+    (run c xs (t+1)).dsp.op = 12 ↔
       ∃ s, s < t ∧ (xs s).newAcc = true ∧
         (s = 0 ∨ (xs (s-1)).newAcc = false) ∧ t ≤ s + c.length :=
   (embedded_windows c xs t).2.1
 
 example (c : Config) (xs : Nat → Input) (t : Nat) (h : t < c.length) :
     outputBits c (run c xs (t + c.length)) = ingress (xs t).numerator % 2 ^ c.width :=
-  (window_feedback c xs t).1 (.inl h)
+  by
+    rw [output_recurrence, output_startup c xs t h]
+    cases outputValid c (run c xs t) <;> simp [combine, trunc]
 
 example (c : Config) (xs : Nat → Input) (t : Nat)
-    (h : ¬ (t < c.length ∨ ∃ s, s < t ∧ requestAt xs s ∧ t ≤ s + c.length)) :
+    (h : ¬ (∃ s, s < t ∧ requestAt xs s ∧ t ≤ s + c.length)) :
     outputBits c (run c xs (t + c.length)) =
       (ingress (xs t).numerator + outputBits c (run c xs t)) % 2 ^ c.width :=
   (window_feedback c xs t).2 h
 
-example : (List.range 10).map (fun t => (extenderCount 4 (fun _ => true) t).count != 4) =
-    [true, true, true, true, true, false, false, false, false, false] :=
+example : (List.range 10).map (fun t => extenderValid 4 (extenderCount 4 (fun _ => true) t)) =
+    [false, true, true, true, true, false, false, false, false, false] :=
   extender_rst_example
 
 example (c : Config) (xs : Nat → Input) (t : Nat) :

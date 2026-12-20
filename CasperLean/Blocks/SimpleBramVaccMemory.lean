@@ -174,7 +174,7 @@ structure PhysicalState (c : Config) where
   control : Control
 
 def PhysicalState.initial (c : Config) (initialMemory : Nat → BitVec c.width) : PhysicalState c :=
-  ⟨PhysicalDataState.initial 0 initialMemory, ⟨0, false⟩⟩
+  ⟨PhysicalDataState.initial 0 initialMemory, initialControl⟩
 
 def physicalStep (c : Config) (s : PhysicalState c) (x : Sample) (newAcc : Bool) : PhysicalState c :=
   let feedback := if valid c.length s.control then 0 else s.data.ram1

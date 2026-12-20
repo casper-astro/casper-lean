@@ -78,7 +78,7 @@ structure State (c : Config) where
   control : Control
 
 def State.initial (c : Config) : State c :=
-  ⟨DataState.initial 0 c.memorySize, ⟨0, false⟩⟩
+  ⟨DataState.initial 0 c.memorySize, initialControl⟩
 
 def step (c : Config) (s : State c) (x : Sample) (newAcc : Bool) : State c :=
   let feedback := if valid c.length s.control then 0 else s.data.ram1
@@ -188,6 +188,75 @@ def wiring : List (String × String) :=
 
 theorem interface_shape : publicInputs.length = 2 ∧ publicOutputs.length = 2 ∧
     nodeKinds.length = 5 ∧ wiring.length = 9 := by decide
+
+/-- The embedded extender and its edge detector, with each fanout expanded. -/
+def pulseNodes : List (String × String × String × String) := [
+  ("system_1006", "1007", "in", "Inport"),
+  ("system_1006", "1008", "Constant5", "xbsIndex_r4/Constant"),
+  ("system_1006", "1009", "Counter3", "xbsIndex_r4/Counter"),
+  ("system_1006", "1010", "Relational5", "xbsIndex_r4/Relational"),
+  ("system_1006", "1011", "posedge", "SubSystem"),
+  ("system_1006", "1245", "Armed", "xbsIndex_r4/Register"),
+  ("system_1006", "1246", "Gate", "xbsIndex_r4/Logical"),
+  ("system_1006", "1017", "out", "Outport"),
+  ("system_1011", "1012", "In", "Inport"),
+  ("system_1011", "1013", "Delay", "xbsIndex_r4/Delay"),
+  ("system_1011", "1014", "Inverter", "xbsIndex_r4/Inverter"),
+  ("system_1011", "1015", "Logical", "xbsIndex_r4/Logical"),
+  ("system_1011", "1016", "Out", "Outport")]
+
+def pulseWires : List (String × String) := [
+  ("1011#out:1", "1009#in:1"),
+  ("1011#out:1", "1245#in:1"),
+  ("1011#out:1", "1245#in:2"),
+  ("1007#out:1", "1011#in:1"),
+  ("1010#out:1", "1246#in:1"),
+  ("1245#out:1", "1246#in:2"),
+  ("1246#out:1", "1017#in:1"),
+  ("1246#out:1", "1009#in:2"),
+  ("1008#out:1", "1010#in:2"),
+  ("1009#out:1", "1010#in:1"),
+  ("1015#out:1", "1016#in:1"),
+  ("1012#out:1", "1015#in:2"),
+  ("1012#out:1", "1013#in:1"),
+  ("1014#out:1", "1015#in:1"),
+  ("1013#out:1", "1014#in:1")]
+
+theorem pulse_wiring :
+    (pulseNodes.map (fun n => n.2.1)).Nodup ∧
+    (pulseWires.map Prod.snd).Nodup ∧ pulseWires.length = 15 ∧
+    (pulseWires.filter (fun w => w.1 == "1011#out:1")).map Prod.snd =
+      ["1009#in:1", "1245#in:1", "1245#in:2"] ∧
+    (pulseWires.filter (fun w => w.1 == "1246#out:1")).map Prod.snd =
+      ["1017#in:1", "1009#in:2"] := by decide
+
+/-- Saved control masks by SID. Logical blocks use full precision, so their
+inactive numeric format fields do not override Boolean inputs. -/
+def controlSettings : List (String × List (String × String)) := [
+  ("1006", [("mask:pulse_len", "double(vec_len)"), ("mask_initialization", "bits = ceil(log2(pulse_len+1));")]),
+  ("1008", [("const", "pulse_len"),
+          ("arith_type", "Unsigned"), ("n_bits", "bits"), ("bin_pt", "0")]),
+  ("1009", [("cnt_type", "Free Running"), ("cnt_to", "1023"), ("operation", "Up"),
+          ("start_count", "0"), ("cnt_by_val", "1"),
+          ("arith_type", "Unsigned"), ("n_bits", "bits"), ("bin_pt", "0"), ("load_pin", "off"), ("rst", "on"), ("en", "on")]),
+  ("1010", [("mode", "a!=b"), ("op_type", "Bool"), ("en", "off"), ("latency", "0")]),
+  ("1245", [("init", "0"), ("rst", "off"), ("en", "on")]),
+  ("1246", [("logical_function", "AND"), ("inputs", "2"), ("en", "off"), ("latency", "0"), ("precision", "Full"),
+          ("arith_type", "Unsigned"), ("n_bits", "8"), ("bin_pt", "2")]),
+  ("1013", [("rst", "off"), ("en", "off"), ("latency", "1")]),
+  ("1014", [("en", "off"), ("latency", "0")]),
+  ("1015", [("logical_function", "AND"), ("inputs", "2"), ("en", "off"), ("latency", "0"), ("precision", "Full"),
+          ("arith_type", "Unsigned"), ("n_bits", "8"), ("bin_pt", "2")])]
+
+def controlSetting (sid key : String) : Option String :=
+  (controlSettings.lookup sid).bind (fun fields => fields.lookup key)
+
+theorem gate_settings :
+    controlSetting "1245" "init" = some "0" ∧ controlSetting "1245" "en" = some "on" ∧
+    controlSetting "1245" "rst" = some "off" ∧ controlSetting "1246" "latency" = some "0" ∧
+    controlSetting "1246" "logical_function" = some "AND" ∧
+    controlSetting "1246" "precision" = some "Full" ∧
+    controlSettings.lookup "1246" = controlSettings.lookup "1015" := by decide
 
 theorem composed_storage (c : Config) : c.memorySize + 2 + 2 = c.length := by
   simp [Config.length, Nat.add_assoc]

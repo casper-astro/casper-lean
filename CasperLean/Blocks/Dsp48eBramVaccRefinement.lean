@@ -86,7 +86,7 @@ theorem run_queue_step (c : Config) (xs : Nat → Input) (t i : Nat)
 
 theorem valid_exact_window (c : Config) (xs : Nat → Input) (t : Nat) :
     outputValid c (run c xs t) = true ↔
-      t < c.length ∨ ∃ s, s < t ∧
+      ∃ s, s < t ∧
         rising (fun t => (xs t).newAcc) s = true ∧ t ≤ s + c.length := by
   rw [valid_contract]
   exact pulse_window c _ t

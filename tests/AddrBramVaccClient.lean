@@ -36,8 +36,12 @@ example :
       sourceRoute "system_1" "pulse_ext" 1 "Delay1" 1,
       sourceRoute "system_1" "pulse_ext" 1 "Mux" 1,
       sourceRoute "system_1" "din" 1 "Delay8" 1,
-      sourceRoute "system_1" "new_acc" 1 "Delay4" 1,
+      sourceRoute "system_1" "new_acc" 1 "EdgeDelay" 1,
+      sourceRoute "system_1" "new_acc" 1 "EdgeAnd" 2,
       sourceRoute "system_1" "new_acc" 1 "pulse_ext" 1,
+      sourceRoute "system_1" "EdgeDelay" 1 "EdgeInv" 1,
+      sourceRoute "system_1" "EdgeInv" 1 "EdgeAnd" 1,
+      sourceRoute "system_1" "EdgeAnd" 1 "Delay4" 1,
       sourceRoute "system_1" "delay_bram" 1 "Delay2" 1,
       sourceRoute "system_1" "delay_bram" 1 "Mux" 2,
       sourceRoute "system_1" "Adder" 1 "delay_bram" 1] :=
@@ -54,9 +58,13 @@ example :
 example :
     sourceWires.filter (fun w => w.system == "system_13") = [
       sourceRoute "system_13" "posedge" 1 "Counter3" 1,
+      sourceRoute "system_13" "posedge" 1 "Armed" 1,
+      sourceRoute "system_13" "posedge" 1 "Armed" 2,
       sourceRoute "system_13" "in" 1 "posedge" 1,
-      sourceRoute "system_13" "Relational5" 1 "out" 1,
-      sourceRoute "system_13" "Relational5" 1 "Counter3" 2,
+      sourceRoute "system_13" "Relational5" 1 "Gate" 1,
+      sourceRoute "system_13" "Armed" 1 "Gate" 2,
+      sourceRoute "system_13" "Gate" 1 "out" 1,
+      sourceRoute "system_13" "Gate" 1 "Counter3" 2,
       sourceRoute "system_13" "Constant5" 1 "Relational5" 2,
       sourceRoute "system_13" "Counter3" 1 "Relational5" 1] :=
   source_pulse_routes
@@ -261,14 +269,15 @@ example (d : Drawing) (f : Fields) :
       d.delay.workspace = some (.number "double" (n - 4)) ∧
       d.pulse.evaluated ∧ d.pulse.resolved = some (.number "double" n) ∧
       d.pulse.workspace = some (.number "double" n) ∧
-      d.counter = some (.number "double" (sourceCeilLog2 n.toNat)) :=
+      d.counter = some (.text "Count Limited", .number "double" (n - 1), .number "double" (sourceCeilLog2 n.toNat)) :=
   drawing_exact d f
 
 example (args : Args) (f : Fields) (m : Bindings) :
     let n := integerField f.len
     let d := if m.len then "double(vec_len) - 4" else toString (n - 4)
     let p := if m.len then "double(vec_len)" else toString n
-    let k := if m.len then "nextpow2(double(vec_len))" else toString (sourceCeilLog2 n.toNat)
+    let kt := if m.len then "double(vec_len) - 1" else toString (n - 1)
+    let kb := if m.len then "nextpow2(double(vec_len))" else toString (sourceCeilLog2 n.toNat)
     let w := if m.bits then "double(n_bits)" else toString (integerField f.bits)
     let b := if m.point then "double(bin_pt)" else toString (integerField f.point)
     redraw args f m =
@@ -276,7 +285,7 @@ example (args : Args) (f : Fields) (m : Bindings) :
        .ensureActive "pulse_ext", .ensureActive "Counter",
        .restore "delay_bram" "DelayLen" d (n - 4), .restore "pulse_ext" "pulse_len" p n,
        .write "delay_bram" [("DelayLen", .text d)], .write "pulse_ext" [("pulse_len", .text p)],
-       .write "Counter" [("n_bits", .text k)],
+       .write "Counter" [("cnt_type", .text "Count Limited"), ("cnt_to", .text kt), ("n_bits", .text kb)],
        .write "Constant" [("arith_type", (popupTypes f.arith).1), ("n_bits", .text w), ("bin_pt", .text b)],
        .write "Adder" [("arith_type", (popupTypes f.arith).2), ("n_bits", .text w), ("bin_pt", .text b)],
        .connectMissing "Delay8" 1 "Adder" 1, .connectMissing "Mux" 1 "Adder" 2,
@@ -332,7 +341,8 @@ example (span period : Nat) (x : Nat → Bool) (t k : Nat)
     (rise : x t = true ∧ (t = 0 ∨ x (t - 1) = false))
     (quiet : ∀ j, t < j → j ≤ t + k → ¬(x j = true ∧ x (j - 1) = false)) :
     pulseSelect span (controlRun span period x (t + 1 + k)) = decide (k < span) ∧
-    (controlRun span period x (t + 2 + k)).we = decide (k < span) :=
+    (controlRun span period x (t + 2 + k)).we = decide (k < span) ∧
+    (controlRun span period x (t + 2 + k)).address = k % period :=
   control_restart_window span period x t k rise quiet
 
 example (span period : Nat) (x : Nat → Bool) (t k : Nat)
@@ -340,18 +350,48 @@ example (span period : Nat) (x : Nat → Bool) (t k : Nat)
     (high : ∀ j, t ≤ j → j ≤ t + k → x j = true) :
     pulseSelect span (controlRun span period x (t + 1 + k)) = decide (k < span) ∧
     (controlRun span period x (t + 2 + k)).we = decide (k < span) ∧
-    (controlRun span period x (t + 2 + k)).address = 0 :=
+    (controlRun span period x (t + 2 + k)).address = k % period :=
   control_held_window span period x t k before high
 
 example (span period k : Nat) :
-    (controlRun span period (fun _ => true) (k + 2)).address = 0 ∧
+    (controlRun span period (fun _ => true) (k + 2)).address = k % period ∧
     (controlRun span period (fun _ => true) (k + 2)).we = decide (k < span) :=
-  control_held_level_reset span period k
+  control_held_level_sweep span period k
 
 example :
-    (List.range 10).map (fun t => pulseSelect 4 (controlRun 4 8 (fun _ => true) t)) =
-      [true, true, true, true, true, false, false, false, false, false] :=
+    (List.range 10).map (fun t => pulseSelect 4 (controlRun 4 4 (fun _ => true) t)) =
+      [false, true, true, true, true, false, false, false, false, false] :=
   pulse_four_ten_clocks
+
+example (c : Configuration) (bi : Int) (din : Nat → Int) (newAcc : Nat → Bool) (t : Nat)
+    (quiet : ∀ s, s < t → newAcc s = false) :
+    (publicSample c bi din newAcc t).we = false :=
+  public_cold_start_quiet c bi din newAcc t quiet
+
+example (c : Configuration) (legal : Legal c) (bi : Int)
+    (din : Nat → Int) (newAcc : Nat → Bool) (t : Nat) :
+    (publicSample c bi din newAcc t).addr < c.span :=
+  public_address_in_bounds c legal bi din newAcc t
+
+example (c : Configuration) (bi : Int) (din : Nat → Int) (newAcc : Nat → Bool)
+    (t k : Nat) (before : t = 0 ∨ newAcc (t - 1) = false)
+    (high : ∀ j, t ≤ j → j ≤ t + k → newAcc j = true) (hk : k < c.span) :
+    (publicSample c bi din newAcc (t + 2 + k)).we = true ∧
+    (publicSample c bi din newAcc (t + 2 + k)).addr = k :=
+  public_held_high_window c bi din newAcc t k before high hk
+
+#check address_counter_settings
+#check gate_settings
+#check public_held_high_no_overwrite
+
+example (u : Nat → Bool) (t : Nat) :
+    (controlRun 9 9 u t).address < 9 :=
+  controlAddress_bounded 9 9 (by decide) u t
+
+example (c : Configuration) (bi : Int) (din : Nat → Int) (u : Nat → Bool) (t : Nat) :
+    (publicSample c bi din u t).we = true ↔
+      ∃ r, r + 2 ≤ t ∧ risingInput u r = true ∧ t ≤ r + 1 + c.span :=
+  public_write_iff_recent_edge c bi din u t
 
 /- Catalog and public integration. -/
 example (p : Parameters) :

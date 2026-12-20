@@ -64,15 +64,32 @@ example (r : Resolved) (f : FloatRequest) (ht : 0 < r.taps) (hs : 0 < r.streams)
    drawing_never_instantiates_fixed_to_float r f,
    (drawing_public_and_routing_contract r f ht hs).2.2.2.2.1⟩
 
-example (c : Resolved) (x : History) (t₀ : Nat)
+example (c : Resolved) (x : History) (n t : Nat)
     (ha : c.asyncMode = true) (ht : 1 < c.taps)
-    (hidle : (x t₀).sync = true ∧ (x t₀).en = false)
-    (hrun : ∀ k, k < depth c * (c.taps - 1) →
-      (x (t₀ + 1 + k)).sync = false ∧ (x (t₀ + 1 + k)).en = true) :
-    (execute c x (t₀ + depth c * (c.taps - 1) + totalLatency c)).syncOut = some true ∧
-    phaseExec c x (t₀ + depth c * (c.taps - 1) + 1) = 0 :=
-  ⟨(idle_sync_fires_in_phase c x t₀ ha ht hidle hrun).2.2.2.2.1,
-   (idle_sync_fires_in_phase c x t₀ ha ht hidle hrun).2.2.2.2.2.2.2⟩
+    (hidle : (x n).sync = true ∧ (x n).en = false)
+    (hn : n < t) (hq : ∀ j, n < j → j < t → (x j).sync = false)
+    (he : (x t).en = true)
+    (hc : serviceCount c x t + 1 = serviceCount c x (n + 1) + syncLength c) :
+    (execute c x (t + totalLatency c)).syncOut = some true ∧
+    phaseExec c x (t + 1) = 0 := by
+  obtain ⟨_, _, _, hs, _, _, hp⟩ := idle_sync_fires_in_phase c x n t ha ht hidle hn hq he hc
+  exact ⟨hs, hp⟩
+
+example (c : Resolved) (x : History) (t : Nat)
+    (hs : ∀ j, (x j).sync = decide (j % depth c = 0)) (he : ∀ j, (x j).en = true) :
+    (execute c x (t + totalLatency c)).syncOut =
+      some (decide (syncLength c ≤ t ∧ t % depth c = 0)) :=
+  periodic_sync c x hs he t
+
+-- P=1. Stalls at both handoff and output must produce just one marker.
+private def unitPhase : Resolved := { stallConfig with pfbExp := 0 }
+private def gap : History := fun t => ⟨0, 0, t == 0, t == 0 || t == 2 || decide (4 ≤ t)⟩
+
+example : (List.range 6).map (syncExecInit unitPhase gap) =
+    [false, false, false, false, true, false] := by decide
+
+example : ((syncDelayDrawing unitPhase).1.map (·.name)) =
+    ["sync_delay1", "accepted_sync1", "sync_delay2", "accepted_sync"] := by decide
 
 example : ¬ FloatRouted 427 :=
   fixed_to_float_output_unreachable

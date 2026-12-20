@@ -4,7 +4,7 @@ import CasperLean.Blocks.PfbFirConfig
 # Resolved configuration of the real PFB FIR parent
 
 Resolved signed configuration and source-level legality partition of `pfb_fir_real`
-at `xzackli/mlib_devel@6989d899ee09873333fdad1b6c182869bcfa027f`.
+at `mlib_devel@1525e02316c693758db9f4fd3199e1c9e7c61bb2`.
 The signed adapter below classifies the represented circuit domain (`1 ≤ taps`,
 including both `T = 1` singleton and `T ≥ 2` multi-tap topologies). It is not a
 claim about the order of MATLAB exceptions. Physical input word widths are
@@ -80,7 +80,7 @@ def maskDefaults : RawConfig where
   coeffsFold := "off"
 
 /-- Fixed `pfb_fir_real_init.m` lines 55–64 now include `'fan_latency', 1`
-(and `'block_version', 3`) (`CASPER-366`). -/
+(and `'block_version', 4`) (`CASPER-366`). -/
 def fallbackDefaults : RawConfig :=
   { maskDefaults with
     bitWidthOut := 0

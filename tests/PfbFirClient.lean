@@ -147,4 +147,21 @@ example :
       .reused 7 [("latency", "4")] :=
   Mask.reuse_case_insensitive_source
 
+example (c : Config) (coeff : Coefficients c) (width : Pol c → Lane c → Nat)
+    (x : Input c width) (p : Pol c) (lane : Lane c) (imag : Bool) (t : Nat) :
+    -(2 : Int) ^ (outputBits c coeff - 1) ≤
+      (outputComponent c coeff width x p lane imag t).toInt ∧
+    (outputComponent c coeff width x p lane imag t).toInt ≤
+      (2 : Int) ^ (outputBits c coeff - 1) - 1 :=
+  outputComponent_saturation_bounds c coeff width x p lane imag t
+
+example : (Numeric.convert .nearestAway 8 1 255).toInt = 127 ∧
+    (Numeric.convert .convergent 8 1 255).toInt = 127 :=
+  ⟨Numeric.positive_full_scale_saturation_witness.1,
+   Numeric.positive_full_scale_saturation_witness.2.1⟩
+
+example (c : Config) (growth : Nat) :
+    (Source.numericOverrides c growth).adderWrap = true ∧
+    (Source.numericOverrides c growth).outputWrap = false := ⟨rfl, rfl⟩
+
 end Casper.PfbFir.Client

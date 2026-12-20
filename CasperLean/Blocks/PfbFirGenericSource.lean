@@ -3,7 +3,7 @@ import CasperLean.Blocks.PfbFirTapsContract
 
 /-!
 Source requests and resolved geometry for `casper_library_pfbs/pfb_fir_generic`
-at the repaired upstream source pin recorded by `sourceRevision`.
+at the local mlib_devel revision recorded by `sourceRevision`.
 
 The wrapper validates even tap counts of at least four before cache lookup and
 child generation, retaining the zero-tap storage case. Further
@@ -20,8 +20,8 @@ namespace Casper.PfbFirGeneric
 
 set_option maxHeartbeats 2000000
 
-def sourceRevision : String := "6989d899ee09873333fdad1b6c182869bcfa027f"
-def sourceRef : String := "6989d899ee09873333fdad1b6c182869bcfa027f"
+def sourceRevision : String := "1525e02316c693758db9f4fd3199e1c9e7c61bb2"
+def sourceRef : String := "1525e02316c693758db9f4fd3199e1c9e7c61bb2"
 def catalogEntry : String := "casper_library_pfbs/pfb_fir_generic"
 
 inductive Quantization where
@@ -893,7 +893,7 @@ def fixedOutputRequests (c : Resolved) : FixedOutputRequests :=
     productPoint := productBinaryPoint c, scaleFactor := -(c.gainBits : Int),
     convertPoint := scaledBinaryPoint c, outputWidth := c.outputWidth,
     outputPoint := outputBinaryPoint c, quantization := c.quantization,
-    overflow := "Wrap", converterLatency := c.convLatency,
+    overflow := "Saturate", converterLatency := c.convLatency,
     converterOverflowPort := false, converterMiscPort := false, scaleMiscPort := false,
     expandedWidth := componentsPerLane c * c.outputWidth,
     expandedPoint := if c.complexData then 0 else outputBinaryPoint c,
@@ -912,7 +912,7 @@ theorem fixed_output_requests_exact (c : Resolved) :
     (fixedOutputRequests c).convertPoint =
       (c.dataWidth : Int) + c.coeffWidth - 2 + c.gainBits ∧
     (fixedOutputRequests c).outputPoint = (c.outputWidth : Int) - 1 ∧
-    (fixedOutputRequests c).overflow = "Wrap" ∧
+    (fixedOutputRequests c).overflow = "Saturate" ∧
     (fixedOutputRequests c).converterLatency = c.convLatency ∧
     (fixedOutputRequests c).converterOverflowPort = false ∧
     (fixedOutputRequests c).converterMiscPort = false ∧
@@ -1365,13 +1365,13 @@ def wrapperStateArgs (defaults : Casper.PfbFirCoeffGen.MatlabValue) (fwidthText 
     (arguments : List Casper.PfbFirCoeffGen.MatlabValue) : List Casper.PfbFirCoeffGen.MatlabValue :=
   [Casper.PfbFirCoeffGen.matlabChar "defaults", defaults,
    Casper.PfbFirCoeffGen.matlabChar "fwidth_text", Casper.PfbFirCoeffGen.matlabChar fwidthText,
-   Casper.PfbFirCoeffGen.matlabChar "draw_version", Casper.PfbFirCoeffGen.matlabReal .double 4,
+   Casper.PfbFirCoeffGen.matlabChar "draw_version", Casper.PfbFirCoeffGen.matlabReal .double 5,
    Casper.PfbFirCoeffGen.matlabChar "drawing_version", Casper.PfbFirCoeffGen.matlabReal .double 1] ++ arguments
 
 theorem wrapper_cache_key_exact (defaults : Casper.PfbFirCoeffGen.MatlabValue)
     (text : String) (arguments : List Casper.PfbFirCoeffGen.MatlabValue) :
     (wrapperStateArgs defaults text arguments)[3]? = some (Casper.PfbFirCoeffGen.matlabChar text) ∧
-    (wrapperStateArgs defaults text arguments)[5]? = some (Casper.PfbFirCoeffGen.matlabReal .double 4) ∧
+    (wrapperStateArgs defaults text arguments)[5]? = some (Casper.PfbFirCoeffGen.matlabReal .double 5) ∧
     (wrapperStateArgs defaults text arguments)[7]? = some (Casper.PfbFirCoeffGen.matlabReal .double 1) :=
   ⟨rfl, rfl, rfl⟩
 

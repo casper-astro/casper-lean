@@ -7,7 +7,7 @@ import CasperLean.Blocks.PfbFirSource
 import CasperLean.Blocks.PfbFirRouting
 
 /-! Executable composition of the resolved `pfb_fir` register circuit at
-`xzackli/mlib_devel@6989d899ee09873333fdad1b6c182869bcfa027f`, unified over
+`mlib_devel@1525e02316c693758db9f4fd3199e1c9e7c61bb2`, unified over
 both singleton (`T = 1`, CASPER-220) and multi-tap (`T ≥ 2`) configurations,
 and over both automatic (`BitWidthOut = 0`, CASPER-281) and explicit output
 widths, with growth-aware conversion quantization (CASPER-065).
@@ -492,6 +492,37 @@ theorem component_numerical (c : Config) (coeff : Coefficients c)
   split
   · exact Numeric.convert_refines _ _ _ _
   · rfl
+
+/-- Every `pfb_fir` output component word lies in the signed saturating range
+`[-(2^(W-1)), 2^(W-1)-1]` where `W = outputBits c coeff`. -/
+theorem outputComponent_saturation_bounds (c : Config) (coeff : Coefficients c)
+    (width : Pol c → Lane c → Nat) (x : Input c width) (p : Pol c) (lane : Lane c)
+    (imag : Bool) (t : Nat) :
+    -(2 : Int) ^ (outputBits c coeff - 1) ≤ (outputComponent c coeff width x p lane imag t).toInt ∧
+    (outputComponent c coeff width x p lane imag t).toInt ≤ (2 : Int) ^ (outputBits c coeff - 1) - 1 := by
+  rw [component_correct]
+  unfold componentSpec
+  split
+  · exact Numeric.convert_saturation_bounds _ (outputBits_pos c coeff) _ _
+  · have hp : 0 < (2 : Int) ^ (outputBits c coeff - 1) := Int.pow_pos (by decide)
+    have hz : (0 : BitVec (outputBits c coeff)).toInt = 0 := by simp
+    rw [hz]
+    omega
+
+/-- When post-scale rounding reaches or exceeds `+2^(W-1)` (such as `+1.0` after
+unbiased rounding), `outputComponent` saturates to `+2^(W-1) - 1` instead of wrapping. -/
+theorem outputComponent_positive_full_scale_saturates (c : Config) (coeff : Coefficients c)
+    (width : Pol c → Lane c → Nat) (x : Input c width) (p : Pol c) (lane : Lane c)
+    (imag : Bool) (t : Nat) (hfilled : c.tail ≤ t)
+    (hover : (2 : Int) ^ (outputBits c coeff - 1) ≤
+      CasperLean.LastTap.rescale (outputQuantization c coeff) (outputShift c coeff)
+        (Numeric.treeResult (adderBits c coeff) c.taps
+          (Tree.sumFirst c.taps (fun slot => productSpec c coeff width x p lane imag slot (t - c.tail))))) :
+    (outputComponent c coeff width x p lane imag t).toInt =
+      (2 : Int) ^ (outputBits c coeff - 1) - 1 := by
+  rw [component_correct]
+  simp only [componentSpec, hfilled, ↓reduceIte]
+  exact Numeric.convert_positive_full_scale_saturates _ (outputBits_pos c coeff) _ _ hover
 
 theorem complete_data_contract (c : Config) (coeff : Coefficients c)
     (width : Pol c → Lane c → Nat) (x : Input c width) (t : Nat) :

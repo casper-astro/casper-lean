@@ -3,7 +3,7 @@ import CasperLean.Blocks.PfbFirTapsArithmetic
 
 /-!
 Public fixed-point and floating-point contracts for `pfb_fir_taps` at
-xzackli/mlib_devel 6989d899ee09873333fdad1b6c182869bcfa027f.
+mlib_devel 1525e02316c693758db9f4fd3199e1c9e7c61bb2.
 
 The executable uses the three storage modes (1-tap bypass, per-phase register
 bank, and banked dual-port RAM with cross-port collision forwarding), pairwise
@@ -295,7 +295,7 @@ def stallConfig : Resolved :=
 def stalledInput : History := fun t =>
   ⟨1, 1, decide (t = 0), decide (t < 4 ∨ 6 ≤ t)⟩
 
-/-- Async sync carry across stall gaps (`pfb_fir_taps_init.m:242-250`):
+/-- Async sync carry across stall gaps:
 a due pulse is suppressed while `en = false` (t = 4, 5), held in `sync_delay_en`,
 and emitted once on resume (t = 6) under both saved `sync_delay_en` and
 fixed `sync_delay_init.m`. -/
@@ -311,110 +311,9 @@ theorem stalled_sync_carried_witness :
     enabled stallConfig stalledInput 5 = false := by
   decide
 
-/-- **Explicit Positive Behavioral Theorem (Bug #6 — Idle-Cycle `sync` Phase-Lock)**:
-After an idle-cycle `sync` (`(x t₀).sync = true`, `(x t₀).en = false` in `asyncMode = true`,
-even when `phaseExec c x t₀` was at an arbitrary misaligned phase!) followed by
-`P * (c.taps - 1)` enabled clocks (`P = depth c`), `sync_delay_en` and `phaseExec`
-both load/reset on `t₀`, step in lockstep `phaseExec c x (t₀ + 1 + k) = k % depth c`,
-and `sync_out` (`execute c x (t₀ + depth c * (c.taps - 1) + totalLatency c)`) fires
-`some true` with `dvalid = some true` in exact phase with the polyphase cycle
-(`phaseExec = depth c - 1`, wrapping to `0` on the immediately following clock)! -/
-theorem idle_sync_fires_in_phase (c : Resolved) (x : History) (t₀ : Nat)
-    (ha : c.asyncMode = true) (ht : 1 < c.taps)
-    (hidle_sync : (x t₀).sync = true ∧ (x t₀).en = false)
-    (hrun : ∀ k, k < depth c * (c.taps - 1) →
-      (x (t₀ + 1 + k)).sync = false ∧ (x (t₀ + 1 + k)).en = true) :
-    let L := depth c * (c.taps - 1)
-    let t_fire := t₀ + L
-    phaseExec c x (t₀ + 1) = 0 ∧
-    syncCounter c x (t₀ + 1) = L ∧
-    (∀ k, k < L → phaseExec c x (t₀ + 1 + k) = k % depth c) ∧
-    (∀ k, k + 1 < L →
-      (execute c x (t₀ + 1 + k + totalLatency c)).syncOut = some false) ∧
-    (execute c x (t_fire + totalLatency c)).syncOut = some true ∧
-    (execute c x (t_fire + totalLatency c)).dvalid = some true ∧
-    phaseExec c x t_fire = depth c - 1 ∧
-    phaseExec c x (t_fire + 1) = 0 := by
-  dsimp only
-  let L := depth c * (c.taps - 1)
-  have hP : 0 < depth c := Nat.two_pow_pos _
-  have hL_pos : 0 < L := Nat.mul_pos hP (by omega)
-  have hL_eq : syncLength c = L := rfl
-  have hp0 : phaseExec c x (t₀ + 1) = 0 := by simp [phaseExec, hidle_sync.1]
-  have hs0 : syncCounter c x (t₀ + 1) = L := by simp [syncCounter, hidle_sync.1, hL_eq]
-  have hstep : ∀ k, k ≤ L →
-      phaseCount c x (t₀ + 1 + k) = k ∧
-      syncCounter c x (t₀ + 1 + k) = L - k ∧
-      lastAcceptedSync c x (t₀ + 1 + k) = some t₀ ∧
-      serviceCount c x (t₀ + 1 + k) = serviceCount c x (t₀ + 1) + k := by
-    intro k hk
-    induction k with
-    | zero =>
-        simp [phaseCount, syncCounter, lastAcceptedSync, acceptedSyncIn, hidle_sync.1, hL_eq]
-    | succ k ih =>
-        obtain ⟨hpc, hsc, hlas, hsrv⟩ := ih (by omega)
-        obtain ⟨hns, hen⟩ := hrun k (by omega)
-        have henab : enabled c x (t₀ + 1 + k) = true := by simp [enabled, ha, hen]
-        have hidx : t₀ + 1 + (k + 1) = (t₀ + 1 + k) + 1 := by omega
-        rw [hidx]
-        refine ⟨?_, ?_, ?_, ?_⟩
-        · simp [phaseCount, hns, henab, hpc]
-        · simp [syncCounter, hns, henab, hsc]; omega
-        · simp [lastAcceptedSync, acceptedSyncIn, hns, hlas]
-        · simp [serviceCount, henab, hsrv]; omega
-  refine ⟨hp0, hs0, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro k hk
-    rw [phase_correct, phaseSpec, (hstep k (by omega)).1]
-  · intro k hk
-    rw [public_outputs_correct c x _ (by omega)]
-    simp only [specification, Nat.le_add_left, ↓reduceIte, Nat.add_sub_cancel_right]
-    have hsc := (hstep k (by omega)).2.1
-    rw [← sync_contract]
-    have henab : enabled c x (t₀ + 1 + k) = true := by
-      simp [enabled, ha, (hrun k (by omega)).2]
-    simp [syncExec, hL_eq, show L ≠ 0 by omega, ha, acceptedSyncOut, syncDelayLevel,
-      hsc, henab, show L - k ≠ 1 by omega]
-  · have hfire_idx : t₀ + L = t₀ + 1 + (L - 1) := by omega
-    rw [public_outputs_correct c x _ (by omega)]
-    simp only [specification, Nat.le_add_left, ↓reduceIte, Nat.add_sub_cancel_right]
-    rw [← sync_contract, hfire_idx]
-    have hsc := (hstep (L - 1) (by omega)).2.1
-    have henab : enabled c x (t₀ + 1 + (L - 1)) = true := by
-      simp [enabled, ha, (hrun (L - 1) (by omega)).2]
-    simp [syncExec, hL_eq, show L ≠ 0 by omega, ha, acceptedSyncOut, syncDelayLevel,
-      hsc, henab, show L - (L - 1) = 1 by omega]
-  · have hfire_idx : t₀ + L = t₀ + 1 + (L - 1) := by omega
-    rw [public_outputs_correct c x _ (by omega)]
-    simp only [specification, Nat.le_add_left, ↓reduceIte, Nat.add_sub_cancel_right, ha,
-      Option.some.injEq]
-    change (x (t₀ + L)).en = true
-    rw [hfire_idx]
-    exact (hrun (L - 1) (by omega)).2
-  · have hfire_idx : t₀ + L = t₀ + 1 + (L - 1) := by omega
-    have hse : syncExec c x (t₀ + L) = true := by
-      rw [hfire_idx]
-      have hsc := (hstep (L - 1) (by omega)).2.1
-      have henab : enabled c x (t₀ + 1 + (L - 1)) = true := by
-        simp [enabled, ha, (hrun (L - 1) (by omega)).2]
-      simp [syncExec, hL_eq, show L ≠ 0 by omega, ha, acceptedSyncOut, syncDelayLevel,
-        hsc, henab, show L - (L - 1) = 1 by omega]
-    exact (syncExec_phase_locked c x (t₀ + L) ht hse).2.1
-  · have hfire_idx : t₀ + L = t₀ + 1 + (L - 1) := by omega
-    have hse : syncExec c x (t₀ + L) = true := by
-      rw [hfire_idx]
-      have hsc := (hstep (L - 1) (by omega)).2.1
-      have henab : enabled c x (t₀ + 1 + (L - 1)) = true := by
-        simp [enabled, ha, (hrun (L - 1) (by omega)).2]
-      simp [syncExec, hL_eq, show L ≠ 0 by omega, ha, acceptedSyncOut, syncDelayLevel,
-        hsc, henab, show L - (L - 1) = 1 by omega]
-    have hns : (x (t₀ + L)).sync = false := by
-      rw [hfire_idx]
-      exact (hrun (L - 1) (by omega)).1
-    exact (syncExec_phase_locked c x (t₀ + L) ht hse).2.2 hns
-
 /-- Concrete multi-phase witness (`P = 2, taps = 3, L = 4`): phase advances to `1` at `t = 0`,
 an idle-cycle `sync` (`sync = true, en = false`) arrives at `t = 1`, resetting phase to `0`
-and loading `syncCounter = 4`; after `4` enabled clocks (`t = 2, 3, 4, 5`), `sync_out` fires
+and loading the first `syncCounter = 2`; after `4` enabled clocks (`t = 2, 3, 4, 5`), `sync_out` fires
 in phase at `t = 5` (`phaseExec = 1`, wrapping to `0` at `t = 6`)! -/
 def idleSyncWitnessInput : History
   | 0 => ⟨10, 1, false, true⟩
@@ -426,7 +325,7 @@ theorem idle_sync_phase_locked_witness :
     (idleSyncWitnessInput 1).sync = true ∧
     (idleSyncWitnessInput 1).en = false ∧
     phaseExec stallConfig idleSyncWitnessInput 2 = 0 ∧
-    syncCounter stallConfig idleSyncWitnessInput 2 = 4 ∧
+    syncCounter stallConfig idleSyncWitnessInput 2 = 2 ∧
     (execute stallConfig idleSyncWitnessInput 5).syncOut = some true ∧
     (execute stallConfig idleSyncWitnessInput 5).dvalid = some true ∧
     phaseExec stallConfig idleSyncWitnessInput 5 = 1 ∧
@@ -554,8 +453,232 @@ theorem lastAcceptedSync_quiet (c : Resolved) (x : History) (t n : Nat) (hn : n 
         have hprev := ih hlt (fun j hj hjt => hq j hj (by omega))
         simp [lastAcceptedSync, hq t hlt (by omega), hprev]
 
+private theorem latest_load (c : Resolved) (x : History) (t n : Nat)
+    (h : lastAcceptedSync c x t = some n) :
+    (x n).sync = true ∧ ∀ j, n < j → j < t → (x j).sync = false := by
+  induction t with
+  | zero => simp [lastAcceptedSync] at h
+  | succ t ih =>
+    rw [lastAcceptedSync] at h
+    split at h
+    · cases h
+      exact ⟨by assumption, by intros; omega⟩
+    · rename_i hn
+      obtain ⟨hs, hq⟩ := ih h
+      refine ⟨hs, fun j hj hjt => ?_⟩
+      by_cases he : j = t
+      · subst j; simpa [acceptedSyncIn] using hn
+      · exact hq j hj (by omega)
+
+private theorem stage_origin (c : Resolved) (x : History) (t : Nat)
+    (h : stageSpec c x t = true) :
+    enabled c x t = true ∧ ∃ n, n < t ∧ lastAcceptedSync c x t = some n ∧
+      serviceCount c x t + 1 = serviceCount c x (n + 1) + depth c := by
+  simp only [stageSpec, Bool.and_eq_true] at h
+  refine ⟨h.1, ?_⟩
+  have hp := depth_pos c
+  cases hl : lastAcceptedSync c x t with
+  | none => simp [hl] at h
+  | some n =>
+    simp only [hl, decide_eq_true_eq] at h
+    exact ⟨n, lastAcceptedSync_bound _ _ _ _ hl, rfl, by omega⟩
+
+/-- Two distinct enabled outputs of a stage are always at least P services
+apart. Thus a downstream stage cannot be reloaded before its due beat. -/
+theorem stage_spacing (c : Resolved) (x : History) (u t : Nat) (hut : u < t)
+    (hu : stageSpec c x u = true) (ht : stageSpec c x t = true) :
+    serviceCount c x (u + 1) + depth c ≤ serviceCount c x t + 1 := by
+  obtain ⟨he, a, ha, hla, hca⟩ := stage_origin c x u hu
+  obtain ⟨_, b, _, hlb, hcb⟩ := stage_origin c x t ht
+  by_cases h : u ≤ b
+  · have := serviceCount_mono c x (a := u + 1) (b := b + 1) (by omega)
+    omega
+  · obtain ⟨hs, hq⟩ := latest_load c x t b hlb
+    have hb := lastAcceptedSync_quiet c x u b (by omega) hs
+      (fun j hj hju => hq j hj (by omega))
+    have hab := Option.some.inj (hla.symm.trans hb)
+    subst b
+    have hm := serviceCount_mono c x (a := u + 1) (b := t) hut
+    rw [serviceCount, ite_eq_left he] at hm
+    omega
+
+/-- A raw load only needs protection from another load until the first
+handoff. The rest of the pipeline is protected by `stage_spacing`. -/
+theorem cascade_delivery (c : Resolved) (k : Nat) (x : History) (n t : Nat)
+    (hk : 0 < k) (hn : n < t) (hs : (x n).sync = true)
+    (hq : ∀ j, n < j → j < t →
+      serviceCount c x (j + 1) < serviceCount c x (n + 1) + depth c → (x j).sync = false)
+    (he : enabled c x t = true)
+    (hc : serviceCount c x t + 1 = serviceCount c x (n + 1) + depth c * k) :
+    cascade c stageSpec k x t = true := by
+  induction k generalizing x n with
+  | zero => omega
+  | succ k ih =>
+    rw [cascade]
+    rw [Nat.mul_succ] at hc
+    have hp := depth_pos c
+    have fire : ∀ u, n < u → u ≤ t → enabled c x u = true →
+        serviceCount c x u + 1 = serviceCount c x (n + 1) + depth c →
+        stageSpec c x u = true := by
+      intro u hnu hut hu hcu
+      have hl := lastAcceptedSync_quiet c x u n hnu hs (by
+        intro j hj hju
+        have hm := serviceCount_mono c x (a := j + 1) (b := u) hju
+        exact hq j hj (by omega) (by omega))
+      simp only [stageSpec, hu, hl, Bool.true_and, decide_eq_true_eq]
+      omega
+    by_cases hzero : k = 0
+    · subst k; rw [Nat.mul_zero] at hc
+      exact fire t hn (Nat.le_refl _) he (by omega)
+    · have hprod := Nat.mul_pos hp (Nat.pos_of_ne_zero hzero)
+      obtain ⟨u, hnu, hut, hcu, hu⟩ :=
+        service_reaches_enabled c x (n + 1) (depth c - 1) t (by omega)
+      have hf := fire u hnu (by omega) hu (by omega)
+      refine ih (handoff x (stageSpec c x)) u (by omega) hut hf ?_ he ?_
+      · intro j hj _ hjc
+        simp only [handoff_service] at hjc
+        change stageSpec c x j = false
+        cases h : stageSpec c x j with
+        | false => rfl
+        | true =>
+          have hsp := stage_spacing c x u j hj hf h
+          rw [serviceCount, ite_eq_left (stage_origin c x j h).1] at hjc
+          omega
+
+      · simp only [handoff_service]
+        rw [serviceCount, ite_eq_left hu]
+        omega
+
+/-- Every delivered marker has an input origin exactly k spectra earlier
+in enabled time. In particular the cascade cannot fire during cold fill. -/
+theorem cascade_origin (c : Resolved) (k : Nat) (x : History) (t : Nat)
+    (hk : 0 < k) (h : cascade c stageSpec k x t = true) :
+    enabled c x t = true ∧ ∃ n, n < t ∧ (x n).sync = true ∧
+      serviceCount c x t + 1 = serviceCount c x (n + 1) + depth c * k := by
+  induction k generalizing x with
+  | zero => omega
+  | succ k ih =>
+    rw [cascade] at h
+    rw [Nat.mul_succ]
+    obtain ⟨u, hut, hu, hc⟩ : ∃ u, u ≤ t ∧ stageSpec c x u = true ∧
+        serviceCount c x t = serviceCount c x u + depth c * k := by
+      by_cases hz : k = 0
+      · subst k; exact ⟨t, by omega, h, by simp⟩
+      obtain ⟨_, u, hut, hu, hc⟩ := ih _ (by omega) h
+      simp only [handoff_service] at hc
+      change stageSpec c x u = true at hu
+      rw [serviceCount, ite_eq_left (stage_origin c x u hu).1] at hc
+      exact ⟨u, by omega, hu, by omega⟩
+    obtain ⟨_, n, hn, hl, hcount⟩ := stage_origin c x u hu
+    refine ⟨?_, n, by omega, (latest_load c x u n hl).1, by omega⟩
+    by_cases hz : k = 0
+    · subst k; exact (stage_origin c x t h).1
+    exact (ih _ (by omega) h).1
+
+theorem sync_output (c : Resolved) (x : History) (t : Nat) :
+    (execute c x (t + totalLatency c)).syncOut = some (syncSpec c x t) := by
+  simp [execute, sourcePipeline_clock, sync_contract]
+
+/-- An idle reset is accepted immediately even if phase was nonzero.
+There may be arbitrary stalls between the reset and the completing service.
+Only later raw resets are excluded, since they change the reference phase. -/
+theorem idle_sync_fires_in_phase (c : Resolved) (x : History) (n t : Nat)
+    (ha : c.asyncMode = true) (ht : 1 < c.taps)
+    (hidle : (x n).sync = true ∧ (x n).en = false)
+    (hn : n < t) (hq : ∀ j, n < j → j < t → (x j).sync = false)
+    (he : (x t).en = true)
+    (hc : serviceCount c x t + 1 = serviceCount c x (n + 1) + syncLength c) :
+    phaseExec c x (n + 1) = 0 ∧ syncCounter c x (n + 1) = depth c ∧
+    (∀ j, n < j → j ≤ t →
+      phaseExec c x j = (serviceCount c x j - serviceCount c x (n + 1)) % depth c) ∧
+    (execute c x (t + totalLatency c)).syncOut = some true ∧
+    (execute c x (t + totalLatency c)).dvalid = some true ∧
+    phaseExec c x t = depth c - 1 ∧ phaseExec c x (t + 1) = 0 := by
+  have hen : enabled c x t = true := by simp [enabled, ha, he]
+  have hp := depth_pos c
+  have hphase : ∀ j, n < j → j ≤ t →
+      phaseExec c x j = (serviceCount c x j - serviceCount c x (n + 1)) % depth c := by
+    intro j hj hjt
+    have hl := lastAcceptedSync_quiet c x j n hj hidle.1 (fun i hi hij => hq i hi (by omega))
+    rw [phase_correct, phaseSpec, phaseCount_eq_service_since_lastSync c x j n hl]
+  have hpe : phaseExec c x t = depth c - 1 := by
+    rw [hphase t hn (Nat.le_refl _)]
+    have hl : syncLength c = depth c * (c.taps - 2) + depth c := by
+      unfold syncLength
+      rw [show c.taps - 1 = (c.taps - 2) + 1 by omega, Nat.mul_succ]
+    rw [show serviceCount c x t - serviceCount c x (n + 1) =
+      depth c * (c.taps - 2) + (depth c - 1) by omega,
+      Nat.mul_comm, Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt (by omega)]
+  obtain ⟨hs, hr⟩ := (sync_controls c x n).1 hidle.1
+  refine ⟨hr, hs, hphase, ?_, ?_, hpe, ?_⟩
+  · rw [sync_output]
+    exact congrArg some (cascade_delivery c (c.taps - 1) x n t (by omega) hn hidle.1
+      (fun j hj hjt _ => hq j hj hjt) hen hc)
+  · simp [execute, sourcePipeline_clock, ha, he]
+  · rw [phaseExec, ite_eq_left hen, hpe, show depth c - 1 + 1 = depth c by omega, Nat.mod_self]
+    simp
+
+/-- Exact period-P stream, including the empty prefix. The arbitrary start
+accounts for the generic wrapper's coefficient pipeline, whose fill may
+have enable low or high. The singleton wire also satisfies the formula. -/
+theorem periodic_sync_after_fill (c : Resolved) (x : History) (start : Nat)
+    (hfill : ∀ j, j < start → (x j).sync = false)
+    (hs : ∀ j, (x (start + j)).sync = decide (j % depth c = 0))
+    (he : ∀ j, enabled c x (start + j) = true) (t : Nat) :
+    (execute c x (start + t + totalLatency c)).syncOut =
+      some (decide (syncLength c ≤ t ∧ t % depth c = 0)) := by
+  rw [sync_output]
+  apply congrArg some
+  have counts : ∀ j, serviceCount c x (start + j) = serviceCount c x start + j := by
+    intro j
+    induction j with
+    | zero => simp
+    | succ j ih => rw [← Nat.add_assoc, serviceCount, ih, ite_eq_left (he j), Nat.add_assoc]
+  have after : ∀ j, serviceCount c x (start + j + 1) = serviceCount c x start + j + 1 :=
+    fun j => by rw [serviceCount, counts, ite_eq_left (he j)]
+  by_cases hz : c.taps - 1 = 0
+  · simp [syncSpec, syncLength, hz, cascade, hs]
+  have hk := Nat.pos_of_ne_zero hz
+  have hp := Nat.mul_pos (depth_pos c) hk
+  apply Bool.eq_iff_iff.mpr
+  rw [decide_eq_true_eq]
+  constructor
+  · intro h
+    obtain ⟨_, n, _, hn, hc⟩ := cascade_origin c (c.taps - 1) x (start + t) hk h
+    have hn0 : start ≤ n := by
+      apply Nat.le_of_not_lt
+      intro hlt
+      rw [hfill n hlt] at hn
+      contradiction
+    obtain ⟨i, rfl⟩ := Nat.exists_eq_add_of_le hn0
+    rw [hs, decide_eq_true_eq] at hn
+    rw [counts, after] at hc
+    rw [show t = i + depth c * (c.taps - 1) by omega, Nat.add_mul_mod_self_left]
+    exact ⟨Nat.le_add_left _ _, hn⟩
+  · rintro ⟨ht, hmod⟩
+    unfold syncLength at ht
+    obtain ⟨i, hi⟩ := Nat.exists_eq_add_of_le ht
+    rw [Nat.add_comm] at hi
+    rw [hi, Nat.add_mul_mod_self_left] at hmod
+    refine cascade_delivery c (c.taps - 1) x (start + i) (start + t) hk
+      (by omega) (by simp [hs, hmod]) ?_ (he t) (by rw [counts, after]; omega)
+    intro j hj _ hjc
+    obtain ⟨d, hd⟩ := Nat.exists_eq_add_of_le (Nat.le_of_lt hj)
+    rw [hd, Nat.add_assoc start i d] at hjc ⊢
+    rw [after, after] at hjc
+    rw [hs, ← Nat.mod_add_mod, hmod, Nat.zero_add, Nat.mod_eq_of_lt (by omega)]
+    exact decide_eq_false (by omega)
+
+theorem periodic_sync (c : Resolved) (x : History)
+    (hs : ∀ j, (x j).sync = decide (j % depth c = 0))
+    (he : ∀ j, (x j).en = true) (t : Nat) :
+    (execute c x (t + totalLatency c)).syncOut =
+      some (decide (syncLength c ≤ t ∧ t % depth c = 0)) := by
+  simpa only [Nat.zero_add] using periodic_sync_after_fill c x 0 (by intros; omega)
+    (by simpa only [Nat.zero_add] using hs) (by simp [enabled, he]) t
+
 /-- Finite input-side service suffices for sync delivery under the repaired
-accepted-sync latch. Arbitrary earlier history and finite stall gaps are permitted. -/
+cascade. Arbitrary earlier history and finite stall gaps are permitted. -/
 theorem sync_progress (c : Resolved) (x : History) (n t : Nat)
     (ht : 0 < c.taps) (hd : 0 < syncLength c)
     (hs : acceptedSyncIn c x n = true)
@@ -565,10 +688,15 @@ theorem sync_progress (c : Resolved) (x : History) (n t : Nat)
       (execute c x (u + totalLatency c)).syncOut = some true := by
   have hlt : serviceCount c x (n + 1) + (syncLength c - 1) < serviceCount c x t := by omega
   obtain ⟨u, hnu, hut, hcount, hen⟩ := service_reaches_enabled c x (n + 1) (syncLength c - 1) t hlt
-  have hlu := lastAcceptedSync_quiet c x u n (by omega) hs (fun j hj hju => hq j hj (by omega))
+  have hk : 0 < c.taps - 1 := by
+    by_cases h : c.taps = 1
+    · simp [syncLength, h] at hd
+    · omega
   refine ⟨u, by omega, hut, ?_⟩
-  rw [public_outputs_correct c x _ ht]
-  simp [specification, syncSpec, show syncLength c ≠ 0 by omega, hen, hlu, hcount]
+  rw [sync_output]
+  apply congrArg some
+  exact cascade_delivery c (c.taps - 1) x n u hk hnu hs
+    (fun j hj hju _ => hq j hj (by omega)) hen (by change _ = _ + syncLength c; omega)
 
 theorem witness_service (c : Resolved) (t : Nat) : serviceCount c witnessInput t = t := by
   induction t with
@@ -660,7 +788,11 @@ theorem sync (c : Resolved) (h : syncLength c = 0) : SyncContract (block c) (tot
   refine ⟨rfl, rfl, fun x => funext fun t => ?_⟩
   change (sourcePipeline c (fun n => some (syncExec c (encode c x) n)) t).getD false = _
   rw [sourcePipeline_clock]
-  simp only [shift, syncExec, h, ↓reduceIte]
+  have hz : c.taps - 1 = 0 := by
+    cases Nat.mul_eq_zero.mp h with
+    | inl he => exact absurd he (Nat.ne_of_gt (depth_pos c))
+    | inr he => exact he
+  simp only [shift, syncExec, hz, cascade]
   split <;> rfl
 
 end Simulink

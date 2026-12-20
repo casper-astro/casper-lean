@@ -6,7 +6,7 @@ import CasperLean.Blocks.PfbFirNumeric
 The parent `pfb_fir_real_init.m` selects a signed, fixed-width, wrapping
 adjacent-pair tree for `T ≥ 2` (or a zero-stage bypass of `adder_tree` at `T = 1`,
 `CASPER-220`), scales its binary point by `-bit_growth`, then converts to a
-signed output with Wrap overflow. Its converter latency is the single separate
+signed output with Saturate overflow. Its converter latency is the single separate
 `conv_latency` (`CASPER-409`), whereas each tree stage uses `add_latency`.
 Under fixed `CASPER-065` (`BitWidthOut - 1 >= adder_bin_pt_out + bit_growth`),
 forced truncation occurs only when `scaleShiftInt ≤ 0` (no fractional bits
@@ -259,12 +259,54 @@ theorem component_integer_value (adderBits n addLatency convLatency outputWidth 
     (x : Nat → Nat → Int) (t : Nat)
     (filled : Tree.ceilDepth n * addLatency + convLatency ≤ t) :
     (component adderBits n addLatency convLatency outputWidth mode shift x t).toInt =
-      Casper.PfbFir.Numeric.wrap outputWidth
+      Casper.PfbFir.Numeric.clampOut outputWidth
         (CasperLean.LastTap.rescale mode shift
           (Casper.PfbFir.Numeric.wrap adderBits (Tree.sumFirst n
             (fun lane => x lane (t - (Tree.ceilDepth n * addLatency + convLatency)))))) := by
   rw [component_correct adderBits n addLatency convLatency outputWidth two]
   simp only [filled, ↓reduceIte, Casper.PfbFir.Numeric.convert_toInt]
+
+theorem component_integer_value_clamp (adderBits n addLatency convLatency outputWidth : Nat)
+    (two : 2 ≤ n) (positive : 0 < outputWidth) (mode : Quantization) (shift : Int)
+    (x : Nat → Nat → Int) (t : Nat)
+    (filled : Tree.ceilDepth n * addLatency + convLatency ≤ t) :
+    (component adderBits n addLatency convLatency outputWidth mode shift x t).toInt =
+      CasperLean.LastTap.clamp outputWidth
+        (CasperLean.LastTap.rescale mode shift
+          (Casper.PfbFir.Numeric.wrap adderBits (Tree.sumFirst n
+            (fun lane => x lane (t - (Tree.ceilDepth n * addLatency + convLatency)))))) := by
+  rw [component_integer_value adderBits n addLatency convLatency outputWidth two mode shift x t filled,
+    Casper.PfbFir.Numeric.clampOut_pos positive]
+
+theorem component_saturation_bounds (adderBits n addLatency convLatency outputWidth : Nat)
+    (pos : 1 ≤ n) (outPos : 0 < outputWidth) (mode : Quantization) (shift : Int)
+    (x : Nat → Nat → Int) (t : Nat) :
+    -(2 : Int) ^ (outputWidth - 1) ≤
+      (component adderBits n addLatency convLatency outputWidth mode shift x t).toInt ∧
+    (component adderBits n addLatency convLatency outputWidth mode shift x t).toInt ≤
+      (2 : Int) ^ (outputWidth - 1) - 1 := by
+  rw [component_correct_pos adderBits n addLatency convLatency outputWidth pos]
+  split
+  · exact Casper.PfbFir.Numeric.convert_saturation_bounds mode outPos shift _
+  · have hp : 0 < (2 : Int) ^ (outputWidth - 1) := Int.pow_pos (by decide)
+    have hz : (0 : BitVec outputWidth).toInt = 0 := by simp
+    rw [hz]
+    omega
+
+theorem component_positive_full_scale_saturates
+    (adderBits n addLatency convLatency outputWidth : Nat)
+    (pos : 1 ≤ n) (outPos : 0 < outputWidth) (mode : Quantization) (shift : Int)
+    (x : Nat → Nat → Int) (t : Nat)
+    (filled : Tree.ceilDepth n * addLatency + convLatency ≤ t)
+    (hover : (2 : Int) ^ (outputWidth - 1) ≤
+      CasperLean.LastTap.rescale mode shift
+        (Casper.PfbFir.Numeric.treeResult adderBits n (Tree.sumFirst n
+          (fun lane => x lane (t - (Tree.ceilDepth n * addLatency + convLatency)))))) :
+    (component adderBits n addLatency convLatency outputWidth mode shift x t).toInt =
+      (2 : Int) ^ (outputWidth - 1) - 1 := by
+  rw [component_correct_pos adderBits n addLatency convLatency outputWidth pos]
+  simp only [filled, ↓reduceIte]
+  exact Casper.PfbFir.Numeric.convert_positive_full_scale_saturates mode outPos shift _ hover
 
 theorem component_signed_bounds (adderBits n addLatency convLatency outputWidth : Nat)
     (mode : Quantization) (shift : Int) (x : Nat → Nat → Int) (t : Nat) :
@@ -298,11 +340,14 @@ theorem nonzero_numeric_witness (adderBits n addLatency convLatency outputWidth 
   exact Casper.PfbFir.Numeric.convert_signed_minimum mode adderBits outputWidth
     adderPositive outputPositive
 
-/-- Wrap and Saturate differ even when the same signed input is supplied. -/
-theorem wrap_counterexample :
-    (Casper.PfbFir.Numeric.convert .truncate 4 0 9).toInt = -7 ∧
-    (CasperLean.LastTap.convert .truncate 4 0 9).toInt = 7 :=
-  Casper.PfbFir.Numeric.parent_wrap_counterexample
+/-- Positive saturation witness (#19): post-scale rounding to `+1.0` saturates
+to `+2^(W-1) - 1` rather than wrapping to `-2^(W-1)`. -/
+theorem positive_full_scale_saturation_witness :
+    (Casper.PfbFir.Numeric.convert .nearestAway 8 1 255).toInt = 127 ∧
+    (Casper.PfbFir.Numeric.convert .convergent 8 1 255).toInt = 127 ∧
+    (Casper.PfbFir.Numeric.convert .truncate 4 0 9).toInt = 7 ∧
+    (Casper.PfbFir.Numeric.convert .truncate 4 0 (-10)).toInt = -8 :=
+  Casper.PfbFir.Numeric.positive_full_scale_saturation_witness
 
 /-- Signed-BP parent rounding selection (`pfb_fir_real_init.m:184-187`, `CASPER-065`):
 forces `.truncate` iff `productBP + growth ≤ outputWidth - 1` (`scaleShiftInt ≤ 0`). -/
@@ -333,14 +378,15 @@ theorem selected_quantization_convert_eq (mode : Quantization)
   unfold selectedQuantizationInt
   by_cases hnonpos : scaleShiftInt productBP growth outputWidth ≤ 0
   · simp only [hnonpos, ↓reduceIte]
-    unfold Casper.PfbFir.Numeric.convert CasperLean.LastTap.rescale
+    unfold Casper.PfbFir.Numeric.convert CasperLean.LastTap.convert
+    congr 2
+    unfold CasperLean.LastTap.rescale
     by_cases hzero : 0 ≤ scaleShiftInt productBP growth outputWidth
     · have h0 : scaleShiftInt productBP growth outputWidth = 0 := by omega
       simp only [h0, Int.le_refl, ↓reduceIte, Int.toNat_zero]
       have h1 : ∀ m, CasperLean.LastTap.quantize m x 0 = x := by
         intro m
-        have := CasperLean.LastTap.quantize_exact_multiple m x 0
-        simpa using this
+        simpa using CasperLean.LastTap.quantize_exact_multiple m x 0
       rw [h1 .truncate, h1 mode]
     · simp [hzero]
   · simp [hnonpos]

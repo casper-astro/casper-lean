@@ -60,6 +60,7 @@ fn check_stage(t: &Translation, i: usize, family: &str) {
             | "fft_direct"
             | "mirror_spectrum"
             | "twiddle_coeff_0"
+            | "twiddle_coeff_1"
             | "twiddle_general"
             | "twiddle_pass_through"
             | "twiddle_stage_2"
@@ -93,7 +94,13 @@ fn all_21_concrete_stages_share_a_namespace() {
                 "hilbert" => &[("BitWidth", "12"), ("misc", "on")],
                 "mirror_spectrum" => &[("input_bitwidth", "16"), ("negate_mode", "DSP48E")],
                 "twiddle_coeff_0" => &[("mult_latency", "2+3"), ("bram_latency", "20")],
-                "twiddle_coeff_1" => &[("n_inputs", "0")],
+                "twiddle_coeff_1" => &[
+                    ("n_inputs", "2"),
+                    ("async", "on"),
+                    ("add_latency", "3"),
+                    ("bram_latency", "9"),
+                ],
+                "fft" | "fft_wideband_real" | "biplex_core" => &[("hardcode_shifts", "on")],
                 "twiddle_stage_2" => &[("n_inputs", "2"), ("bin_pt_in", "[14 15]")],
                 "twiddle_general" => &[("Coeffs", "[0:1]"), ("StepPeriod", "0")],
                 "coeff_gen" => &[("Coeffs", "4"), ("quantization", "Truncate")],
@@ -120,6 +127,10 @@ fn all_21_concrete_stages_share_a_namespace() {
     assert!(
         t.lean
             .contains(") 9 := Casper.Blocks.TwiddleCoeffZero.Simulink.sync")
+    );
+    assert!(
+        t.lean
+            .contains(") 8 := Casper.Blocks.TwiddleCoeffOne.Simulink.sync")
     );
     if let Some(checker) = std::env::var_os("CASPER_SLX_LEAN_CHECK") {
         let file =
@@ -164,7 +175,7 @@ fn missing_workspace_variables_never_select_defaults() {
 #[test]
 fn rejects_failed_drawings_and_retains_real_sync_hypotheses() {
     for (family, key, value) in [
-        ("twiddle_coeff_1", "n_inputs", "2"),
+        ("twiddle_coeff_1", "n_inputs", "-1"),
         ("fft_stage_n", "FFTStage", "6"),
         ("fft_unscrambler", "FFTSize", "4"),
         ("fft_biplex", "FFTSize", "-1"),
@@ -186,7 +197,7 @@ fn rejects_failed_drawings_and_retains_real_sync_hypotheses() {
         assert!(!t.diagnostics.is_empty(), "{family}");
         assert!(!t.lean.contains("def stage0"));
     }
-    for name in ["twiddle_coeff_0", "twiddle_pass_through"] {
+    for name in ["twiddle_coeff_0", "twiddle_coeff_1", "twiddle_pass_through"] {
         let t = translate(&[(name, &[("n_inputs", "0")])]);
         assert!(t.diagnostics.is_empty());
         assert!(t.lean.contains("theorem spec0 "));

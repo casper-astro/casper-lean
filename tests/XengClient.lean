@@ -1,6 +1,23 @@
 import CasperLean.Candidates
 
 #check Casper.Xeng.family_contract
+#check Casper.Xeng.tap_descrambler_widths
+#check Casper.Xeng.nonpower_nine_draws
+open Casper.Xeng in
+#guard [8, 9, 128].map (fun n =>
+  let c := fourParamWitness 3 (n - 4) .one false 1
+  (componentWidth c, (fourConfig c).laneBits,
+    CasperLean.Blocks.XengDescramble.inputWidth (generalConfig c))) =
+  [(12, 12, 12), (13, 13, 13), (16, 16, 16)]
+-- The audit's four real 9s must stay in their original 13-bit fields.
+open Casper.Xeng in
+#guard (let c := fourParamWitness 3 5 .one false 1
+        let bus : TapBus c := ⟨0, 0, 0, BitVec.ofNat _
+          (9 * (2^91 + 2^65 + 2^39 + 2^13)), true, false, none⟩
+        let a := generalInput c (fun _ => bus) (fun _ => true) 0
+        let b := fourInput c (fun _ => bus) (fun _ => true) 0
+        (List.ofFn fun k => (a.acc k).toInt, List.ofFn fun k => (b.acc k).toInt)) =
+    ([9, 0, 9, 0, 9, 0, 9, 0], [9, 0, 9, 0, 9, 0, 9, 0])
 #check Casper.Xeng.configuration_coverage
 #check Casper.Xeng.auto_arbitrary_signed_window
 #check Casper.Xeng.baseline_arbitrary_signed_window
@@ -65,17 +82,17 @@ example (c : Config) :
 open Casper.Xeng in
 example (bram : Bool) :
     let c := productiveConfig .one bram
-    let out := execute c (zeroStartup c) (productiveInput .one bram) 36
+    let out := execute c (zeroStartup c) (productiveInput .one bram) 43
     out.valid = true ∧ fourWriterNumerators out.acc =
-      some (some ⟨24, false⟩, [1, 0, 1, 0, 1, 0, 1, 0]) :=
+      some (some ⟨29, false⟩, [4, 0, 4, 0, 4, 0, 4, 0]) :=
   four_full_engine_nonzero_witness bram
 
 open Casper.Xeng in
 example (bram : Bool) :
     let c := pacedGeneralConfig bram
-    let out := execute c (zeroStartup c) (pacedGeneralInput bram) 60
+    let out := execute c (zeroStartup c) (pacedGeneralInput bram) 77
     out.valid = true ∧ generalOriginWord out.acc =
-      some (.written 58 (some 56) 11 0 false, 0x0100010001000100) :=
+      some (.written 51 (some 49) 11 0 false, 0x0800080008000800) :=
   general_full_engine_nonzero_witness bram
 
 end XengClient

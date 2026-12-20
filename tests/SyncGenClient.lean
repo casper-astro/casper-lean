@@ -143,12 +143,20 @@ example (c : CoreConfig) (xs : Nat → Inputs)
     execute c xs t = some (bit (decide (t = 0))) :=
   zero_threshold_initial_manual c xs zero initial t
 
+example (c : CoreConfig) (xs : Nat → Inputs) (k : Word) (s : Nat)
+    (positive : 0 < k.val)
+    (selected : ∀ t, s ≤ t → t ≤ s + k.val + 3 → lsb (xs t).syncPeriodSel = true)
+    (stable : ∀ t, s ≤ t → t ≤ s + k.val + 3 → (xs t).syncPeriodVar = k)
+    (quiet : ∀ t, s ≤ t → t ≤ s + k.val + 3 → lsb (xs t).sync = false) :
+    ∃ t, s < t ∧ t ≤ s + k.val + 3 ∧ execute c xs t = some (bit true) :=
+  execute_dynamic_variable_recovery c xs k s positive selected stable quiet
+
 example (t : Nat) :
     execute (⟨0⟩ : CoreConfig) simulationInputs t = some (bit (decide (t = 0))) :=
   zero_latch_counterexample t
 
 -- The caller writes the raw threshold in either mode.
-example (p : Nat) (lo : 3 ≤ p) (hi : p ≤ 4294967297) (c : CoreConfig)
+example (p : Nat) (lo : 2 ≤ p) (hi : p ≤ 4294967297) (c : CoreConfig)
     (k : Word) (write : k.val = p - 2) (t : Nat) :
     execute c (variableQuiet k) t = some (bit (decide (t % p = p - 1))) ∧
     execute ⟨(p : Int) - 2⟩ constantQuiet t = some (bit (decide (t % p = p - 1))) :=
@@ -244,7 +252,7 @@ example (T : Nat) :
     eventCount Frontend.libraryConfig simulationInputs (T + 1) = 1 + T / 8960 :=
   library_simulation_count T
 
--- Six checks of actual graph interpretation, rather than the specification.
+-- Short traces of the drawing interpreter.
 #guard ((List.range 6).map fun t =>
   (execute (⟨-7⟩ : CoreConfig) (variableQuiet ⟨1, modulus_gt_one⟩) t).map
     (fun value => value.bits)) =
@@ -257,6 +265,23 @@ example (T : Nat) :
 #guard ((List.range 6).map fun t =>
   (execute (⟨0⟩ : CoreConfig) simulationInputs t).map (fun value => value.bits)) =
   [some 1, some 0, some 0, some 0, some 0, some 0]
+
+-- Counter3 is already past 2 at t = 3. The first pulse must be at t = 4.
+private def reduced (cut t : Nat) : Inputs :=
+  { sync := ⟨0, modulus_pos⟩
+    syncPeriodSel := ⟨1, modulus_gt_one⟩
+    syncPeriodVar := if t < cut then ⟨100, by decide⟩ else ⟨2, by decide⟩ }
+
+#guard ((List.range 6).map fun t =>
+  (execute (⟨0⟩ : CoreConfig) (reduced 3) t).map (fun value => value.bits)) =
+  [some 0, some 0, some 0, some 0, some 1, some 0]
+
+-- Use the proved recurrence to check the longer trace without repeatedly
+-- expanding the combinational graph for every earlier clock.
+example : ((List.range 16).map fun t => execute (⟨0⟩ : CoreConfig) (reduced 10) t) =
+    (List.range 16).map (fun t => some (bit (decide (t = 11 ∨ t = 15)))) := by
+  simp only [execute_complete]
+  decide +kernel
 
 #guard (cells (⟨0⟩ : CoreConfig) (fun _ =>
   { sync := ⟨3, by decide⟩

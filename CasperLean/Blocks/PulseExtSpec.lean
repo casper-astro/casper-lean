@@ -1,7 +1,7 @@
 /- Independent event-window specification for pulse_ext.
 `PulseExtWindow` contains no netlist, primitive, counter transition, or runner.
-The event at r owns the half-open interval [r+1, r+L+1); initialization owns
-[0,L). Overlapping intervals coalesce, exactly as a retriggered pulse does. -/
+The event at r owns the half-open interval [r+1, r+L+1); power-on idle emits no
+spurious startup pulse. Overlapping intervals coalesce on retrigger. -/
 import Mathlib.Data.Nat.Basic
 import Mathlib.Data.Bool.Basic
 import Mathlib.Tactic.SplitIfs
@@ -13,25 +13,24 @@ namespace Casper.Blocks
 def pulseExtRising (x : ℕ → Bool) (t : ℕ) : Bool :=
   x t && !(if t = 0 then false else x (t-1))
 
-/-- The independent, input-side public contract, including the startup interval. -/
+/-- The independent, input-side public contract: high iff within L clocks after a rising edge. -/
 def PulseExtWindow (L : ℕ) (events : ℕ → Bool) (t : ℕ) : Prop :=
-  t < L ∨ ∃ r, r < t ∧ events r = true ∧ t ≤ r + L
+  ∃ r, r < t ∧ events r = true ∧ t ≤ r + L
 
 /-- Identity of the most recent input event strictly before the output clock.
-`none` denotes the startup anchor, never an invented input event. -/
+`none` denotes quiet idle startup prior to any rising event. -/
 def pulseExtLast (events : ℕ → Bool) : ℕ → Option ℕ
   | 0 => none
   | t+1 => if events t then some t else pulseExtLast events t
 
 def pulseExtAge (events : ℕ → Bool) (t : ℕ) : ℕ :=
   match pulseExtLast events t with
-  | none => t
+  | none => 0
   | some r => t - (r+1)
 
-/-- A finite, executable decision of the window. The theorem below relates this
-event-age expression to the independent existential interval predicate. -/
+/-- A finite, executable decision of the window. -/
 def pulseExtLevel (L : ℕ) (events : ℕ → Bool) (t : ℕ) : Bool :=
-  decide (pulseExtAge events t < L)
+  (pulseExtLast events t).isSome && decide (pulseExtAge events t < L)
 
 theorem pulseExtLast_bound (events : ℕ → Bool) (t r : ℕ)
     (h : pulseExtLast events t = some r) : r < t := by
@@ -114,17 +113,25 @@ theorem pulseExtAge_le (events : ℕ → Bool) (t : ℕ) : pulseExtAge events t 
   unfold pulseExtAge
   cases pulseExtLast events t <;> simp
 
+theorem pulseExtLast_isSome_succ (events : ℕ → Bool) (t : ℕ) :
+    (pulseExtLast events (t+1)).isSome = ((pulseExtLast events t).isSome || events t) := by
+  rw [pulseExtLast]
+  cases events t <;> simp
+
 theorem pulseExtAge_succ (events : ℕ → Bool) (t : ℕ) :
-    pulseExtAge events (t+1) = if events t then 0 else pulseExtAge events t + 1 := by
+    pulseExtAge events (t+1) =
+      if events t then 0
+      else if (pulseExtLast events t).isSome then pulseExtAge events t + 1
+      else 0 := by
   unfold pulseExtAge
   rw [pulseExtLast]
   cases he : events t
   · simp only [Bool.false_eq_true,↓reduceIte]
     cases hl : pulseExtLast events t with
-    | none => rfl
+    | none => simp
     | some r =>
       have hr := pulseExtLast_bound events t r hl
-      simp only
+      simp only [Option.isSome_some, ↓reduceIte]
       omega
   · simp
 
@@ -134,33 +141,27 @@ theorem pulseExtLevel_iff (L : ℕ) (events : ℕ → Bool) (t : ℕ) :
   unfold pulseExtLevel PulseExtWindow pulseExtAge
   cases hl : pulseExtLast events t with
   | none =>
-    simp only [decide_eq_true_eq]
-    constructor
-    · exact Or.inl
-    · rintro (h | ⟨r,hr,he,_⟩)
-      · exact h
-      · have hf := (pulseExtLast_none events t).mp hl r hr
-        simp [he] at hf
+    simp only [Option.isSome_none, Bool.false_and, Bool.false_eq_true, false_iff]
+    rintro ⟨r,hr,he,_⟩
+    have hf := (pulseExtLast_none events t).mp hl r hr
+    simp [he] at hf
   | some r =>
     have hr := pulseExtLast_bound events t r hl
     have he := pulseExtLast_event events t r hl
     have hq := pulseExtLast_latest events t r hl
-    simp only [decide_eq_true_eq]
+    simp only [Option.isSome_some, Bool.true_and, decide_eq_true_eq]
     constructor
-    · intro h; exact Or.inr ⟨r,hr,he,by omega⟩
-    · rintro (h | ⟨s,hs,hse,hend⟩)
-      · omega
-      · have hsr : s ≤ r := by
-          by_contra hn
-          have := hq s (by omega) hs
-          simp [hse] at this
-        omega
+    · intro h; exact ⟨r,hr,he,by omega⟩
+    · rintro ⟨s,hs,hse,hend⟩
+      have hsr : s ≤ r := by
+        by_contra hn
+        have := hq s (by omega) hs
+        simp [hse] at this
+      omega
 
-/-- The unique latest input event owns a high level, unless no input event has
-yet occurred and the distinguished startup interval still covers this clock. -/
+/-- Every high level has a unique latest input-event owner. -/
 theorem pulseExtLevel_origin (L : ℕ) (events : ℕ → Bool) (t : ℕ) :
     pulseExtLevel L events t = true ↔
-      (pulseExtLast events t = none ∧ t < L) ∨
       ∃ r, pulseExtLast events t = some r ∧ t ≤ r+L := by
   cases hl : pulseExtLast events t with
   | none => simp [pulseExtLevel,pulseExtAge,hl]
@@ -169,43 +170,69 @@ theorem pulseExtLevel_origin (L : ℕ) (events : ℕ → Bool) (t : ℕ) :
     simp [pulseExtLevel,pulseExtAge,hl]
     omega
 
-/-- Mathematical counter recurrence, used only as an intermediate bridge from
-the actual primitive transition to the independent history specification. -/
+def pulseExtArmed (events : ℕ → Bool) : ℕ → Bool
+  | 0 => false
+  | t+1 => pulseExtArmed events t || events t
+
+theorem pulseExtArmed_closed (events : ℕ → Bool) (t : ℕ) :
+    pulseExtArmed events t = (pulseExtLast events t).isSome := by
+  induction t with
+  | zero => rfl
+  | succ t ih => rw [pulseExtArmed, ih, pulseExtLast_isSome_succ]
+
+/-- Mathematical counter recurrence bridging the primitive transition to history. -/
 def pulseExtCount (L : ℕ) (events : ℕ → Bool) : ℕ → ℕ
   | 0 => 0
-  | t+1 => if events t then 0 else min (pulseExtCount L events t + 1) L
+  | t+1 =>
+    if events t then 0
+    else if pulseExtArmed events t then min (pulseExtCount L events t + 1) L
+    else 0
 
 theorem pulseExtCount_closed (L : ℕ) (events : ℕ → Bool) (t : ℕ) :
     pulseExtCount L events t = min (pulseExtAge events t) L := by
   induction t with
   | zero => simp [pulseExtCount,pulseExtAge,pulseExtLast]
   | succ t ih =>
-    rw [pulseExtCount,pulseExtAge_succ,ih]
-    cases events t <;> simp only [Bool.false_eq_true,↓reduceIte,Nat.zero_min]
-    omega
+    rw [pulseExtCount, pulseExtArmed_closed, pulseExtAge_succ, ih]
+    cases events t
+    · cases (pulseExtLast events t).isSome <;> simp
+      omega
+    · simp
 
 theorem pulseExtCount_bound (L : ℕ) (events : ℕ → Bool) (t : ℕ) :
     pulseExtCount L events t ≤ L := by rw [pulseExtCount_closed]; exact min_le_right _ _
 
-theorem pulseExtCount_level (L : ℕ) (events : ℕ → Bool) (t : ℕ) :
-    decide (pulseExtCount L events t ≠ L) = pulseExtLevel L events t := by
+theorem pulseExtCount_zero_when_unarmed (L : ℕ) (events : ℕ → Bool) (t : ℕ)
+    (h : pulseExtArmed events t = false) : pulseExtCount L events t = 0 := by
+  rw [pulseExtArmed_closed] at h
   rw [pulseExtCount_closed]
+  cases hl : pulseExtLast events t with
+  | none => simp [pulseExtAge, hl]
+  | some _ => simp [hl] at h
+
+theorem pulseExtCount_level (L : ℕ) (events : ℕ → Bool) (t : ℕ) :
+    (pulseExtArmed events t && decide (pulseExtCount L events t ≠ L)) =
+      pulseExtLevel L events t := by
+  rw [pulseExtArmed_closed, pulseExtCount_closed]
   unfold pulseExtLevel
-  apply Bool.decide_congr
-  omega
+  cases (pulseExtLast events t).isSome
+  · rfl
+  · simp only [Bool.true_and]
+    apply Bool.decide_congr
+    omega
 
 theorem pulseExtLevel_zero (events : ℕ → Bool) (t : ℕ) :
     pulseExtLevel 0 events t = false := by simp [pulseExtLevel]
 
 theorem pulseExtLevel_startup (L : ℕ) (events : ℕ → Bool) :
-    pulseExtLevel L events 0 = decide (0 < L) := rfl
+    pulseExtLevel L events 0 = false := rfl
 
 /-- Every rising event produces its complete L-clock interval unless intervals
 coalesce. This unconditional input-side delivery theorem needs no fairness. -/
 theorem pulseExtLevel_delivery (L : ℕ) (events : ℕ → Bool) (r t : ℕ)
     (he : events r = true) (hrt : r < t) (ht : t ≤ r + L) :
     pulseExtLevel L events t = true :=
-  (pulseExtLevel_iff L events t).mpr (Or.inr ⟨r,hrt,he,ht⟩)
+  (pulseExtLevel_iff L events t).mpr ⟨r,hrt,he,ht⟩
 
 /-- Exact pulse length after the latest event. Earlier history is arbitrary. -/
 theorem pulseExtLevel_interval (L : ℕ) (events : ℕ → Bool) (r k : ℕ)
@@ -217,7 +244,7 @@ theorem pulseExtLevel_interval (L : ℕ) (events : ℕ → Bool) (r k : ℕ)
   simp [pulseExtLevel,pulseExtAge,hl]
 
 theorem pulseExtLevel_quiet (L t : ℕ) :
-    pulseExtLevel L (fun _ => false) t = decide (t < L) := by
+    pulseExtLevel L (fun _ => false) t = false := by
   have hn := (pulseExtLast_none (fun _ => false) t).mpr (by simp)
   simp [pulseExtLevel,pulseExtAge,hn]
 
@@ -250,8 +277,8 @@ theorem pulseExtLast_congr (a b : ℕ → Bool) (t : ℕ)
 
 theorem pulseExtLevel_congr (L : ℕ) (a b : ℕ → Bool) (t : ℕ)
     (h : ∀ u, u < t → a u = b u) : pulseExtLevel L a t = pulseExtLevel L b t := by
-  simp [pulseExtLevel,pulseExtAge,pulseExtLast_congr a b t h]
-  rfl
+  unfold pulseExtLevel pulseExtAge
+  rw [pulseExtLast_congr a b t h]
 
 def pulseExtImpulse (r t : ℕ) : Bool := decide (t=r)
 
@@ -265,7 +292,7 @@ theorem pulseExtRising_impulse (r : ℕ) : pulseExtRising (pulseExtImpulse r) = 
   · simp [pulseExtRising,pulseExtImpulse,htr]
 
 theorem pulseExtLevel_impulse_before (L r t : ℕ) (ht : t≤r) :
-    pulseExtLevel L (pulseExtImpulse r) t = decide (t<L) := by
+    pulseExtLevel L (pulseExtImpulse r) t = false := by
   have hn := (pulseExtLast_none (pulseExtImpulse r) t).mpr (by
     intro u hu; simp [pulseExtImpulse,show u≠r by omega])
   simp [pulseExtLevel,pulseExtAge,hn]
@@ -282,10 +309,9 @@ theorem pulseExtLevel_one (events : ℕ → Bool) (t : ℕ) :
   rw [pulseExtLevel_iff]
   unfold PulseExtWindow
   constructor
-  · rintro (h | ⟨r,hr,he,ht⟩)
-    · omega
-    · have : r=t := by omega
-      simpa [this] using he
-  · intro h; exact Or.inr ⟨t,by omega,h,by omega⟩
+  · rintro ⟨r,hr,he,ht⟩
+    have : r=t := by omega
+    simpa [this] using he
+  · intro h; exact ⟨t,by omega,h,by omega⟩
 
 end Casper.Blocks

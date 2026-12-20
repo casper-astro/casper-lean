@@ -42,4 +42,24 @@ example (c : Config) (a b : LayoutEntry) (hd : c.direction = .toProcessor)
     (lanePlan c a).declaredOutputPort ≠ (lanePlan c b).declaredOutputPort :=
   to_source_distinct_outports c a b hd hs ha hb hne
 
+
+example (initVal : BitVec 32) (events : List WishboneCdc.CdcEvent)
+    (hnr : ∀ e ∈ events, WishboneCdc.nonResetEvent e) :
+    (WishboneCdc.cdcRun initVal (events ++ [.user, .user, .user])).deliveredWrites =
+      (WishboneCdc.cdcRun initVal events).ackedWrites ∧
+    (WishboneCdc.cdcRun initVal events).state.userDataOut ∈
+      initVal :: (WishboneCdc.cdcRun initVal events).ackedWrites :=
+  ⟨(WishboneCdc.lossless_tearing_free_cdc_contract initVal events hnr).2.2.2.1,
+   (WishboneCdc.lossless_tearing_free_cdc_contract initVal events hnr).2.1⟩
+
+#check WishboneCdc.slave_delivery
+#check WishboneCdc.read_during_cdc
+#check WishboneCdc.pending_ack_bound
+#check WishboneCdc.slave_invariant
+#check WishboneCdc.queued_service
+#check WishboneCdc.pulse_retained
+
+#guard resolvedInit "dec2hex(42)" == some 42
+#guard resolvedInit "42" == some 42
+
 end Casper.SoftwareRegister.PublicClient

@@ -72,8 +72,8 @@ example (length : Int) (h : 0 < length) :
     resolveFrameLength length = .ok (frameWidth length.toNat, length - 1) :=
   txerrctr_frame_limit_resolution length h
 
-example : frameError (frameWidth 2) 1 (frameWitnessInput 5) 5 = false :=
-  six_word_frame_alias_witness.2
+example : frameError (frameWidth 2) 1 (frameWitnessInput 5) 5 = true :=
+  six_word_frame_rejected.2
 
 example : debugBuild producibleDebugConfig = .built := producible_debug_witness.1
 

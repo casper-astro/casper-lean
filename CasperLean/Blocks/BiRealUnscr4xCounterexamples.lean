@@ -115,16 +115,15 @@ theorem front_counter (side : Bool) (even odd : Nat → Nat) (t : Nat) :
   obtain ⟨hm, hH, _, _, _, _, _, _⟩ := child_parameters side
   have hsync (s : Nat) : (childTrace side even odd s).sync = decide (0 < s) := rfl
   have hen (s : Nat) : (childTrace side even odd s).en = true := continuous_service even odd s
-  cases t with
+  induction t with
   | zero => simpa [childWires] using contract.q_zero
-  | succ t =>
-    change (executionWires (child side) (childTrace side even odd) (zeroMemory fixedConfig)).q (t + 1) = _
-    rw [contract.q_succ, hsync, hen]
+  | succ t ih =>
+    unfold childWires at ih ⊢
+    rw [contract.q_succ, contract.addressSync_eq, contract.low_eq, ih, hsync, hen]
     cases t with
-    | zero =>
-      simp [hm, hH, mode_beq_eq_decide, contract.q_zero]
+    | zero => simp [hm, hH, mode_beq_eq_decide]
     | succ t =>
-      simp [hm, mode_beq_eq_decide]
+      by_cases h : t = 0 <;> simp [hm, hH, mode_beq_eq_decide, h]
 
 theorem front_order_two_address (side : Bool) (even odd : Nat → Nat) (t : Nat) :
     (childWires side even odd).orderTwoWord t = if t = 1 then 1 else 0 := by

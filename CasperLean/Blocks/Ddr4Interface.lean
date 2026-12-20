@@ -146,21 +146,23 @@ def cdcParameters : List (String × Nat) :=
   [("DEST_SYNC_FF", 3), ("INIT_SYNC_FF", 1), ("SIM_ASSERT_CHK", 1), ("SRC_INPUT_REG", 0)]
 
 /-- Every explicit XPM FIFO parameter, in the source's declaration order. -/
-def fifoParameters (depth destinationWidth idWidth : String) : List (String × String) :=
+def fifoParameters (depth destinationWidth idWidth : String)
+    (progFullThresh : String := "10") (advFeatures : String := "1000") : List (String × String) :=
   [("CASCADE_HEIGHT", "0"), ("CDC_SYNC_STAGES", "2"),
    ("CLOCKING_MODE", "independent_clock"), ("ECC_MODE", "no_ecc"),
    ("EN_SIM_ASSERT_ERR", "warning"), ("FIFO_DEPTH", depth),
    ("FIFO_MEMORY_TYPE", "auto"), ("PACKET_FIFO", "false"),
-   ("PROG_EMPTY_THRESH", "10"), ("PROG_FULL_THRESH", "10"),
+   ("PROG_EMPTY_THRESH", "10"), ("PROG_FULL_THRESH", progFullThresh),
    ("RD_DATA_COUNT_WIDTH", "1"), ("RELATED_CLOCKS", "0"),
    ("SIM_ASSERT_CHK", "0"), ("TDATA_WIDTH", "DDR_DATA_WID"),
    ("TDEST_WIDTH", destinationWidth), ("TID_WIDTH", idWidth), ("TUSER_WIDTH", "1"),
-   ("USE_ADV_FEATURES", "1000"), ("WR_DATA_COUNT_WIDTH", "1")]
+   ("USE_ADV_FEATURES", advFeatures), ("WR_DATA_COUNT_WIDTH", "1")]
 
 def txFifoParameters : List (String × String) :=
   fifoParameters "TX_FIFO_DEPTH" "DDR_ADDR_WID" "3"
 
-def rxFifoParameters : List (String × String) := fifoParameters "RX_FIFO_DEPTH" "1" "1"
+def rxFifoParameters : List (String × String) :=
+  fifoParameters "RX_FIFO_DEPTH" "1" "1" "RX_PROG_FULL_THRESH" "1002"
 
 theorem port_counts (stem : String) (w m : Int) :
     (userPorts stem w m).length = 12 ∧ (physicalPorts stem m).length = 16 ∧

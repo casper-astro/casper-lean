@@ -199,4 +199,13 @@ example :
     rfl (by simpa using ok) (by rw [bad]; rfl)
   exact ⟨congrArg (List.map Prod.fst) stop.1, stop.2⟩
 
+example (n : Nat) (input : CircuitInput Nat) (t : Nat) (idle : input.enable t = false) :
+    (frontPacket n true 0 input (t+1)).selector = (frontPacket n true 0 input t).selector ∧
+    (frontPacket n true 0 input t).sync = false :=
+  idle_sync_ignored n 0 input t idle
+
+example (n : Nat) (input : CircuitInput Nat) (t : Nat) :
+    (runAt n true 0 input t).sync = true → (runAt n true 0 input t).valid = some true :=
+  async_sync_valid n 0 input t
+
 end SquareTransposerChecks

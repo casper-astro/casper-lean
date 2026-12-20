@@ -118,13 +118,13 @@ theorem signed_flag_after_rounding (c : BusConvertFamily.Configuration)
     (numericConvert c input).flags[pre.length]? = some true ↔
       ¬ ComplexConvert.InSignedRange l.nOut
         (ComplexConvert.requantize l.quantization
-          (ComplexConvert.signedDecode l.nIn
+          (BusConvertFamily.inputInteger l.inputArithmetic l.nIn
             (sliceComponent input (pre.map (·.nIn)).sum l.nIn)) l.bpIn l.bpOut) := by
   have hv := (valid.2.2 l (by simp [layout])).1
   simp only [numericConvert, enabled, ite_true, layout, component_flag_at, Nat.zero_add,
-    Option.some.injEq, BusConvertFamily.laneOverflowFlag, signed]
-  exact BusConvertFamily.signedOverflowFlag_contract _ _ _ _ _ _ hv.1 hv.2.1
-    (Nat.mod_lt _ (Nat.pow_pos (by decide)))
+    Option.some.injEq, signed]
+  exact BusConvertFamily.laneOverflowFlag_contract true l.inputArithmetic _ _ _ _ _ _
+    hv.1 hv.2.1 hv.2.2.1 hv.2.2.2 (Nat.mod_lt _ (Nat.pow_pos (by decide)))
 
 theorem component_widths (input : PackedWord) (offset : Nat)
     (lanes : List BusConvertFamily.LaneConfig) :

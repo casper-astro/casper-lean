@@ -260,12 +260,7 @@ fn scalar(p: &Fields, f: &str, key: &str) -> Result<(&'static str, String)> {
         _ => unreachable!("unknown FFT field {key}"),
     };
     let n = p.int(key)?;
-    if key == "n_inputs" && f == "twiddle_coeff_1" {
-        ensure!(
-            n == 0,
-            "twiddle_coeff_1: linked block negate_real rejects Latency for nonempty inputs"
-        );
-    } else if key == "n_inputs" && f == "twiddle_coeff_0" {
+    if key == "n_inputs" && (f == "twiddle_coeff_0" || (f == "twiddle_coeff_1" && n == 0)) {
         // The zero-count branch has a spec but no timing guarantee.
         return Ok((name, n.to_string()));
     } else if matches!(
@@ -304,9 +299,9 @@ fn validate(ctx: &StageEmit) -> Result<()> {
     }
     if keys(f).contains(&SCHEDULE) {
         let (size, count, cap) = match f {
-            "fft" | "fft_wideband_real" => (6, 5, 19),
+            "fft" | "fft_wideband_real" => (6, 6, 19),
             "fft_direct" => (2, 3, 19),
-            "biplex_core" => (3, 2, 20),
+            "biplex_core" => (3, 3, 20),
             "fft_biplex" => (2, 2, 18),
             _ => (2, 2, 19),
         };
@@ -832,17 +827,14 @@ fn twiddle(ctx: &StageEmit) -> Result<StageSpec> {
             )
         }
         "twiddle_coeff_1" => {
-            // Only the stored empty mask generates a block. Simulink.spec
-            // covers both outcomes and takes no proof of the zero test.
-            let raw = mask(ctx, &format!("{ns}.maskDefaults"))?;
-            StageSpec::Streaming(StreamStage {
-                imports: vec![ctx.entry.lean_module],
-                flow: empty,
-                config: ctx.config("Casper.Blocks.TwiddleP", &raw),
-                block: format!("{ns}.Simulink.block cfg{i} rfl"),
-                spec: format!("{ns}.Simulink.spec cfg{i}"),
-                sync: None,
-            })
+            let raw = mask(ctx, &format!("{ns}.initializerFallbacks"))?;
+            ctx.stream(
+                inherited,
+                ctx.config("Casper.Blocks.TwiddleP", &raw),
+                &format!("cfg{i} ty"),
+                (int(p, "n_inputs", 2)? != 0).then_some(1 + latency()?),
+                " (by decide)",
+            )
         }
         "twiddle_pass_through" => {
             let raw = mask(ctx, &format!("{ns}.fallbackDefault"))?;

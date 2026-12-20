@@ -226,6 +226,37 @@ fn mask_values_reach_the_native_configurations() {
 }
 
 #[test]
+fn shipping_width_and_cmac_boundaries() {
+    let mut blocks = String::new();
+    for (i, family, factor, exact, short) in [
+        (1, "xeng", "4", "20", "19"),
+        (2, "xeng_descramble", "8", "40", "39"),
+        (3, "xeng_descramble_4ant", "2", "6", "5"),
+    ] {
+        let block = |acc| reference(i, family, &[("demux_factor", factor), ("acc_len", acc)]);
+        let bad = translate(&block(short));
+        assert!(bad.diagnostics.iter().any(|d| d.contains("ship_el_del")));
+        assert!(!bad.lean.contains("def stage0 "));
+        blocks += &block(exact);
+    }
+    // Signed n_bits is admitted when the resolved lane width is positive.
+    // For -2, the width changes from zero at 8 to one at 9.
+    let width = |acc| {
+        reference(
+            4,
+            "xeng_descramble_4ant",
+            &[("n_bits", "-2"), ("acc_len", acc)],
+        )
+    };
+    assert!(!translate(&width("8")).diagnostics.is_empty());
+    blocks += &width("9");
+    for (i, bp) in [(5, "0"), (6, "4")] {
+        blocks += &reference(i, "dual_pol_cmac", &[("bin_pt_in", bp)]);
+    }
+    check_lean("Boundaries", &resolved(&blocks));
+}
+
+#[test]
 fn empty_drawings_and_out_of_domain_masks_are_diagnostic() {
     for (family, key, value) in [
         ("pfb_fir_coeff_gen", "n_taps", "0"),
@@ -238,6 +269,8 @@ fn empty_drawings_and_out_of_domain_masks_are_diagnostic() {
         ("tap_async", "this_tap", "2"),
         ("baseline_tap", "ant_sep", "4"),
         ("xeng_descramble", "demux_factor", "3"),
+        ("dual_pol_cmac", "bin_pt_in", "-1"),
+        ("dual_pol_cmac", "bin_pt_in", "5"),
         ("cmac", "multiplier_implementation", "unknown"),
     ] {
         let t = translate(&reference(1, family, &[(key, value)]));

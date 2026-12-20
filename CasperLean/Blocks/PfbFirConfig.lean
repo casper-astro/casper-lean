@@ -2,7 +2,7 @@ import CasperLean.Blocks.LastTapArithmetic
 import CasperLean.Blocks.LastTapTree
 
 /-! Resolved signed configuration and source-level legality partition of `pfb_fir`
-at `xzackli/mlib_devel@6989d899ee09873333fdad1b6c182869bcfa027f`.
+at `mlib_devel@1525e02316c693758db9f4fd3199e1c9e7c61bb2`.
 All raw integers survive until classification. Window evaluation and vendor ROM
 conversion remain explicit resolved inputs; typed MATLAB mask, cache, validation,
 and callback semantics are modeled separately in `Casper.PfbFir.Mask`. -/
@@ -252,7 +252,7 @@ def maskDefaults : RawConfig :=
    "Round  (unbiased: Even Values)", [.finite 2 1], "off"⟩
 
 /-- Fixed `pfb_fir_init.m` lines 52–59 now include `'fan_latency', 1` (and
-`'block_version', 4`), and `BitWidthOut = 0` now resolves cleanly (CASPER-281). -/
+`'block_version', 5`), and `BitWidthOut = 0` now resolves cleanly (CASPER-281). -/
 def fallbackDefaults : RawConfig :=
   { maskDefaults with
     bitWidthOut := 0

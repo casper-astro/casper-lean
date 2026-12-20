@@ -83,4 +83,31 @@ example (policy : ResetPolicy) (c : Resolved) (coefficients : Coefficients)
         tapLatency c + c.convLatency)).syncOut = some true :=
   Casper.PfbFirGeneric.idle_sync_productive_family policy c coefficients hv ha
 
+example (policy : ResetPolicy) (c : Resolved) (coefficients : Coefficients)
+    (x : History) (t : Nat)
+    (hs : ∀ j, (x j).sync = decide (j % PfbFirTaps.depth (tapsConfig c) = 0))
+    (he : ∀ j, (x j).en = true) :
+    (execute policy c coefficients x
+      (coefficientLatency c + t + tapLatency c + c.convLatency)).syncOut =
+      some (decide (PfbFirTaps.syncLength (tapsConfig c) ≤ t ∧
+        t % PfbFirTaps.depth (tapsConfig c) = 0)) :=
+  periodic_sync policy c coefficients x hs he t
+
+example (c : Resolved) (coefficients : Coefficients) (x : History) (n t : Nat)
+    (hs : (x n).sync = true) (hn : n < t) :
+    PfbFirTaps.phaseExec (tapsConfig c) (referenceHistory .resetFirst c coefficients x)
+      (coefficientLatency c + t) =
+    PfbFirCoeffGen.counter .resetFirst (coefficientConfig c)
+      (fun j => (x j).sync) (fun j => (x j).en) t :=
+  phase_alignment_after_reset c coefficients x n t hs hn
+
+example (c : Resolved) (x : Int) (hw : 0 < c.outputWidth) :
+    let y := ComplexConvert.signedDecode c.outputWidth (scalarBits c x)
+    (-(2 : Int) ^ (c.outputWidth - 1)) ≤ y ∧ y ≤ (2 : Int) ^ (c.outputWidth - 1) - 1 :=
+  scalar_saturation_bounds c x hw
+
+-- A Q1.9 input of 511/512 rounds to +1.0 in Q1.7.
+example : scalarBits { smallWitness false false .nearestEven with
+    dataWidth := 10, coeffWidth := 8, outputWidth := 8 } (511 * 128) = 127 := by decide
+
 end Casper.PfbFirGeneric.PublicClient

@@ -471,12 +471,7 @@ theorem graph_node_inventory (p : Parameters) (n : Node) :
     · rintro ⟨x, hx, y, hy, ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩⟩ <;> exact ⟨hx, hy, by decide⟩
     · rintro ⟨hi, hg, hb⟩
       exact ⟨i, hi, g, hg, by omega⟩
-  case enTerm g =>
-    constructor
-    · rintro ⟨k, hk, hne, ha, rfl⟩
-      exact ⟨by omega, hk, ha⟩
-    · rintro ⟨hg, hk, ha⟩
-      exact ⟨g, hk, by omega, ha, rfl⟩
+  case enTerm g => grind
 
 /-- Required sources indexed by destination pin order. Ingress coordinates are
 taken from the two public value-bank domains. Stage zero uses the joins directly.

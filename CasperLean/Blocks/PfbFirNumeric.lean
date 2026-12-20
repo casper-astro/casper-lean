@@ -7,10 +7,10 @@ import CasperLean.Blocks.LastTapTree
 The accepted last-tap arithmetic supplies exact signed multiplication, the three
 independently specified quantizers, and complex packing.  For `T ≥ 2`, the
 parent changes every adder to a fixed signed width with Wrap overflow, changes
-the scale to `-bit_growth`, and changes the final converters to Wrap.  For
+the scale to `-bit_growth`, and sets the final converters to Saturate.  For
 `T = 1` (CASPER-220), the singleton datapath bypasses the adder tree and feeds
 each full-precision multiplier directly into Scale (`-bit_growth`) and Convert
-(Wrap).  Under fixed CASPER-065 (`BitWidthOut - 1 >= adder_bin_pt_out + bit_growth`),
+(Saturate).  Under fixed CASPER-065 (`BitWidthOut - 1 >= adder_bin_pt_out + bit_growth`),
 forced truncation occurs only when `scaleShift ≤ 0` (no fractional bits
 discarded), so conversion always agrees with the user's selected rounding mode.
 -/
@@ -269,19 +269,47 @@ theorem execute_delivery (width n latency : Nat) (two : 2 ≤ n)
   rw [execute_correct width n latency two]
   simp
 
-/-- The parent's final conversion wraps, even when the isolated child mask
-would have selected saturation. -/
+/-- The parent's final output conversion uses signed saturation (`Saturate`),
+clamping `rescale mode shift x` into `[-(2^(width-1)), 2^(width-1)-1]`. -/
 def convert (mode : Quantization) (width : Nat) (shift x : Int) : BitVec width :=
-  BitVec.ofInt width (CasperLean.LastTap.rescale mode shift x)
+  CasperLean.LastTap.convert mode width shift x
+
+/-- Total signed clamp matching `(BitVec.ofInt width (saturate width z)).toInt`:
+agrees with `CasperLean.LastTap.clamp width z` on every physical width `0 < width`,
+and returns `0` at internal sentinel `width = 0`. -/
+def clampOut (width : Nat) (z : Int) : Int :=
+  if width = 0 then 0 else CasperLean.LastTap.clamp width z
+
+@[simp] theorem clampOut_pos {width : Nat} (positive : 0 < width) (z : Int) :
+    clampOut width z = CasperLean.LastTap.clamp width z := by
+  simp [clampOut, Nat.ne_of_gt positive]
 
 def Converted (mode : Quantization) (width : Nat) (shift x : Int)
     (bits : BitVec width) : Prop :=
-  ∃ z, CasperLean.LastTap.Scaled mode shift x z ∧ bits.toInt = wrap width z
+  ∃ z, CasperLean.LastTap.Scaled mode shift x z ∧ bits.toInt = clampOut width z
 
 theorem convert_toInt (mode : Quantization) (width : Nat) (shift x : Int) :
     (convert mode width shift x).toInt =
-      wrap width (CasperLean.LastTap.rescale mode shift x) :=
-  wrap_ofInt width _
+      clampOut width (CasperLean.LastTap.rescale mode shift x) := by
+  by_cases h0 : width = 0
+  · subst h0
+    rw [BitVec.eq_nil (convert mode 0 shift x)]
+    rfl
+  · have hpos : 0 < width := Nat.pos_of_ne_zero h0
+    rw [clampOut_pos hpos]
+    exact CasperLean.LastTap.convert_toInt mode hpos shift x
+
+theorem convert_toInt_clamp (mode : Quantization) {width : Nat}
+    (positive : 0 < width) (shift x : Int) :
+    (convert mode width shift x).toInt =
+      CasperLean.LastTap.clamp width (CasperLean.LastTap.rescale mode shift x) := by
+  rw [convert_toInt, clampOut_pos positive]
+
+theorem converted_iff_lastTap (mode : Quantization) {width : Nat}
+    (positive : 0 < width) (shift x : Int) (bits : BitVec width) :
+    Converted mode width shift x bits ↔
+      CasperLean.LastTap.Converted mode width shift x bits := by
+  simp [Converted, CasperLean.LastTap.Converted, clampOut_pos positive]
 
 theorem convert_refines (mode : Quantization) (width : Nat) (shift x : Int) :
     Converted mode width shift x (convert mode width shift x) :=
@@ -298,8 +326,52 @@ theorem converted_unique {mode : Quantization} {width : Nat} {shift x : Int}
   rw [ha, hb, hz]
 
 @[simp] theorem convert_zero (mode : Quantization) (width : Nat) (shift : Int) :
-    convert mode width shift 0 = 0 := by
-  simp [convert, CasperLean.LastTap.rescale_zero]
+    convert mode width shift 0 = 0 :=
+  CasperLean.LastTap.convert_zero mode width shift
+
+/-- Explicit signed saturation bounds `[-2^(width-1), 2^(width-1)-1]` on `convert`. -/
+theorem convert_saturation_bounds (mode : Quantization) {width : Nat}
+    (positive : 0 < width) (shift x : Int) :
+    -(2 : Int) ^ (width - 1) ≤ (convert mode width shift x).toInt ∧
+    (convert mode width shift x).toInt ≤ (2 : Int) ^ (width - 1) - 1 := by
+  rw [convert_toInt_clamp mode positive, ← CasperLean.LastTap.saturate_eq_clamp]
+  simpa [CasperLean.LastTap.signedLow, CasperLean.LastTap.signedHigh] using
+    CasperLean.LastTap.saturate_range width (CasperLean.LastTap.rescale mode shift x)
+
+/-- Positive `+full_scale` saturation: when post-scale rounding reaches or exceeds
+`+2^(width-1)` (such as `+1.0` in `Fix_W_{W-1}`), `convert` saturates to
+`+2^(width-1) - 1` instead of wrapping to `-2^(width-1)`. -/
+theorem convert_positive_full_scale_saturates (mode : Quantization) {width : Nat}
+    (positive : 0 < width) (shift x : Int)
+    (hover : (2 : Int) ^ (width - 1) ≤ CasperLean.LastTap.rescale mode shift x) :
+    (convert mode width shift x).toInt = (2 : Int) ^ (width - 1) - 1 := by
+  rw [convert_toInt_clamp mode positive, ← CasperLean.LastTap.saturate_eq_clamp]
+  have hp : 0 < (2 : Int) ^ (width - 1) := Int.pow_pos (by decide)
+  unfold CasperLean.LastTap.saturate CasperLean.LastTap.signedLow CasperLean.LastTap.signedHigh
+  split <;> (try split) <;> omega
+
+theorem convert_positive_full_scale_no_sign_inversion (mode : Quantization) {width : Nat}
+    (hwidth : 1 < width) (shift x : Int)
+    (hover : (2 : Int) ^ (width - 1) ≤ CasperLean.LastTap.rescale mode shift x) :
+    (convert mode width shift x).toInt = (2 : Int) ^ (width - 1) - 1 ∧
+    0 < (convert mode width shift x).toInt ∧
+    (convert mode width shift x).toInt ≠ -(2 : Int) ^ (width - 1) := by
+  have hsat := convert_positive_full_scale_saturates mode (by omega) shift x hover
+  have hp : 2 ≤ (2 : Int) ^ (width - 1) := by
+    have h1 : (2 : Int) ^ 1 ≤ (2 : Int) ^ (width - 1) := by
+      exact_mod_cast Nat.pow_le_pow_right (by decide) (show 1 ≤ width - 1 by omega)
+    simpa using h1
+  refine ⟨hsat, ?_, ?_⟩ <;> omega
+
+/-- Negative `-full_scale` saturation: values at or below `-2^(width-1)` clamp to `-2^(width-1)`. -/
+theorem convert_negative_full_scale_saturates (mode : Quantization) {width : Nat}
+    (positive : 0 < width) (shift x : Int)
+    (hunder : CasperLean.LastTap.rescale mode shift x ≤ -(2 : Int) ^ (width - 1)) :
+    (convert mode width shift x).toInt = -(2 : Int) ^ (width - 1) := by
+  rw [convert_toInt_clamp mode positive, ← CasperLean.LastTap.saturate_eq_clamp]
+  have hp : 0 < (2 : Int) ^ (width - 1) := Int.pow_pos (by decide)
+  unfold CasperLean.LastTap.saturate CasperLean.LastTap.signedLow CasperLean.LastTap.signedHigh
+  split <;> (try split) <;> omega
 
 /-- Every signed format has an exactly representable negative endpoint.
 Changing the fractional scale from W-1 to O-1 preserves that physical value,
@@ -329,10 +401,9 @@ theorem convert_signed_minimum (mode : Quantization) (inputWidth outputWidth : N
     (inputPositive : 0 < inputWidth) (outputPositive : 0 < outputWidth) :
     (convert mode outputWidth ((inputWidth : Int) - (outputWidth : Int))
       (-(2 : Int) ^ (inputWidth - 1))).toInt = -(2 : Int) ^ (outputWidth - 1) := by
-  unfold convert
+  apply convert_negative_full_scale_saturates mode outputPositive
   rw [rescale_signed_minimum mode inputWidth outputWidth inputPositive outputPositive]
-  have positive : 0 < (2 : Int) ^ (outputWidth - 1) := Int.pow_pos (by decide)
-  exact BitVec.toInt_ofInt_eq_self outputPositive (Int.le_refl _) (by omega)
+  exact Int.le_refl _
 
 theorem every_numeric_format_nonzero (mode : Quantization) (inputWidth outputWidth : Nat)
     (inputPositive : 0 < inputWidth) (outputPositive : 0 < outputWidth) :
@@ -410,14 +481,15 @@ theorem selected_quantization_convert_eq (mode : Quantization)
   rcases selected_quantization_partition mode productBP growth outputWidth with
     ⟨hnonpos, htrunc⟩ | ⟨_, hmode⟩
   · rw [htrunc]
-    unfold convert CasperLean.LastTap.rescale
+    unfold convert CasperLean.LastTap.convert
+    congr 2
+    unfold CasperLean.LastTap.rescale
     by_cases hzero : 0 ≤ scaleShift productBP growth outputWidth
     · have h0 : scaleShift productBP growth outputWidth = 0 := by omega
       simp only [h0, Int.le_refl, ↓reduceIte, Int.toNat_zero]
       have h1 : ∀ m, CasperLean.LastTap.quantize m x 0 = x := by
         intro m
-        have := CasperLean.LastTap.quantize_exact_multiple m x 0
-        simpa using this
+        simpa using CasperLean.LastTap.quantize_exact_multiple m x 0
       rw [h1 .truncate, h1 mode]
     · simp [hzero]
   · rw [hmode]
@@ -431,7 +503,7 @@ theorem auto_width_zero_shift (mode : Quantization) (productBP growth : Nat) :
   · simp [show productBP + growth + 1 ≤ growth + 1 + productBP by omega]
 
 /-- One physical component: wrapped adder tree (`n ≥ 2`) or direct product
-(`n = 1`), source Scale, wrapped Convert, and the converter's separate
+(`n = 1`), source Scale, saturating Convert, and the converter's separate
 add-latency register pipeline. -/
 def component (adderBits n latency outputWidth : Nat) (mode : Quantization)
     (shift : Int) (x : Nat → Nat → Int) (t : Nat) : BitVec outputWidth :=
@@ -548,10 +620,14 @@ theorem packed_output_contract_pos (adderBits n latency outputWidth : Nat) (pos 
   exact ⟨component_refines_pos adderBits n latency outputWidth pos mode shift real t,
     component_refines_pos adderBits n latency outputWidth pos mode shift imag t⟩
 
-/-- Parent Wrap is observably different from the isolated child's Saturate. -/
-theorem parent_wrap_counterexample :
-    (convert .truncate 4 0 9).toInt = -7 ∧
-    (CasperLean.LastTap.convert .truncate 4 0 9).toInt = 7 := by decide
+/-- Positive saturation witness (#19): post-scale rounding reaching `+1.0`
+(`255 / 2 = +127.5` rounded to `+128` in `Fix_8_7`) saturates to `+127` instead
+of sign-inverting wrap to `-128`, and parent `convert` matches `LastTap.convert`. -/
+theorem positive_full_scale_saturation_witness :
+    (convert .nearestAway 8 1 255).toInt = 127 ∧
+    (convert .convergent 8 1 255).toInt = 127 ∧
+    (convert .truncate 4 0 9).toInt = 7 ∧
+    (convert .truncate 4 0 (-10)).toInt = -8 := by decide
 
 /-- A non-power-of-two tree carries its odd lane through every required stage. -/
 theorem odd_lane_latency_witness :

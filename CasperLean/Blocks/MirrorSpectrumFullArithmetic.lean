@@ -50,8 +50,8 @@ theorem crop_self_of_lt (width bits : Nat) (h : bits < 2 ^ width) :
 theorem crop_zero (inputWidth outputWidth : Nat) : cropMSB inputWidth outputWidth 0 = 0 := by
   simp [cropMSB]
 
-/-- Forced Wrap has no error branch, including the signed minimum. -/
-theorem scalar_wrap_total (mode : Mode) (l : Lane) (ho : l.overflow = .wrap)
+/-- Forced Saturate has no error branch, clamping the signed minimum to positive full scale. -/
+theorem scalar_saturate_total (mode : Mode) (l : Lane) (ho : l.overflow = .saturate)
     (z : ComplexWord) : ∃ out, ComplexConjFull.pairExec mode l z = .ok out := by
   cases mode <;> simp [ComplexConjFull.pairExec, Casper.BusNegateFull.laneExec, ho, Except.map]
 
@@ -75,7 +75,7 @@ theorem child_spec_total (inputWidth : Nat) (c : Circuit) (hc : c.Valid) (bits :
     intro x hx
     obtain ⟨i, _, rfl⟩ := List.mem_map.mp hx
     rw [← ComplexConjFull.pair_correct c.child.mode c.child.lane _ (child_valid c hc).2.1]
-    exact scalar_wrap_total c.child.mode c.child.lane (child_wrap c hc) _
+    exact scalar_saturate_total c.child.mode c.child.lane (child_saturate c hc) _
   obtain ⟨zs, hzs⟩ := collect_total _ 0 h
   exact ⟨ComplexConjFull.pack c.child.width zs,
     by simp [ComplexConjFull.busSpec, hzs, Except.map]⟩
@@ -158,30 +158,30 @@ theorem scalar_fixed_exact (c : Circuit) (hc : c.Valid)
   rw [hm]
   exact ComplexConjFull.pair_fixed_exact c.child.lane z (child_valid c hc).2.1 hmin
 
-/-- The most-negative imaginary integer wraps to itself, preserving the source's
-Wrap choice rather than claiming an impossible exact positive signed result. -/
+/-- The most-negative imaginary integer (`-1.0` in `Fix_W_(W-1)`) saturates to
+`+(2^(W-1) - 1)` (`+1 - 2^(1-W)` in `Fix_W_(W-1)`) instead of wrapping back to `-2^(W-1)`. -/
 theorem scalar_fixed_minimum (c : Circuit) (hc : c.Valid)
     (hm : c.child.mode = .fixed) (z : ComplexWord)
     (hmin : signedInput c.child.width z.im = -(2 : Int) ^ (c.child.width - 1)) :
     (ComplexConjFull.pairExec c.child.mode c.child.lane z).map
-      (fun y => signedInput c.child.width y.im) = .ok (-(2 : Int) ^ (c.child.width - 1)) := by
+      (fun y => signedInput c.child.width y.im) = .ok ((2 : Int) ^ (c.child.width - 1) - 1) := by
   rw [hm]
   have hdecode := ComplexConjFull.pair_fixed_decoded c.child.lane z (child_valid c hc).2.1
-  simpa [ComplexConjFull.Circuit.lane, child_wrap c hc,
+  simpa [ComplexConjFull.Circuit.lane, child_saturate c hc,
     Casper.BusNegateFull.signedSpec, hmin] using hdecode
 
-/-- Exact residual in integer units: zero, except minus one complete word modulus
-at signed minimum. Multiplication by 2^(-binary point) gives physical units. -/
+/-- Exact residual in integer units: zero everywhere except `-1` LSB at signed minimum
+(`conj(0 - 1.0j) = +(1 - 2^(1-W))j`, residual `-2^(1-W)` in `Fix_W_(W-1)`). -/
 theorem scalar_fixed_residual (c : Circuit) (hc : c.Valid)
     (hm : c.child.mode = .fixed) (z : ComplexWord) :
     (ComplexConjFull.pairExec c.child.mode c.child.lane z).map
       (fun y => signedInput c.child.width y.im + signedInput c.child.width z.im) =
       .ok (if signedInput c.child.width z.im = -(2 : Int) ^ (c.child.width - 1)
-        then -(2 : Int) ^ c.child.width else 0) := by
+        then -1 else 0) := by
   rw [hm]
   have hres := ComplexConjFull.pair_fixed_residual c.child.lane z (child_valid c hc).2.1
   by_cases h : signedInput c.child.width z.im = -(2 : Int) ^ (c.child.width - 1)
-  all_goals simpa [ComplexConjFull.Circuit.lane, child_wrap c hc,
+  all_goals simpa [ComplexConjFull.Circuit.lane, child_saturate c hc,
     Casper.BusNegateFull.residualSpec, h] using hres
 
 /-- Encoded floating imaginary negation preserves every exponent/fraction bit,
@@ -209,17 +209,17 @@ theorem scalar_floating_zero (c : Circuit) (hc : c.Valid)
   exact ComplexConjFull.pair_floating_zero c.child.lane re (child_valid c hc).2.1
 
 def arithmeticWitness : Circuit :=
-  ⟨2, 8, 4, ⟨2, 4, 3, .fixed, .wrap, 1, 8, 24⟩, 4, 1, 3, true⟩
+  ⟨2, 8, 4, ⟨2, 4, 3, .fixed, .saturate, 1, 8, 24⟩, 4, 1, 3, true⟩
 
 theorem arithmetic_witness_valid : arithmeticWitness.Valid := by decide
 
 theorem lane_order_and_sign_witness : conjExec 16 arithmeticWitness 0x1234 = .ok 0x1e3c := by decide
 
-theorem minimum_wrap_witness : conjExec 16 arithmeticWitness 0x1834 = .ok 0x183c := by decide
+theorem minimum_saturate_witness : conjExec 16 arithmeticWitness 0x1834 = .ok 0x173c := by decide
 
 /-- Single precision is normalized before both parent and child are constructed. -/
 def normalizedSingleWitness : Circuit :=
-  ⟨1, 8, 32, ⟨1, 32, 0, .floating, .wrap, 1, 8, 24⟩, 4, 0, 4, false⟩
+  ⟨1, 8, 32, ⟨1, 32, 0, .floating, .saturate, 1, 8, 24⟩, 4, 0, 4, false⟩
 
 theorem normalized_single_valid : normalizedSingleWitness.Valid := by decide
 

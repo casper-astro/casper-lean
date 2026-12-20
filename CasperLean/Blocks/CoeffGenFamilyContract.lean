@@ -1,3 +1,4 @@
+import CasperLean.Mathlib
 import CasperLean.Core.Ports
 import CasperLean.Blocks.CoeffGenFamilyModel
 
@@ -8,13 +9,13 @@ open Casper.Blocks
 theorem modulus_positive (bits : Nat) : 0 < modulus bits := by
   exact Nat.pow_pos (by decide)
 
-/-- Exact `2^(width-2)` rounding grid and scaling (`coeff_gen_init.m:185-186`). -/
+/-- Exact `2^(width-1)` rounding grid and scaling (`coeff_gen_init.m:185-186`). -/
 theorem static_scaled_exact (c : StaticConfig) (sample : Rat) :
-    staticScaled c sample = sample * powTwo ((c.width : Int) - 2) := rfl
+    staticScaled c sample = sample * powTwo ((c.width : Int) - 1) := rfl
 
 theorem static_requested_value_exact (c : StaticConfig) (sample : Rat) :
     staticRequestedValue c sample =
-      (staticRoundedInteger c sample : Rat) / powTwo ((c.width : Int) - 2) := rfl
+      (staticRoundedInteger c sample : Rat) / powTwo ((c.width : Int) - 1) := rfl
 
 /-- Exact closed form `1 - 2^(1-width) = 1 - 1 / 2^(width-1)` for `width ≥ 1`
 (`coeff_gen_init.m:197-198`). -/
@@ -26,13 +27,12 @@ theorem static_positive_rail_exact (width : Nat) (hw : 0 < width) :
   by_cases h0 : k = 0
   · subst h0
     simp [powTwo]
-    decide +kernel
   · have hneg : (-(k : Int)) < 0 := by omega
     have hk0 : 0 < k := by omega
     simp [powTwo, hk0]
 
 /-- Restated witness for CASPER-052 and CASPER-053: fixed singleton constants
-round at the `2^(width-2)` grid and clamp to the signed positive rail
+round at the `2^(width-1)` grid and clamp to the signed positive rail
 `1 - 2^(1 - width)`; floating singletons bypass fixed rounding/clamping. The
 grid and the rail are pinned to their exact closed forms (not merely to
 `staticPositiveRail`), so changing the rail, its exponent, or the grid breaks
@@ -43,11 +43,46 @@ theorem static_rounding_contract (c : StaticConfig) (sample : Rat)
       (staticScaled c sample).num ((staticScaled c sample).den : Int)
       (staticRoundedInteger c sample) ∧
     staticClampedRequestedValue c sample ≤ staticPositiveRail c.width ∧
-    staticScaled c sample = sample * powTwo ((c.width : Int) - 2) ∧
+    staticScaled c sample = sample * powTwo ((c.width : Int) - 1) ∧
     staticRequestedValue c sample =
-      (staticRoundedInteger c sample : Rat) / powTwo ((c.width : Int) - 2) ∧
-    staticPositiveRail c.width = 1 - 1 / ((2 ^ (c.width - 1) : Nat) : Rat) := by
-  refine ⟨FeedbackOsc.nearest_contract _ _ _, ?_, ?_, ?_, ?_⟩
+      (staticRoundedInteger c sample : Rat) / powTwo ((c.width : Int) - 1) ∧
+    staticPositiveRail c.width = 1 - 1 / ((2 ^ (c.width - 1) : Nat) : Rat) ∧
+    -powTwo (-(c.width : Int)) ≤ staticRequestedValue c sample - sample ∧
+    staticRequestedValue c sample - sample ≤ powTwo (-(c.width : Int)) := by
+  let grid := powTwo ((c.width : Int) - 1)
+  obtain ⟨k, hk⟩ : ∃ k, c.width = k + 1 := ⟨c.width - 1, by have := c.widthPositive; omega⟩
+  have geq : grid = (2 : Rat)^k := by
+    unfold grid powTwo
+    rw [hk, show ((k + 1 : Nat) : Int) - 1 = (k : Int) by omega]
+    simp
+  have hg : 0 < grid := by rw [geq]; positivity
+  have hhalf : powTwo (-(c.width : Int)) = (1 / 2 : Rat) / grid := by
+    rw [geq, hk, powTwo, ite_eq_left (by omega), neg_neg, show ((k + 1 : Nat) : Int).toNat = k + 1 by omega]
+    rw [pow_succ]
+    field_simp
+  let x := staticScaled c sample
+  have hd := x.den_pos
+  have hnear := FeedbackOsc.nearest_error (decide (0 ≤ x.num)) x.num (x.den : Int) (by omega)
+  change -(x.den : Int) ≤ 2 * (x.num - (x.den : Int) * staticRoundedInteger c sample) ∧
+    2 * (x.num - (x.den : Int) * staticRoundedInteger c sample) ≤ (x.den : Int) at hnear
+  have hn : -((x.den : Nat) : Rat) ≤ 2 * ((x.num : Rat) - (x.den : Rat) * staticRoundedInteger c sample) ∧
+      2 * ((x.num : Rat) - (x.den : Rat) * staticRoundedInteger c sample) ≤ (x.den : Rat) := by
+    exact_mod_cast hnear
+  have hx : x * (x.den : Rat) = x.num := by
+    exact (eq_div_iff (by positivity : (x.den : Rat) ≠ 0)).mp (Rat.num_div_den x).symm
+  have hnear' : |(staticRoundedInteger c sample : Rat) - x| ≤ 1 / 2 := by
+    rw [abs_le]
+    constructor <;> apply le_of_mul_le_mul_right _ (show (0 : Rat) < x.den by positivity) <;>
+      linarith only [hx, hn.1, hn.2]
+  have herr : -powTwo (-(c.width : Int)) ≤ staticRequestedValue c sample - sample ∧
+      staticRequestedValue c sample - sample ≤ powTwo (-(c.width : Int)) := by
+    have heq : staticRequestedValue c sample - sample =
+        ((staticRoundedInteger c sample : Rat) - x) / grid := by
+      change _ / grid - sample = (_ - sample * grid) / grid
+      rw [sub_div, mul_div_cancel_right₀ _ hg.ne']
+    rw [← abs_le, heq, hhalf, abs_div, abs_of_pos hg]
+    exact div_le_div_of_nonneg_right hnear' hg.le
+  refine ⟨FeedbackOsc.nearest_contract _ _ _, ?_, ?_, ?_, ?_, herr.1, herr.2⟩
   · unfold staticClampedRequestedValue
     split
     · exact Rat.le_refl
@@ -56,6 +91,27 @@ theorem static_rounding_contract (c : StaticConfig) (sample : Rat)
   · exact static_scaled_exact c sample
   · exact static_requested_value_exact c sample
   · exact static_positive_rail_exact c.width c.widthPositive
+
+/-- Half-LSB (`2^(-width)`) rational rounding accuracy for fixed-point singletons,
+matching `bin_pt = coeff_bit_width - 1` (`1 LSB = 2^(1 - width)`, `0.5 LSB = 2^(-width)`). -/
+theorem static_half_lsb_accuracy (c : StaticConfig) (sample : Rat)
+    (hf : c.format = .fixed) :
+    |staticRequestedValue c sample - sample| ≤ powTwo (-(c.width : Int)) ∧
+    (sample ≤ staticPositiveRail c.width →
+      |staticClampedRequestedValue c sample - sample| ≤ powTwo (-(c.width : Int))) := by
+  have h := static_rounding_contract c sample hf
+  have hlo := h.2.2.2.2.2.1
+  have hhi := h.2.2.2.2.2.2
+  have habs : |staticRequestedValue c sample - sample| ≤ powTwo (-(c.width : Int)) := by
+    rw [abs_le]
+    exact ⟨hlo, hhi⟩
+  refine ⟨habs, fun hrail => ?_⟩
+  unfold staticClampedRequestedValue
+  split
+  · rename_i hclamp
+    rw [abs_le]
+    constructor <;> linarith
+  · exact habs
 
 /-- Exact half-step error at the resolved rational scaling boundary. -/
 theorem static_rounding_error (c : StaticConfig) (sample : Rat) :

@@ -253,7 +253,7 @@ theorem after_sync_decoded_contract (c : Config) (h : Legal c) {w : Nat} (initia
       (start + DualPolCmac.latency (childConfig c) + c.accLen * (frame + 1) + 3)) lane =
       inputWindow c input lane (start + 1 + c.accLen * frame) c.accLen := by
   have result := DualPolCmac.after_sync_decoded_contract (childConfig c) (child_legal c h)
-    initial.child (childTrace c input) start pulse quiet frame
+    rfl initial.child (childTrace c input) start pulse quiet frame
   refine ⟨?_, ?_⟩
   · change (DualPolCmac.executeWired (childConfig c) initial.child (childTrace c input)
       (start + DualPolCmac.latency (childConfig c) + c.accLen * (frame + 1) + 3)).validOut = true
@@ -273,7 +273,7 @@ theorem arbitrary_sync_decoded_contract (c : Config) (h : Legal c) {w : Nat} (in
     ∀ lane, decodeOutput c (execute c initial input (t + 2)) lane =
       inputWindow c input lane (first - DualPolCmac.latency (childConfig c)) (t - first) := by
   have result := DualPolCmac.arbitrary_sync_decoded_contract (childConfig c) (child_legal c h)
-    initial.child (childTrace c input) t first selected latest filled
+    rfl initial.child (childTrace c input) t first selected latest filled
   refine ⟨result.1, result.2.1, ?_, ?_⟩
   · simpa only [execute, DualPolCmac.source_execution_refines_execute] using result.2.2.1
   · intro lane

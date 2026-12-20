@@ -1,7 +1,7 @@
 import Std
 
-/-! Source-grounded structural data for dsp48e_bram_vacc at the pinned m2025a revision.
-The source checker verifies the literal transcription against hashed XML members.
+/-! Source-grounded structural data for dsp48e_bram_vacc including the gated extender.
+Literal identities and parameters correspond to the saved accumulator library XML.
 No theorem in this module claims to parse MATLAB/SLX or prove vendor hardware. -/
 namespace Casper.Dsp48eBramVacc
 
@@ -103,12 +103,18 @@ def sourcePulseExt : SourceGraph :=
       ⟨"588:24", "Counter3", "xbsIndex_r4/Counter", 2, 1, [("arith_type", "Unsigned"), ("bin_pt", "0"), ("block_type", "counter"), ("block_version", "10.1.3"), ("cnt_by_val", "1"), ("cnt_to", "1023"), ("cnt_type", "Free Running"), ("dbl_ovrd", "off"), ("en", "on"), ("explicit_period", "on"), ("implementation", "Fabric"), ("load_pin", "off"), ("n_bits", "bits"), ("operation", "Up"), ("period", "1"), ("rst", "on"), ("start_count", "0"), ("use_behavioral_HDL", "off"), ("use_rpm", "on")]⟩,
       ⟨"588:25", "Relational5", "xbsIndex_r4/Relational", 2, 1, [("block_type", "relational"), ("block_version", "10.1.3"), ("dbl_ovrd", "off"), ("en", "off"), ("latency", "0"), ("mode", "a!=b"), ("op_type", "Bool")]⟩,
       ⟨"588:26", "posedge", "SubSystem", 1, 1, [("Tag", "Rising Edge Detector"), ("system_ref", "system_588_26")]⟩,
+      ⟨"588:36", "Armed", "xbsIndex_r4/Register", 2, 1, [("block_type", "register"), ("block_version", "10.1.3"), ("dbl_ovrd", "off"), ("en", "on"), ("init", "0"), ("rst", "off")]⟩,
+      ⟨"588:37", "Gate", "xbsIndex_r4/Logical", 2, 1, [("align_bp", "on"), ("arith_type", "Unsigned"), ("bin_pt", "2"), ("block_type", "logical"), ("block_version", "10.1.3"), ("dbl_ovrd", "off"), ("en", "off"), ("inputs", "2"), ("latency", "0"), ("logical_function", "AND"), ("n_bits", "8"), ("precision", "Full")]⟩,
       ⟨"588:32", "out", "Outport", 1, 0, [("Port", "1")]⟩]
     edges := [
       ⟨"588:26", 1, "588:24", 1⟩,
+      ⟨"588:26", 1, "588:36", 1⟩,
+      ⟨"588:26", 1, "588:36", 2⟩,
       ⟨"588:22", 1, "588:26", 1⟩,
-      ⟨"588:25", 1, "588:32", 1⟩,
-      ⟨"588:25", 1, "588:24", 2⟩,
+      ⟨"588:25", 1, "588:37", 1⟩,
+      ⟨"588:36", 1, "588:37", 2⟩,
+      ⟨"588:37", 1, "588:32", 1⟩,
+      ⟨"588:37", 1, "588:24", 2⟩,
       ⟨"588:23", 1, "588:25", 2⟩,
       ⟨"588:24", 1, "588:25", 1⟩] }
 
@@ -167,7 +173,7 @@ theorem source_interface :
 theorem source_inventory :
     sourceTop.nodes.length = 23 ∧ sourceTop.edges.length = 25 ∧
     sourceDelayBram.nodes.length = 5 ∧ sourceDelayBram.edges.length = 4 ∧
-    sourcePulseExt.nodes.length = 6 ∧ sourcePulseExt.edges.length = 6 ∧
+    sourcePulseExt.nodes.length = 8 ∧ sourcePulseExt.edges.length = 10 ∧
     sourcePosedge.nodes.length = 5 ∧ sourcePosedge.edges.length = 5 := by
   decide
 
@@ -191,11 +197,15 @@ theorem source_feedback_edges :
     sourceDriver sourceTop "588:6" 4 = some ("588:3", 1) := by
   decide
 
-/-- The pulse output is counter!=L, with a rising-edge reset and feedback enable. -/
+/-- Armed AND (count != L) drives both the pulse output and counter enable. -/
 theorem source_control_edges :
     sourceDriver sourcePulseExt "588:24" 1 = some ("588:26", 1) ∧
-    sourceDriver sourcePulseExt "588:24" 2 = some ("588:25", 1) ∧
-    sourceDriver sourcePulseExt "588:32" 1 = some ("588:25", 1) ∧
+    sourceDriver sourcePulseExt "588:24" 2 = some ("588:37", 1) ∧
+    sourceDriver sourcePulseExt "588:32" 1 = some ("588:37", 1) ∧
+    sourceDriver sourcePulseExt "588:36" 1 = some ("588:26", 1) ∧
+    sourceDriver sourcePulseExt "588:36" 2 = some ("588:26", 1) ∧
+    sourceDriver sourcePulseExt "588:37" 1 = some ("588:25", 1) ∧
+    sourceDriver sourcePulseExt "588:37" 2 = some ("588:36", 1) ∧
     sourceDriver sourcePosedge "588:30" 1 = some ("588:29", 1) ∧
     sourceDriver sourcePosedge "588:30" 2 = some ("588:27", 1) ∧
     sourceDriver sourcePosedge "588:29" 1 = some ("588:28", 1) ∧
@@ -368,12 +378,18 @@ theorem sourcePulseExt_netlist :
       ("588:24", "Counter3", "xbsIndex_r4/Counter", 2, 1),
       ("588:25", "Relational5", "xbsIndex_r4/Relational", 2, 1),
       ("588:26", "posedge", "SubSystem", 1, 1),
+      ("588:36", "Armed", "xbsIndex_r4/Register", 2, 1),
+      ("588:37", "Gate", "xbsIndex_r4/Logical", 2, 1),
       ("588:32", "out", "Outport", 1, 0)] ∧
     sourcePulseExt.edges = [
       ⟨"588:26", 1, "588:24", 1⟩,
+      ⟨"588:26", 1, "588:36", 1⟩,
+      ⟨"588:26", 1, "588:36", 2⟩,
       ⟨"588:22", 1, "588:26", 1⟩,
-      ⟨"588:25", 1, "588:32", 1⟩,
-      ⟨"588:25", 1, "588:24", 2⟩,
+      ⟨"588:25", 1, "588:37", 1⟩,
+      ⟨"588:36", 1, "588:37", 2⟩,
+      ⟨"588:37", 1, "588:32", 1⟩,
+      ⟨"588:37", 1, "588:24", 2⟩,
       ⟨"588:23", 1, "588:25", 2⟩,
       ⟨"588:24", 1, "588:25", 1⟩] := by
   decide
@@ -602,6 +618,13 @@ theorem pulse_parameters_exact :
       [("block_type", "relational"), ("block_version", "10.1.3"), ("dbl_ovrd", "off"),
        ("en", "off"), ("latency", "0"), ("mode", "a!=b"), ("op_type", "Bool")] :=
   ⟨rfl, rfl, rfl⟩
+
+theorem gate_parameters_exact :
+    sourceNodeParams sourcePulseExt "Armed" =
+      [("block_type", "register"), ("block_version", "10.1.3"), ("dbl_ovrd", "off"),
+       ("en", "on"), ("init", "0"), ("rst", "off")] ∧
+    sourceNodeParams sourcePulseExt "Gate" = sourceNodeParams sourcePosedge "Logical" :=
+  ⟨rfl, rfl⟩
 
 theorem edge_parameters_exact :
     sourceNodeParams sourcePosedge "Delay" =

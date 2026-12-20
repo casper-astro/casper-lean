@@ -145,7 +145,7 @@ theorem config_roundtrip (c : Config) : configOfRaw (rawOfConfig c) = c := by
 
 theorem legal_config_resolves (c : Config) (h : Legal c) :
     resolve (rawOfConfig c) = .resolved c := by
-  rcases h with ⟨⟨hn, hw, hl⟩, hd, hs, hb, ha, hperiod, _⟩
+  rcases h with ⟨⟨hn, hw, hl, _, _⟩, hd, hs, hb, ha, hperiod, _⟩
   have hl' : 0 < c.addLatency + c.mulLatency := by
     simpa [DualPolCmac.latency, childConfig, Nat.add_comm] using hl
   have hw' : 0 < c.width := hw

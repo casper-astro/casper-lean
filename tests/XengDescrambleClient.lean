@@ -19,8 +19,12 @@ open CasperLean.Blocks.XengDescramble
 #check odd_execution_overwrite
 #check Circuit.Witness.sync_without_valid_all_modes
 #check Circuit.Witness.written_delivery_all_modes
-#check warning_witness
-#check diagnostic_clamp_service_witness
+#check output_space_error_witness
+#check negative_delay_rejected
+#check output_space_service_witness
+#check Parent.output_space_boundary
+#check Circuit.pre_sync_invalid
+#check Circuit.Witness.startup_image_all_modes
 #check Parent.preflight_iff
 #check Parent.admission_iff
 #check Parent.all_read_beats_live
@@ -52,8 +56,10 @@ open CasperLean.Blocks.XengDescramble
 #check (Circuit.output_contract defaultConfig
   (fun _ => ⟨(fun _ => 0), false, false, false⟩) 3)
 
--- The insufficient-space diagnostic clamps and continues in the resolved model.
-#guard gap ⟨4, 1, 1, 8⟩ = 0
+-- A zero delay is legal only when the signed mask delay is nonnegative.
+#guard elaborate ⟨4, 1, 1, 8⟩ = .outputSpaceError
+#guard elaborate ⟨4, 1, 24, 8⟩ = .resolved ⟨4, 1, 24, 8⟩
+#guard inputWidth ⟨6, 4, 9, 1⟩ = 13
 #guard insufficientSpace ⟨4, 1, 1, 8⟩ = true
 #guard elaborate ⟨8, 4, 128, 3⟩ = .unassignedOffsets
 

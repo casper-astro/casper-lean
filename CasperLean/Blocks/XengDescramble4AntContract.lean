@@ -200,9 +200,9 @@ theorem complete_output_contract (c : Config) (image : InitialMemory c)
       ∀ lane, (s.lanes lane).toInt =
         expectedNumerator c image input (readTrace c input t).address t lane) ∧
     (executeWith c image input (t + 2)).validOut =
-      readFire (familyReadConfig c) (readTrace c input t) ∧
+      (readFire (familyReadConfig c) (readTrace c input t) && readArmed c input t) ∧
     ((executeWith c image input (t + 2)).validOut = true ↔
-      ∃ j, j < readWordCount c ∧
+      readArmed c input t = true ∧ ∃ j, j < readWordCount c ∧
         (((∀ k, k < t → startTrace c input k = false) ∧
             t = j * readPeriod c + c.shipDelay) ∨
           ∃ k, k < t ∧ startTrace c input k = true ∧
@@ -214,13 +214,15 @@ theorem complete_output_contract (c : Config) (image : InitialMemory c)
           ∀ j, k ≤ j → j < t → startTrace c input j = false) := by
   obtain ⟨ha, hv, hs⟩ := public_latency_exact c image input t
   have hschedule : (executeWith c image input (t + 2)).validOut = true ↔
-      ∃ j, j < readWordCount c ∧
+      readArmed c input t = true ∧ ∃ j, j < readWordCount c ∧
         (((∀ k, k < t → startTrace c input k = false) ∧
             t = j * readPeriod c + c.shipDelay) ∨
           ∃ k, k < t ∧ startTrace c input k = true ∧
             (∀ r, k < r → r < t → startTrace c input r = false) ∧
             t = k + 1 + (j * readPeriod c + c.shipDelay)) := by
-    rw [hv]
+    rw [hv, Bool.and_eq_true, and_comm]
+    apply and_congr_right
+    intro _
     exact read_history_schedule c (startTrace c input) t
   have hsync : (executeWith c image input (t + 2)).syncOut = true ↔
       startTrace c input t = true ∧

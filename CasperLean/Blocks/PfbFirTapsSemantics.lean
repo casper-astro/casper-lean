@@ -13,10 +13,9 @@ All three history storage modes from `pfb_fir_taps_init.m` are modeled directly:
 Every storage mode is proved to produce the exact same ideal phase-indexed tap
 ancestry `referenceFrame` with zero commit lag (resolving CASPER-066) and aligned
 bank selection (resolving CASPER-013), independent of the RAM collision oracle.
-For `n_taps > 1`, raw `sync/1` drives both `sync_delay_en` (SID 238) and the
-polyphase counter `phaseExec` unqualified, keeping `sync_out` (`accepted_sync =
-AND(sync_delay/1, en/1)`) 100% phase-locked even across idle-cycle `sync` (`sync=1, en=0`)
-and arbitrary `en=0` stalls.
+For multiple taps the first counter loads the raw marker, including an idle
+reset. Each later stage loads only the enabled due beat of its predecessor.
+A new raw reset cannot cancel a marker already handed to a later stage.
 -/
 namespace Casper.PfbFirTaps
 
@@ -567,7 +566,7 @@ theorem memory_shape (c : Resolved) (x : History) (t a : Nat)
   exact sampleChain_length c x _ _
 
 /-!
-## Pipeline registers and repaired async sync latch (`sync_load` / `sync_due` / `sync_pending` / `accepted_sync`)
+## Pipeline registers and the spectrum-delay cascade
 -/
 
 /-- A source Delay is a free-running bank, with unobserved fill samples. -/
@@ -611,7 +610,7 @@ theorem serviceCount_mono (c : Resolved) (x : History) {a b : Nat} (h : a ≤ b)
         subst a; exact Nat.le_refl _
 
 /-- Raw `sync/1` load input driving `sync_delay` / `sync_delay_en` (SID 238)
-and `counter` identically (`pfb_fir_taps_init.m:242, 261`), even when `en = false`. -/
+and `counter` identically, even when `en = false`. -/
 def acceptedSyncIn (_c : Resolved) (x : History) (t : Nat) : Bool :=
   (x t).sync
 
@@ -631,16 +630,16 @@ theorem lastAcceptedSync_bound (c : Resolved) (x : History) (t u : Nat)
 
 def syncCounter (c : Resolved) (x : History) : Nat → Nat
   | 0 => 0
-  | t + 1 => if (x t).sync then syncLength c else
+  | t + 1 => if (x t).sync then depth c else
       if enabled c x t then syncCounter c x t - 1 else syncCounter c x t
 
 def syncCounterSpec (c : Resolved) (x : History) (t : Nat) : Nat :=
   match lastAcceptedSync c x t with
   | none => 0
-  | some u => syncLength c - (serviceCount c x t - serviceCount c x (u + 1))
+  | some u => depth c - (serviceCount c x t - serviceCount c x (u + 1))
 
 theorem syncCounter_fits (c : Resolved) (x : History) (t : Nat) :
-    syncCounter c x t ≤ syncLength c := by
+    syncCounter c x t ≤ depth c := by
   induction t with
   | zero => simp [syncCounter]
   | succ t ih =>
@@ -650,9 +649,9 @@ theorem syncCounter_fits (c : Resolved) (x : History) (t : Nat) :
       · split <;> omega
 
 theorem syncCounter_word_bound (c : Resolved) (x : History) (t : Nat) :
-    syncCounter c x t < 2 ^ ceilLog2 (syncLength c + 1) := by
+    syncCounter c x t < 2 ^ ceilLog2 (depth c + 1) := by
   have h := syncCounter_fits c x t
-  have hc := ceilLog2_bound (syncLength c + 1)
+  have hc := ceilLog2_bound (depth c + 1)
   omega
 
 theorem syncCounter_correct (c : Resolved) (x : History) (t : Nat) :
@@ -687,20 +686,20 @@ def syncDelayStream (c : Resolved) (x : History) : Casper.Fixed.SyncDelay.Stream
 /-- Direct state refinement between `PfbFirTaps.syncCounter` and `Casper.Fixed.SyncDelayEn.run`. -/
 theorem syncCounter_eq_fixed_syncDelayEn (c : Resolved) (x : History) (t : Nat) :
     (Casper.Fixed.SyncDelayEn.run
-      (Casper.Fixed.SyncDelayEn.fixed .floating (syncLength c))
+      (Casper.Fixed.SyncDelayEn.fixed .floating (depth c))
       (syncDelayStream c x) t).count = syncCounter c x t := by
   induction t with
   | zero => rfl
   | succ t ih =>
       rw [Casper.Fixed.SyncDelayEn.sync_load_priority _ _
-        (Casper.Fixed.SyncDelayEn.fixed_legal .floating (syncLength c) (syncDelayStream c x)) t,
+        (Casper.Fixed.SyncDelayEn.fixed_legal .floating (depth c) (syncDelayStream c x)) t,
         syncCounter, ih]
       rfl
 
 theorem syncDelayLevel_eq_fixed_syncDelayEn (c : Resolved) (x : History) (t : Nat)
-    (hd : syncLength c ≠ 0) :
+    (hd : depth c ≠ 0) :
     (Casper.Fixed.SyncDelayEn.output
-      (Casper.Fixed.SyncDelayEn.fixed .floating (syncLength c))
+      (Casper.Fixed.SyncDelayEn.fixed .floating (depth c))
       (syncDelayStream c x) t).bitVal = syncDelayLevel c x t := by
   rw [Casper.Fixed.SyncDelayEn.output_pins, Casper.Fixed.SyncDelayEn.due,
     syncCounter_eq_fixed_syncDelayEn]
@@ -708,41 +707,28 @@ theorem syncDelayLevel_eq_fixed_syncDelayEn (c : Resolved) (x : History) (t : Na
     syncDelayLevel, Casper.Fixed.SyncDelay.Value.bitVal]
   exact decide_eq_decide.mpr eq_comm
 
-/-- Parent's `accepted_sync = qualify(blk, 'accepted_sync', 'sync_delay/1', enable, 40)`. -/
-def acceptedSyncOut (c : Resolved) (x : History) (childOut : Nat → Bool) (t : Nat) : Bool :=
-  childOut t && enabled c x t
+/-- One stage. For synchronous masks `enabled` is the constant true. -/
+def stageExec (c : Resolved) (x : History) (t : Nat) : Bool :=
+  enabled c x t && syncDelayLevel c x t
 
-def syncExec (c : Resolved) (x : History) (t : Nat) : Bool :=
-  if syncLength c = 0 then (x t).sync
-  else if c.asyncMode then acceptedSyncOut c x (syncDelayLevel c x) t
-  else syncDelayLevel c x t
+def stageInit (c : Resolved) (x : History) (t : Nat) : Bool :=
+  enabled c x t && (Casper.Fixed.SyncDelayEn.output
+    (Casper.Fixed.SyncDelayEn.fixed .floating (depth c)) (syncDelayStream c x) t).bitVal
 
-/-- Composition directly with `Casper.Fixed.SyncDelayEn.output` (fixed `sync_delay_init.m`). -/
-def syncExecInit (c : Resolved) (x : History) (t : Nat) : Bool :=
-  let child := fun j =>
-    (Casper.Fixed.SyncDelayEn.output
-      (Casper.Fixed.SyncDelayEn.fixed .floating (syncLength c))
-      (syncDelayStream c x) j).bitVal
-  if syncLength c = 0 then (x t).sync
-  else if c.asyncMode then acceptedSyncOut c x child t
-  else child t
-
-/-- Independent phase-locked sync specification: `sync_delay_en` and `counter` both
-load/reset on raw `(x u).sync = true` (even when `en = false`), and a due pulse
-emerges on the exact enabled clock completing `syncLength c` enabled steps after `u`. -/
-def syncSpec (c : Resolved) (x : History) (t : Nat) : Bool :=
-  if syncLength c = 0 then (x t).sync else
-    enabled c x t &&
-      match lastAcceptedSync c x t with
-      | none => false
-      | some u => decide (serviceCount c x t = serviceCount c x (u + 1) + (syncLength c - 1))
+/-- Independent timing in enabled beats since the most recent stage load.
+A simultaneous reload does not suppress the expiring marker. -/
+def stageSpec (c : Resolved) (x : History) (t : Nat) : Bool :=
+  enabled c x t &&
+    match lastAcceptedSync c x t with
+    | none => false
+    | some u => decide (serviceCount c x t = serviceCount c x (u + 1) + (depth c - 1))
 
 private theorem syncDelayLevel_eq_spec_core (c : Resolved) (x : History) (t : Nat)
-    (hd : syncLength c ≠ 0) :
+    (hd : depth c ≠ 0) :
     decide (syncCounter c x t = 1) =
       match lastAcceptedSync c x t with
       | none => false
-      | some u => decide (serviceCount c x t = serviceCount c x (u + 1) + (syncLength c - 1)) := by
+      | some u => decide (serviceCount c x t = serviceCount c x (u + 1) + (depth c - 1)) := by
   rw [syncCounter_correct]
   unfold syncCounterSpec
   cases hl : lastAcceptedSync c x t with
@@ -750,45 +736,81 @@ private theorem syncDelayLevel_eq_spec_core (c : Resolved) (x : History) (t : Na
   | some u =>
       have hu := lastAcceptedSync_bound c x t u hl
       have hc := serviceCount_mono c x (a := u + 1) (b := t) (by omega)
-      have hp : (syncLength c - (serviceCount c x t - serviceCount c x (u + 1)) = 1) =
-          (serviceCount c x t = serviceCount c x (u + 1) + (syncLength c - 1)) :=
+      have hp : (depth c - (serviceCount c x t - serviceCount c x (u + 1)) = 1) =
+          (serviceCount c x t = serviceCount c x (u + 1) + (depth c - 1)) :=
         propext (by omega)
       simp only [hp]
 
+theorem depth_pos (c : Resolved) : 0 < depth c := Nat.two_pow_pos _
+
+theorem stage_contract (c : Resolved) (x : History) (t : Nat) :
+    stageExec c x t = stageSpec c x t := by
+  unfold stageExec syncDelayLevel stageSpec
+  rw [syncDelayLevel_eq_spec_core c x t (Nat.ne_of_gt (depth_pos c))]
+
+/-- Every stage shares the original enable. Only the sync wire changes. -/
+def handoff (x : History) (pulse : Nat → Bool) : History :=
+  fun t => { x t with sync := pulse t }
+
+@[simp] theorem handoff_service (c : Resolved) (x : History) (pulse : Nat → Bool) (t : Nat) :
+    serviceCount c (handoff x pulse) t = serviceCount c x t := by
+  induction t with
+  | zero => rfl
+  | succ t ih => simp [serviceCount, ih, enabled, handoff]
+
+def cascade (c : Resolved) (stage : Resolved → History → Nat → Bool) :
+    Nat → History → Nat → Bool
+  | 0, x => fun t => (x t).sync
+  | k + 1, x => cascade c stage k (handoff x (stage c x))
+
+def syncExec (c : Resolved) := cascade c stageExec (c.taps - 1)
+def syncExecInit (c : Resolved) := cascade c stageInit (c.taps - 1)
+def syncSpec (c : Resolved) := cascade c stageSpec (c.taps - 1)
+
 theorem sync_contract (c : Resolved) (x : History) (t : Nat) :
     syncExec c x t = syncSpec c x t := by
-  unfold syncExec syncSpec
-  split
-  · rfl
-  · rename_i hd
-    cases ha : c.asyncMode
-    · simp only [Bool.false_eq_true, ↓reduceIte, enabled, ha, Bool.true_and, syncDelayLevel]
-      exact syncDelayLevel_eq_spec_core c x t hd
-    · simp only [↓reduceIte, acceptedSyncOut, syncDelayLevel, Bool.and_comm]
-      rw [syncDelayLevel_eq_spec_core c x t hd]
+  rw [syncExec, syncSpec, show stageExec = stageSpec from
+    funext fun r => funext fun y => funext (stage_contract r y)]
 
-/-- Saved `.slx` SID 238 (`syncExec`) and fixed `Casper.Fixed.SyncDelayEn` (`syncExecInit`)
-produce the exact same phase-locked public sync pulse stream. -/
+/-- Refine the entire chain against the fixed SyncDelayEn primitive,
+including the enable gate between each pair of stages. -/
 theorem sync_init_contract (c : Resolved) (x : History) (t : Nat) :
     syncExecInit c x t = syncSpec c x t := by
-  rw [← sync_contract]
-  unfold syncExecInit syncExec
-  split
-  · rfl
-  · rename_i hd
-    cases c.asyncMode <;>
-      simp [acceptedSyncOut, syncDelayLevel_eq_fixed_syncDelayEn c x t hd]
+  have h : stageInit = stageExec := by
+    funext r y j
+    unfold stageInit stageExec
+    rw [syncDelayLevel_eq_fixed_syncDelayEn _ _ _ (Nat.ne_of_gt (depth_pos r))]
+  rw [syncExecInit, h]
+  exact sync_contract c x t
+
+theorem stage_stall (c : Resolved) (x : History) (t : Nat) (he : enabled c x t = false) :
+    stageExec c x t = false ∧
+    syncCounter c (handoff x (stageExec c x)) (t + 1) =
+      syncCounter c (handoff x (stageExec c x)) t := by
+  have h : stageExec c x t = false := by simp [stageExec, he]
+  refine ⟨h, ?_⟩
+  rw [syncCounter, show (handoff x (stageExec c x) t).sync = false from h,
+    show enabled c (handoff x (stageExec c x)) t = false from he]
+  rfl
 
 theorem sync_controls (c : Resolved) (x : History) (t : Nat) :
-    ((x t).sync = true → syncCounter c x (t + 1) = syncLength c ∧ phaseExec c x (t + 1) = 0) ∧
+    ((x t).sync = true → syncCounter c x (t + 1) = depth c ∧ phaseExec c x (t + 1) = 0) ∧
     ((x t).sync = false → enabled c x t = false → syncCounter c x (t + 1) = syncCounter c x t) ∧
     (syncLength c ≠ 0 → enabled c x t = false → syncExec c x t = false) := by
   refine ⟨?_, ?_, ?_⟩
   · intro hs; simp [syncCounter, phaseExec, hs]
   · intro hs he; simp [syncCounter, hs, he]
   · intro hd he
-    rw [sync_contract]
-    simp [syncSpec, hd, he]
+    unfold syncLength at hd
+    unfold syncExec
+    generalize c.taps - 1 = k at hd ⊢
+    induction k generalizing x with
+    | zero => simp at hd
+    | succ k ih =>
+      rw [cascade]
+      cases k with
+      | zero => exact (stage_stall c x t he).1
+      | succ k => exact ih _ he (Nat.ne_of_gt (Nat.mul_pos (depth_pos c) (Nat.succ_pos _)))
 
 /-- After any `sync` pulse at clock `u` (including an idle-cycle `sync = true, en = false`),
 `phaseCount c x t` equals the exact number of enabled service clocks since `u + 1`. -/
@@ -812,53 +834,15 @@ theorem phaseCount_eq_service_since_lastSync (c : Resolved) (x : History) (t u :
         subst u
         simp [phaseCount, hs]
 
-/-- **Exact Phase-Lock Invariant**: between any `sync` (even on `en = false`) and its
-`sync_out` expiry, `syncCounter c x t + phaseCount c x t = syncLength c` at every clock! -/
+/-- Raw sync loads stage one even during a stall. Its remaining count
+tracks the input phase until the first handoff. -/
 theorem syncCounter_phaseCount_lock (c : Resolved) (x : History) (t u : Nat)
     (hl : lastAcceptedSync c x t = some u)
-    (hbound : phaseCount c x t ≤ syncLength c) :
-    syncCounter c x t + phaseCount c x t = syncLength c := by
+    (hbound : phaseCount c x t ≤ depth c) :
+    syncCounter c x t + phaseCount c x t = depth c := by
   rw [syncCounter_correct, syncCounterSpec, hl]
   dsimp only
   rw [phaseCount_eq_service_since_lastSync c x t u hl] at hbound ⊢
   omega
-
-/-- Whenever `syncExec c x t = true` (`1 < c.taps`), it fires strictly on an enabled clock
-at the exact end of the `(c.taps - 1)`-th polyphase cycle (`phaseExec c x t = depth c - 1`),
-wrapping `phaseExec c x (t + 1) = 0` for the start of the next spectrum! -/
-theorem syncExec_phase_locked (c : Resolved) (x : History) (t : Nat)
-    (ht : 1 < c.taps) (hs : syncExec c x t = true) :
-    enabled c x t = true ∧
-    phaseExec c x t = depth c - 1 ∧
-    ((x t).sync = false → phaseExec c x (t + 1) = 0) := by
-  have hd_pos : 0 < depth c := Nat.two_pow_pos _
-  have hsl_pos : 0 < syncLength c := by
-    unfold syncLength
-    exact Nat.mul_pos hd_pos (by omega)
-  have hsl_ne : syncLength c ≠ 0 := Nat.ne_of_gt hsl_pos
-  rw [sync_contract] at hs
-  simp only [syncSpec, hsl_ne, ↓reduceIte, Bool.and_eq_true] at hs
-  rcases hs with ⟨hen, hmatch⟩
-  cases hl : lastAcceptedSync c x t with
-  | none => simp [hl] at hmatch
-  | some u =>
-      simp only [hl, decide_eq_true_eq] at hmatch
-      have hpc : phaseCount c x t = syncLength c - 1 := by
-        rw [phaseCount_eq_service_since_lastSync c x t u hl]
-        omega
-      have hp_mod : (syncLength c - 1) % depth c = depth c - 1 := by
-        have hdecomp : syncLength c - 1 = depth c * (c.taps - 2) + (depth c - 1) := by
-          unfold syncLength
-          have : c.taps - 1 = (c.taps - 2) + 1 := by omega
-          rw [this, Nat.mul_add, Nat.mul_one]
-          omega
-        rw [hdecomp, Nat.mul_comm, Nat.add_comm, Nat.add_mul_mod_self_right,
-          Nat.mod_eq_of_lt (by omega)]
-      have hpe : phaseExec c x t = depth c - 1 := by
-        rw [phase_correct, phaseSpec, hpc, hp_mod]
-      refine ⟨hen, hpe, ?_⟩
-      intro hns
-      simp only [phaseExec, hns, Bool.false_eq_true, ↓reduceIte, hen, hpe]
-      rw [show depth c - 1 + 1 = depth c by omega, Nat.mod_self]
 
 end Casper.PfbFirTaps

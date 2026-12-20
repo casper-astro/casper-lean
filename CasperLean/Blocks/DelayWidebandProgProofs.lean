@@ -21,17 +21,34 @@ theorem pipelineSpec_succ {β : Type} (initial : Nat → β) (history : Nat → 
       have he : i + 1 - (t + 1) = i - t := by omega
       simp [pipelineSpec, shift, h, h', he]
 
+theorem enabledHistory_succ {β : Type} (c : RuntimeConfig) (xs : Nat → Input α)
+    (initial history : Nat → β) (t : Nat) :
+    enabledHistory c xs initial history (t+1) =
+      if !c.async || (xs t).enable then shift (history t) (enabledHistory c xs initial history t)
+      else enabledHistory c xs initial history t := by
+  funext i
+  rw [enabledHistory]
+  split <;> rfl
+
+theorem enabledHistory_continuous {β : Type} (c : RuntimeConfig) (xs : Nat → Input α)
+    (ha : Continuous c xs) (initial history : Nat → β) (t : Nat) :
+    enabledHistory c xs initial history t = pipelineSpec initial history t := by
+  induction t with
+  | zero => rw [pipelineSpec_zero]; rfl
+  | succ t ih => rw [enabledHistory_succ, ite_eq_left (ha t), ih, pipelineSpec_succ]
+
 theorem controlSpec_zero (c : RuntimeConfig) (seed : ControlState)
     (xs : Nat → Input α) : controlSpec c seed xs 0 = seed := by
   simp [controlSpec, registerSpec, lastLoad, adderSpec,
     pipelineSpec_zero]
+  rfl
 
 theorem controlSpec_succ (c : RuntimeConfig) (seed : ControlState)
     (xs : Nat → Input α) (t : Nat) :
     controlSpec c seed xs (t + 1) = controlStep c (controlSpec c seed xs t) (xs t) := by
   simp only [controlSpec, controlStep, registerSpec_succ, Nat.min_def, adderSpec,
     Nat.add_eq_zero_iff, Nat.one_ne_zero, and_false, ↓reduceIte,
-    Nat.add_sub_cancel, pipelineSpec_succ, effective, remainder,
+    Nat.add_sub_cancel, pipelineSpec_succ, enabledHistory_succ, effective, remainder,
     remainderSpec, effectiveSpec]
 
 theorem control_run_matches (c : RuntimeConfig) (seed : ControlState)
@@ -86,16 +103,14 @@ theorem barrel_input_refinement (c : RuntimeConfig) (zero : α) (seed : Seed α)
   funext t
   unfold barrelInput barrelInputSpec
   simp only [control_run_matches, controlSpec]
-  change (⟨tap (selectorLatency c)
-      (pipelineSpec seed.control.selectorPipe (remainderSpec c seed.control xs) t)
-      (remainderSpec c seed.control xs t),
-    tap (syncLatency c)
-      (pipelineSpec seed.control.syncPipe (fun k => (xs k).sync) t) (xs t).sync,
-    tap (syncLatency c)
-      (pipelineSpec seed.control.enablePipe (fun k => (xs k).enable) t) (xs t).enable,
-    fun lane => bankOutput c zero seed xs t (reverseLane c lane)⟩ :
-      Casper.Blocks.BarrelSwitcher.Input (Option (Sample α))) = _
-  simp only [tap_pipeline, bank_refinement]
+  have hs : selectorLatency c ≠ 0 := by unfold selectorLatency; split <;> omega
+  have hsync : tap (syncLatency c) (pipelineSpec seed.control.syncPipe
+      (fun k => (xs k).sync) t) (xs t).sync =
+      delayed (syncLatency c) seed.control.syncPipe (fun k => (xs k).sync) t :=
+    tap_pipeline _ _ (fun k => (xs k).sync) _
+  rw [hsync]
+  simp only [bank_refinement, tap, hs, syncLatency, Nat.add_eq_zero_iff, Nat.one_ne_zero,
+    and_false, ↓reduceIte]
 
 theorem barrel_legal (c : RuntimeConfig) (hn : 0 < c.n) :
     Casper.Blocks.BarrelSwitcher.Legal (barrelConfig c) := ⟨hn, Nat.le_refl _⟩
@@ -105,7 +120,7 @@ theorem single_lane_bypass (c : RuntimeConfig) (h : c.n = 0) (zero : α)
     (seed : Seed α) (xs : Nat → Input α) (t : Nat) :
     outputAt c zero seed xs t =
       ⟨tap (c.bramLatency+1) (controlRun c seed.control xs t).syncPipe (xs t).sync,
-       if c.async then some (tap (c.bramLatency+1)
+       if c.async then some ((xs t).enable && tap (c.bramLatency+1)
          (controlRun c seed.control xs t).enablePipe (xs t).enable) else none,
        bankOutput c zero seed xs t⟩ := by
   rw [outputAt, ite_eq_left h]
@@ -193,8 +208,8 @@ theorem dp_state_contract (c : RuntimeConfig) (zero : α) (seed : Seed α)
     CasperLean.DelayBramProgDp.run_registers _ _ _ _⟩
 
 theorem lane_address_bounded (c : RuntimeConfig) (s : ControlState) (lane : Nat) :
-    laneAddress c s lane < depth c := by
-  have hd : 0 < depth c := Nat.pow_pos (by decide)
+    laneAddress c s lane < addressDepth c := by
+  have hd : 0 < addressDepth c := Nat.pow_pos (by decide)
   unfold laneAddress quotient
   split <;> exact Nat.mod_lt _ hd
 
@@ -205,9 +220,9 @@ theorem selector_bounded (c : RuntimeConfig) (s : ControlState) :
 theorem current_lane_address (c : RuntimeConfig) (s : ControlState) (j : Nat) :
     let word := if c.singlePort then s.adder else s.delayReg
     laneAddress c s j =
-      if j = 0 then (word / lanes c) % depth c else
-        ((word / lanes c) % depth c +
-          if lanes c - 1 - j < word % lanes c then 1 else 0) % depth c := by
+      if j = 0 then (word / lanes c) % addressDepth c else
+        ((word / lanes c) % addressDepth c +
+          if lanes c - 1 - j < word % lanes c then 1 else 0) % addressDepth c := by
   by_cases h : j = 0
   · simp [laneAddress, h, quotient, effective]
   · simp [laneAddress, h, carryBit, show 0 < j by omega, quotient, remainder, effective]
@@ -247,6 +262,162 @@ theorem data_after_barrel (c : RuntimeConfig) (zero : α)
   simp [contract, Casper.Blocks.BarrelSwitcher.spec,
     Casper.Blocks.BarrelSwitcher.specData, barrelConfig, ht, barrelInputSpec, lanes]
 
+/-- Exact carry out of the low lane field and the corresponding lane
+permutation. No assumption on the payload or previous commands. -/
+def frameDelay (c : RuntimeConfig) (d j : Nat) : Nat :=
+  d / lanes c + if lanes c ≤ j + d % lanes c then 1 else 0
+
+def destination (c : RuntimeConfig) (d j : Nat) : Nat :=
+  (j + d % lanes c) % lanes c
+
+theorem frame_decomposition (c : RuntimeConfig) (d j : Nat) (hj : j < lanes c) :
+    destination c d j < lanes c ∧
+    lanes c * frameDelay c d j + destination c d j = j + d ∧
+    reverseLane c (Casper.Blocks.BarrelSwitcher.rotateIndex (lanes c)
+      (d % lanes c) (reverseLane c (destination c d j))) = j := by
+  have hp : 0 < lanes c := by omega
+  have hr := Nat.mod_lt d hp
+  have he := Nat.mod_add_div d (lanes c)
+  refine ⟨Nat.mod_lt _ hp, ?_⟩
+  unfold destination frameDelay reverseLane Casper.Blocks.BarrelSwitcher.rotateIndex
+  by_cases h : lanes c ≤ j + d % lanes c
+  · rw [ite_eq_left h, Nat.mul_add, Nat.mul_one, Nat.mod_eq_sub_mod h,
+      Nat.mod_eq_of_lt (show j + d % lanes c - lanes c < lanes c by omega)]
+    have hsum : lanes c - 1 - (j + d % lanes c - lanes c) + d % lanes c =
+        lanes c - 1 - j + lanes c := by omega
+    rw [hsum, Nat.add_mod_right, Nat.mod_eq_of_lt (show lanes c - 1 - j < lanes c by omega)]
+    omega
+  · rw [ite_eq_right h, Nat.add_zero, Nat.mod_eq_of_lt (show j + d % lanes c < lanes c by omega),
+      Nat.mod_eq_of_lt (show lanes c - 1 - (j + d % lanes c) + d % lanes c < lanes c by omega)]
+    omega
+
+theorem dual_address_exact (c : RuntimeConfig) (hc : SourceLegal c) (dp : c.singlePort = false)
+    (seed : ControlState) (xs : Nat → Input α) (t d j : Nat) (hj : j < lanes c)
+    (cmd : registerSpec seed xs t = d) (hd : d ≤ lanes c * depth c) :
+    addressSpec c seed xs t j = frameDelay c d j ∧
+    frameDelay c d j + 1 < (dpConfig c).depth := by
+  have h := (frame_decomposition c d j hj).2.1
+  have hb : frameDelay c d j ≤ depth c := by
+    apply Nat.le_of_not_gt
+    intro gt
+    have hm := Nat.mul_le_mul_left (lanes c) gt
+    rw [Nat.mul_succ] at hm
+    omega
+  have h2 : 1 < depth c := Nat.one_lt_pow (Nat.ne_of_gt hc.2.2.1) (by decide)
+  have hsize : addressDepth c = depth c * 2 := by
+    simp [addressDepth, addressBits, depth, dp, Nat.pow_succ]
+  have hp : 0 < lanes c := by omega
+  have hr := Nat.mod_lt d hp
+  have hq : d / lanes c < addressDepth c := by unfold frameDelay at hb; omega
+  have hcarry : (0 < j ∧ lanes c - 1 - j < d % lanes c) ↔ lanes c ≤ j + d % lanes c := by omega
+  refine ⟨?_, ?_⟩
+  · simp only [addressSpec, quotientSpec, carrySpec, remainderSpec, effectiveSpec,
+      dp, Bool.false_eq_true, ↓reduceIte, cmd, Nat.mod_eq_of_lt hq, hcarry, decide_eq_true_eq]
+    split
+    · rename_i hj0
+      unfold frameDelay
+      rw [ite_eq_right (by omega), Nat.add_zero]
+    · exact Nat.mod_eq_of_lt (show frameDelay c d j < addressDepth c by omega)
+  · have : (dpConfig c).depth = addressDepth c := by
+      simp [dpConfig, CasperLean.DelayBramProgDp.Config.depth, addressDepth, addressBits, dp]
+    omega
+
+/-- All bank addresses are separated at startup and on every subsequent
+clock, even when the registered delay changes between consecutive requests. -/
+theorem dual_banks_collision_free (c : RuntimeConfig) (hc : SourceLegal c)
+    (dp : c.singlePort = false) (zero : α) (seed : Seed α) (xs : Nat → Input α)
+    (limit : ∀ t, registerSpec seed.control xs t ≤ lanes c * depth c)
+    (j t : Nat) (hj : j < lanes c) :
+    let state := CasperLean.DelayBramProgDp.run (dpConfig c) (initialSample zero)
+      (dpInputSpec c seed xs j) t
+    state.wrAddr ≠ state.rdAddr := by
+  apply CasperLean.DelayBramProgDp.addresses_distinct
+  intro u
+  obtain ⟨ha, hm⟩ := dual_address_exact c hc dp seed.control xs u _ j hj rfl (limit u)
+  simp only [dpInputSpec, ha]
+  exact hm
+
+theorem enabled_history_sample {β : Type} (c : RuntimeConfig) (seed : Seed α)
+    (xs : Nat → Input α) (initial history : Nat → β) (j u k t : Nat)
+    (hs : CasperLean.DelayBramProgDp.sampleClock (dpConfig c) (dpInputSpec c seed xs j)
+      u (k+1) = some t) :
+    enabledHistory c xs initial history u k = history t := by
+  induction u generalizing k with
+  | zero => simp [CasperLean.DelayBramProgDp.sampleClock] at hs
+  | succ u ih =>
+    rw [CasperLean.DelayBramProgDp.sampleClock] at hs
+    rw [enabledHistory]
+    split at hs
+    · rename_i h
+      change (!c.async || (xs u).enable) = true at h
+      rw [ite_eq_left h]
+      cases k with
+      | zero => simp [CasperLean.DelayBramProgDp.sampleClock] at hs; subst t; rfl
+      | succ k => exact ih _ hs
+    · rename_i h
+      change ¬ (!c.async || (xs u).enable) = true at h
+      rw [ite_eq_right h]
+      exact ih k hs
+
+/-- An enabled request for d serial samples preserves event identity through
+RAM, selector pipeline, both lane reversals and every barrel stage. The
+source frame precedes the request by exactly frameDelay accepted edges.
+The serialized index equality includes the carry across frame boundaries. -/
+theorem dual_coherent_delivery (c : RuntimeConfig) (hc : SourceLegal c)
+    (dp : c.singlePort = false) (zero : α) (seed : Seed α) (xs : Nat → Input α)
+    (event request bankTime d j : Nat) (hj : j < lanes c)
+    (cmd : registerSpec seed.control xs request = d) (hd : d ≤ lanes c * depth c)
+    (accepted : (!c.async || (xs event).enable) = true)
+    (service : CasperLean.DelayBramProgDp.sampleClock (dpConfig c)
+      (dpInputSpec c seed xs j) bankTime (c.bramLatency + 1) = some request)
+    (rank : let count := CasperLean.DelayBramProgDp.advanceCount (dpConfig c) (dpInputSpec c seed xs j)
+            count request = count event + frameDelay c d j) :
+    (outputAt c zero seed xs (bankTime + c.n)).data (destination c d j) =
+      some (inputSample xs event j) ∧
+    (let count := CasperLean.DelayBramProgDp.advanceCount (dpConfig c) (dpInputSpec c seed xs j)
+     lanes c * count request + destination c d j = lanes c * count event + j + d) := by
+  obtain ⟨hout, he, hrev⟩ := frame_decomposition c d j hj
+  obtain ⟨ha, hm⟩ := dual_address_exact c hc dp seed.control xs request d j hj cmd hd
+  dsimp only at rank
+  refine ⟨?_, ?_⟩
+  · have hs := enabled_history_sample c seed xs seed.control.selectorPipe
+      (remainderSpec c seed.control xs) j bankTime _ request service
+    have hsel : Casper.Blocks.BarrelSwitcher.selectorField (barrelConfig c)
+        (barrelInputSpec c zero seed xs bankTime).sel = d % lanes c := by
+      simp only [barrelInputSpec, selectorLatency, dp, Bool.false_eq_true, ↓reduceIte,
+        Nat.add_sub_cancel, hs, remainderSpec, effectiveSpec, cmd]
+      simp [Casper.Blocks.BarrelSwitcher.selectorField, Casper.Blocks.BarrelSwitcher.topField,
+        barrelConfig, lanes]
+    rw [data_after_barrel _ _ _ _ _ _ (by omega) hout, Nat.add_sub_cancel, hsel, hrev]
+    have hc' : (dpInputSpec c seed xs j request).delay = frameDelay c d j := ha
+    have hx := CasperLean.DelayBramProgDp.enabled_delay_delivery (dpConfig c)
+      (initialSample zero) (dpInputSpec c seed xs j) event request bankTime accepted service
+      (by rw [hc']; exact rank) (by rw [hc']; omega)
+    rw [CasperLean.DelayBramProgDp.observe_eq_contract] at hx
+    simp only [bankSpec, dp, Bool.false_eq_true, ↓reduceIte,
+      CasperLean.DelayBramProgDp.publicContract, hx]
+    rfl
+  · dsimp only
+    rw [rank, Nat.mul_add]
+    omega
+
+/-- Once a request has traversed the enabled bank pipeline, the barrel
+marks exactly the advancing copies valid. A held copy cannot be emitted twice. -/
+theorem dual_validity_after_service (c : RuntimeConfig) (zero : α) (seed : Seed α)
+    (xs : Nat → Input α) (j bankTime request : Nat) (mode : c.async = true)
+    (service : CasperLean.DelayBramProgDp.sampleClock (dpConfig c)
+      (dpInputSpec c seed xs j) bankTime (c.bramLatency + 1) = some request) :
+    (outputAt c zero seed xs (bankTime + c.n)).valid = some (xs bankTime).enable := by
+  have en := CasperLean.DelayBramProgDp.sampleClock_enabled _ _ _ _ _ service
+  change (!c.async || (xs request).enable) = true at en
+  have enabled : (xs request).enable = true := by simpa [mode] using en
+  have h := enabled_history_sample c seed xs seed.control.enablePipe (fun t => (xs t).enable)
+    j bankTime _ request service
+  rw [(public_refinement c zero seed xs _).2.1]
+  simp [contract, Casper.Blocks.BarrelSwitcher.spec, Casper.Blocks.BarrelSwitcher.specDvalid,
+    Casper.Blocks.BarrelSwitcher.specLatched, Casper.Blocks.BarrelSwitcher.dvalidOf,
+    barrelConfig, barrelInputSpec, syncLatency, h, mode, enabled]
+
 /-- Physical-clock sync alignment. No enable or sync event resets any state. -/
 theorem sync_after_fill (c : RuntimeConfig) (zero : α)
     (seed : Seed α) (xs : Nat → Input α) (t : Nat)
@@ -262,16 +433,20 @@ theorem sync_after_fill (c : RuntimeConfig) (zero : α)
 
 theorem validity_after_fill (c : RuntimeConfig) (zero : α)
     (seed : Seed α) (xs : Nat → Input α) (t : Nat)
-    (ht : syncLatency c + c.n ≤ t) :
+    (ht : syncLatency c + c.n ≤ t) (ha : Continuous c xs) :
     (outputAt c zero seed xs t).valid =
       if c.async then some (xs (t - (syncLatency c + c.n))).enable else none := by
   rw [(public_refinement c zero seed xs t).2.1]
   have hb : c.n ≤ t := by omega
-  have hs : syncLatency c ≤ t - c.n := by omega
-  have he : t - c.n - syncLatency c = t - (syncLatency c + c.n) := by omega
-  simp [contract, Casper.Blocks.BarrelSwitcher.spec, Casper.Blocks.BarrelSwitcher.specDvalid,
-    Casper.Blocks.BarrelSwitcher.specLatched, Casper.Blocks.BarrelSwitcher.dvalidOf,
-    barrelConfig, hb, barrelInputSpec, delayed, hs, he]
+  cases hm : c.async with
+  | false => simp [contract, Casper.Blocks.BarrelSwitcher.spec, Casper.Blocks.BarrelSwitcher.specDvalid,
+      Casper.Blocks.BarrelSwitcher.dvalidOf, barrelConfig, hm]
+  | true =>
+    have hp : ∀ u, (xs u).enable = true := fun u => by simpa [hm] using ha u
+    have hi : syncLatency c - 1 < t - c.n := by unfold syncLatency at *; omega
+    simp [contract, Casper.Blocks.BarrelSwitcher.spec, Casper.Blocks.BarrelSwitcher.specDvalid,
+      Casper.Blocks.BarrelSwitcher.specLatched, Casper.Blocks.BarrelSwitcher.dvalidOf,
+      barrelConfig, hb, barrelInputSpec, enabledHistory_continuous c xs ha, pipelineSpec, hm, hp, hi]
 
 theorem sp_first_register_contract (c : RuntimeConfig) (zero : α) (seed : Seed α)
     (xs : Nat → Input α) (lane t : Nat) :
@@ -335,7 +510,7 @@ theorem bank_service_delivery (c : RuntimeConfig) (zero : α) (seed : Seed α)
   | false =>
     simp only [BankService, hm, Bool.false_eq_true, ↓reduceIte] at hs
     have h := CasperLean.DelayBramProgDp.selected_payload_preserved (dpConfig c)
-      (initialSample zero) (dpInputSpec c seed xs lane) readTime event hs
+      (initialSample zero) (dpInputSpec c seed xs lane) readTime event hs.1 hs.2
     rw [CasperLean.DelayBramProgDp.dout_eq_publicContract] at h
     simpa only [bankSpec, hm, Bool.false_eq_true, ↓reduceIte, dpConfig, dpInputSpec] using h
 
@@ -430,13 +605,12 @@ theorem barrel_run_prefix (c : Casper.Blocks.BarrelSwitcher.Config)
 /-- Arbitrary finite-prefix semantics is consistent under all extensions. -/
 theorem output_prefix_consistent (c : RuntimeConfig) (zero : α) (seed : Seed α)
     (xs ys : Nat → Input α) (t : Nat)
-    (h : ∀ k, k < t → xs k = ys k) :
+    (h : ∀ k, k ≤ t → xs k = ys k) :
     outputAt c zero seed xs t = outputAt c zero seed ys t := by
   unfold outputAt
   split
-  · have hb := bank_prefix_consistent c zero seed xs ys t
-    simp only [barrelInput, control_prefix_consistent c seed.control xs ys t h,
-      funext (fun j => hb j h), tap, syncLatency, Nat.succ_ne_zero, ↓reduceIte]
+  · rw [barrel_input_prefix c zero seed xs ys t h,
+      funext (fun j => bank_prefix_consistent c zero seed xs ys t j (fun k hk => h k (by omega)))]
   unfold run
   rw [barrel_run_prefix (barrelConfig c) seed.barrel
     (barrelInput c zero seed xs) (barrelInput c zero seed ys) t]
@@ -454,7 +628,7 @@ variable (c : RuntimeConfig) (ty : Casper.HW.Ty)
 def outputs : Ports := join (bus (Fin (lanes c)) ty) (bus (Fin c.async.toNat) flagTy)
 
 def inputs : Ports :=
-  join (single (unsignedTy (c.n + c.ramBits))) (join (single flagTy) (outputs c ty))
+  join (single (unsignedTy (c.n + addressBits c))) (join (single flagTy) (outputs c ty))
 
 def encode (x : Stream (inputs c ty)) (t : Nat) : Input (BitVec ty.w) :=
   { delay := ((x t).data (.inl ())).toNat

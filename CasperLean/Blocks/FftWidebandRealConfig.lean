@@ -50,7 +50,7 @@ structure Parameters where
   bitgrowth : Bool := false
   maxBits : Int := 19
   hardcodeShifts : Bool := false
-  shiftSchedule : List Rat := [1, 1, 1, 1, 1]
+  shiftSchedule : List Rat := [1, 1, 1, 1, 1, 1]
   dsp48Adders : Bool := false
   deriving DecidableEq
 
@@ -471,7 +471,7 @@ theorem mask_and_initializer_defaults_distinct :
     libraryDefaults.addLatency = 4 ∧ initializerDefaults.addLatency = 1 ∧
     libraryDefaults.convLatency = 1 ∧ initializerDefaults.convLatency = 0 ∧
     libraryDefaults.coeffsBitLimit = 9 ∧ initializerDefaults.coeffsBitLimit = 8 ∧
-    libraryDefaults.shiftSchedule = [] ∧ initializerDefaults.shiftSchedule.length = 5 := by decide
+    libraryDefaults.shiftSchedule = [] ∧ initializerDefaults.shiftSchedule.length = 6 := by decide
 
 theorem library_guard_precedes_everything (context : InitializationContext) (p : Parameters) :
     buildRequest { context with inLibrary := true } p = .preserved .library := by

@@ -8,9 +8,8 @@ This is a partial interpreter for the primitive roles emitted by this family.
 It consumes the actual graph's unique node records, explicit parameters and
 wire drivers.  It does not merely compare the graph with a whole-graph constant.
 Malformed nodes, missing or multiple drivers, wrong source types and unsupported
-port-B writes fail explicitly.  The resolved vendor choices are the same as in
-the model: Constant2's omitted value is resolved to true, and reads see the old
-memory.  Neither choice is inferred from an unset source property.
+port-B writes fail explicitly. Both RAM enables, write enable and the
+subtractor enable are resolved independently from the generated wires.
 
 Symbolic widths/latency/checkbox values are interpreted against `Config`.
 Canonical node validation includes all source-set parameters.  The interpreted
@@ -53,7 +52,7 @@ checked against an expected complete edge list.
 def graphShape (graph : Source.Graph) (mode : Bool) : Bool :=
   let expected := (Source.nonemptyGraph mode).nodes
   decide (graph.nodes.length = expected.length) &&
-    decide (graph.wires.length = if mode then 11 else 10) &&
+    decide (graph.wires.length = if mode then 14 else 10) &&
     expected.all (nodeMatches graph)
 
 def parameter (graph : Source.Graph) (id : Source.NodeId) (key : Source.ParameterKey) :
@@ -63,9 +62,9 @@ def parameter (graph : Source.Graph) (id : Source.NodeId) (key : Source.Paramete
 
 def resolveNat (cfg : Config) : Source.ParameterValue → Option Nat
   | .integer (.ofNat value) => some value
-  | .ramBits => some cfg.ramBits
+  | .addressBits => some (cfg.ramBits + 1)
   | .bramLatency => some cfg.latency
-  | .twoPowRamBits => some cfg.depth
+  | .twoPowAddressBits => some cfg.depth
   | _ => none
 
 def resolveBool (cfg : Config) : Source.ParameterValue → Option Bool
@@ -88,14 +87,13 @@ def booleanParameter (graph : Source.Graph) (cfg : Config)
   let value ← parameter graph id key
   resolveBool cfg value
 
-/-- Only Constant2's omitted `const` has a chosen external true default. -/
 def constantValue (graph : Source.Graph) (cfg : Config) (id : Source.NodeId) :
     Option Bool := do
   let node ← uniqueNode graph id
   if node.primitive = .constant then
     match node.parameter .constValue with
     | some value => resolveBool cfg value
-    | none => if id = .writeEnable then some true else none
+    | none => none
   else none
 
 def addressSource (graph : Source.Graph) (cfg : Config) (state : State cfg α)
@@ -144,6 +142,9 @@ structure Routed (α : Type u) where
   counterBits : Nat
   subtractBits : Nat
   counterAdvance : Bool
+  subtractAdvance : Bool
+  portA : Bool
+  portB : Bool
   subtractLeft : Nat
   subtractRight : Nat
   writeAddress : Nat
@@ -169,6 +170,12 @@ def route (graph : Source.Graph) (cfg : Config) (state : State cfg α)
       let counterAdvance ←
         if counterHasEnable then logicInput graph cfg input ⟨.writeAddress, 1⟩
         else if drivers graph ⟨.writeAddress, 1⟩ = [] then some true else none
+      let subEn ← booleanParameter graph cfg .subtract .enable
+      let ena ← booleanParameter graph cfg .ram .enA
+      let enb ← booleanParameter graph cfg .ram .enB
+      let subAdvance ← if subEn then logicInput graph cfg input ⟨.subtract, 3⟩ else some true
+      let portA ← if ena then logicInput graph cfg input ⟨.ram, 7⟩ else some true
+      let portB ← if enb then logicInput graph cfg input ⟨.ram, 8⟩ else some true
       let subtractLeft ← addressInput graph cfg state input ⟨.subtract, 1⟩
       let subtractRight ← addressInput graph cfg state input ⟨.subtract, 2⟩
       let writeAddress ← addressInput graph cfg state input ⟨.ram, 1⟩
@@ -180,7 +187,7 @@ def route (graph : Source.Graph) (cfg : Config) (state : State cfg α)
       if portBWrite then none
       else if uniqueDriver graph ⟨.dout, 1⟩ = some ⟨.ram, 2⟩ ∧
           uniqueDriver graph ⟨.terminator, 1⟩ = some ⟨.ram, 1⟩ then
-        some ⟨counterBits, subtractBits, counterAdvance, subtractLeft, subtractRight,
+        some ⟨counterBits, subtractBits, counterAdvance, subAdvance, portA, portB, subtractLeft, subtractRight,
           writeAddress, writeData, writeEnabled, readAddress⟩
       else none
     else none
@@ -191,15 +198,17 @@ def graphStep (graph : Source.Graph) (cfg : Config) (state : State cfg α)
   let routed ← route graph cfg state input
   some
     { clock := state.clock + 1
-      wrAddr := (state.wrAddr + if routed.counterAdvance then 1 else 0) %
-        (2 ^ routed.counterBits)
-      rdAddr := wrapSub (2 ^ routed.subtractBits) routed.subtractLeft routed.subtractRight
+      wrAddr := if routed.counterAdvance then (state.wrAddr + 1) % (2 ^ routed.counterBits)
+                else state.wrAddr
+      rdAddr := if routed.subtractAdvance then
+                  wrapSub (2 ^ routed.subtractBits) routed.subtractLeft routed.subtractRight
+                else state.rdAddr
       memory := fun address =>
-        if routed.writeEnabled then
-          if address = routed.writeAddress then ⟨some state.clock, routed.writeData⟩
-          else state.memory address
+        if (routed.portA && routed.writeEnabled) = true ∧ address = routed.writeAddress then
+          ⟨some state.clock, routed.writeData⟩
         else state.memory address
-      registers := shiftRegisters state.registers (state.memory routed.readAddress) }
+      registers := if routed.portB then shiftRegisters state.registers (state.memory routed.readAddress)
+                   else state.registers }
 
 /-- Outer absence denotes an invalid graph; inner absence is logical startup. -/
 def graphOutput (graph : Source.Graph) (cfg : Config) (state : State cfg α)
@@ -234,8 +243,9 @@ theorem generated_graph_shape (mode : Bool) :
 /-- Complete routed operands of the actual generated graph, at every state. -/
 theorem generated_routing (cfg : Config) (state : State cfg α) (input : Input α) :
     route (Source.nonemptyGraph cfg.async) cfg state input =
-      some ⟨cfg.ramBits, cfg.ramBits, advances cfg input, state.wrAddr, input.delay,
-        state.wrAddr, input.data, true, state.rdAddr⟩ := by
+      some ⟨cfg.ramBits + 1, cfg.ramBits + 1, advances cfg input, advances cfg input,
+        advances cfg input, advances cfg input, state.wrAddr, input.delay,
+        state.wrAddr, input.data, advances cfg input, state.rdAddr⟩ := by
   unfold route
   rw [generated_graph_shape]
   cases hm : cfg.async <;>
@@ -254,7 +264,7 @@ theorem graphStep_generated (cfg : Config) (state : State cfg α) (input : Input
     graphStep (Source.nonemptyGraph cfg.async) cfg state input =
       some (step cfg state input) := by
   rw [graphStep, generated_routing]
-  rfl
+  simp [step, Config.depth]
 
 theorem graphOutput_generated (cfg : Config) (state : State cfg α) (input : Input α) :
     graphOutput (Source.nonemptyGraph cfg.async) cfg state input =

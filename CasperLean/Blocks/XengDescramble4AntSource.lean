@@ -87,6 +87,8 @@ def sourceSystem928 : SourceSystem :=
       ⟨"973", "read_ctrl", "SubSystem", "", 0, "", 973⟩,
       ⟨"995", "write_ctrl", "SubSystem", "", 0, "", 995⟩,
       ⟨"1107", "x_cast", "SubSystem", "", 0, "", 1107⟩,
+      ⟨"1150", "ReadArmed", "Reference", "xbsIndex_r4/Register", 0, "", 0⟩,
+      ⟨"1151", "ValidGate", "Reference", "xbsIndex_r4/Logical", 0, "", 0⟩,
       ⟨"1143", "acc_out", "Outport", "", 1, "", 0⟩,
       ⟨"1144", "valid_out", "Outport", "", 2, "", 0⟩,
       ⟨"1145", "sync_out", "Outport", "", 3, "", 0⟩]
@@ -103,8 +105,10 @@ def sourceSystem928 : SourceSystem :=
       ⟨"973", 1, "964", 1⟩,
       ⟨"941", 1, "951", 1⟩,
       ⟨"941", 1, "1143", 1⟩,
-      ⟨"935", 1, "956", 1⟩,
-      ⟨"935", 1, "1144", 1⟩,
+      ⟨"935", 1, "1151", 1⟩,
+      ⟨"1150", 1, "1151", 2⟩,
+      ⟨"1151", 1, "956", 1⟩,
+      ⟨"1151", 1, "1144", 1⟩,
       ⟨"933", 1, "941", 3⟩,
       ⟨"995", 4, "952", 1⟩,
       ⟨"995", 4, "941", 6⟩,
@@ -131,6 +135,8 @@ def sourceSystem928 : SourceSystem :=
       ⟨"938", 1, "954", 1⟩,
       ⟨"968", 1, "958", 1⟩,
       ⟨"968", 1, "1145", 1⟩,
+      ⟨"968", 1, "1150", 1⟩,
+      ⟨"968", 1, "1150", 2⟩,
       ⟨"969", 1, "968", 2⟩,
       ⟨"932", 1, "995", 4⟩,
       ⟨"932", 1, "939", 1⟩,
@@ -734,6 +740,13 @@ def sourceSyncDelaySettings : List (String × String) :=
 def sourceSyncRegisterSettings : List (String × String) :=
   [("en", "on"), ("init", "0"), ("rst", "on")]
 
+def sourceReadArmedSettings : List (String × String) :=
+  [("en", "on"), ("init", "0"), ("rst", "off")]
+
+def sourceValidGateSettings : List (String × String) :=
+  [("arith_type", "Unsigned"), ("bin_pt", "0"), ("en", "off"), ("inputs", "2"),
+   ("latency", "0"), ("logical_function", "AND"), ("n_bits", "16"), ("precision", "Full")]
+
 /-- Public functional routes; the complete raw graph is retained above. -/
 def sourceTopConnections : List SourceWire :=
   [⟨"929", 1, "995", 2⟩, ⟨"930", 1, "995", 3⟩,
@@ -741,7 +754,9 @@ def sourceTopConnections : List SourceWire :=
    ⟨"995", 2, "941", 4⟩, ⟨"995", 4, "941", 6⟩,
    ⟨"995", 3, "1107", 1⟩, ⟨"973", 1, "941", 1⟩,
    ⟨"1107", 1, "941", 5⟩, ⟨"941", 1, "1143", 1⟩,
-   ⟨"935", 1, "1144", 1⟩, ⟨"968", 1, "1145", 1⟩]
+   ⟨"935", 1, "1151", 1⟩, ⟨"1150", 1, "1151", 2⟩,
+   ⟨"968", 1, "1150", 1⟩, ⟨"968", 1, "1150", 2⟩,
+   ⟨"1151", 1, "1144", 1⟩, ⟨"968", 1, "1145", 1⟩]
 
 structure SourceProvenance where
   catalogEntry : String
@@ -753,7 +768,7 @@ structure SourceProvenance where
 
 def sourceProvenance : SourceProvenance :=
   ⟨"casper_library_correlator/xeng_descramble_4ant", 928,
-   "6989d899ee09873333fdad1b6c182869bcfa027f", "refs/heads/m2025a", "branch"⟩
+   "e34036bdf1b0abb6ae836053ebd91ffd550894d4", "refs/heads/fix/nonb4-xeng", "branch"⟩
 
 inductive ExternalBoundary where
   | rawMatlabExpressions
@@ -779,7 +794,7 @@ theorem generated_layout :
     sourceSystems.map SourceSystem.sid =
       [928, 973, 995, 1073, 1080, 1082, 1083, 1085,
        1086, 1087, 1088, 1095, 1096, 1097, 1098, 1107] ∧
-    sourceSystems.length = 16 ∧ sourceNodeCount = 281 ∧ sourceWireCount = 303 := by
+    sourceSystems.length = 16 ∧ sourceNodeCount = 283 ∧ sourceWireCount = 307 := by
   decide
 
 theorem public_interface :
@@ -809,7 +824,11 @@ theorem source_settings_contract :
     sourceSyncDelaySettings =
       [("arith_type", "Unsigned"), ("bin_pt", "0"), ("en", "off"), ("inputs", "2"),
        ("latency", "2"), ("logical_function", "AND"), ("n_bits", "16"), ("precision", "Full")] ∧
-    sourceSyncRegisterSettings = [("en", "on"), ("init", "0"), ("rst", "on")] := by
+    sourceSyncRegisterSettings = [("en", "on"), ("init", "0"), ("rst", "on")] ∧
+    sourceReadArmedSettings = [("en", "on"), ("init", "0"), ("rst", "off")] ∧
+    sourceValidGateSettings =
+      [("arith_type", "Unsigned"), ("bin_pt", "0"), ("en", "off"), ("inputs", "2"),
+       ("latency", "0"), ("logical_function", "AND"), ("n_bits", "16"), ("precision", "Full")] := by
   decide
 
 /-- Direct compilation-failure contract pinning per-subsystem node/wire counts
@@ -817,7 +836,7 @@ and boundary routing across the read, write, window-extension, and cast
 subsystems. -/
 theorem source_subsystem_topology_contract :
     sourceSystems.map (fun s => (s.sid, s.nodes.length, s.wires.length)) =
-      [(928, 50, 58), (973, 21, 31), (995, 100, 104), (1073, 8, 10),
+      [(928, 52, 62), (973, 21, 31), (995, 100, 104), (1073, 8, 10),
        (1080, 5, 5), (1082, 5, 5), (1083, 5, 5),
        (1085, 6, 5), (1086, 6, 5), (1087, 6, 5), (1088, 6, 5),
        (1095, 7, 6), (1096, 7, 6), (1097, 7, 6), (1098, 7, 6),
@@ -844,8 +863,8 @@ or the behavior of MATLAB, an HDL implementation, or a vendor simulator. -/
 theorem provenance_boundary :
     sourceProvenance.catalogEntry = "casper_library_correlator/xeng_descramble_4ant" ∧
     sourceProvenance.maskSID = 928 ∧
-    sourceProvenance.sourceRevision = "6989d899ee09873333fdad1b6c182869bcfa027f" ∧
-    sourceProvenance.sourceRef = "refs/heads/m2025a" ∧
+    sourceProvenance.sourceRevision = "e34036bdf1b0abb6ae836053ebd91ffd550894d4" ∧
+    sourceProvenance.sourceRef = "refs/heads/fix/nonb4-xeng" ∧
     sourceProvenance.sourceRefKind = "branch" ∧
     externalSourceBoundaries =
       [.rawMatlabExpressions, .xmlToResolvedSemantics, .primitiveStartupAndPriority,
@@ -856,7 +875,7 @@ theorem provenance_boundary :
 /-- Resolved parameter mapping used by the executable model. Equality to these
 formulas is proved inside Lean; evaluation of the original mask is external. -/
 theorem resolved_parameter_mapping (c : Config) :
-    c.laneBits = (2 * c.nBits + (c.accLen.log2 : Int) + 1).toNat ∧
+    c.laneBits = (2 * c.nBits + ((if c.accLen ≤ 1 then 0 else (c.accLen - 1).log2 + 1 : Nat) : Int) + 1).toNat ∧
     c.paddedBits = 2 ^ ceilLog2 c.laneBits ∧
     c.binaryPoint = 2 * (c.nBits - 1) ∧
     c.shipDelay = c.accLen / (3 * c.demux.factor) - 1 ∧
@@ -891,7 +910,7 @@ theorem resolved_interface_mapping (c : Config) (i : Input c) (s : MachineState 
     i.controls.valid = i.valid ∧ i.controls.sync = i.sync ∧
     i.controls.window = i.winValid ∧
     (observe c s).accOut = s.sample2 ∧
-    (observe c s).validOut = s.valid2 ∧
+    (observe c s).validOut = (s.valid2 && s.readArmed) ∧
     (observe c s).syncOut = s.sync2 := by
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
@@ -908,7 +927,8 @@ theorem resolved_child_composition (c : Config) (t : Nat) (i : Input c)
     (transition c t i s).valid1 = readFire (familyReadConfig c) s.read ∧
     (transition c t i s).valid2 = s.valid1 ∧
     (transition c t i s).sync1 = (startRead s.write && s.syncLatch) ∧
+    (transition c t i s).readArmed = (s.readArmed || s.sync2) ∧
     (transition c t i s).sync2 = s.sync1 := by
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end Casper.Blocks.XengDescramble4Ant

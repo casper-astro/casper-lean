@@ -266,7 +266,8 @@ private theorem counter_window (depth marker T : Nat) (hd : 0 < depth)
         rw [show marker + (k + 1) = marker + 1 + k by omega] at h
         exact h
       rw [show marker+1+(k+1) = (marker+1+k)+1 by omega,
-        FftStageNFamily.syncCounter, r, Bool.false_and, if_neg (by decide : false ≠ true), if_pos e, ih (by omega)] <;> omega
+        FftStageNFamily.syncCounter, r, ite_eq_right (by decide : false ≠ true), ite_eq_left e, ih (by omega)]
+      omega
   intro k hk
   have n := count (depth-1+k) (by omega)
   rw [show marker+1+(depth-1+k) = marker+depth+k by omega] at n
@@ -309,14 +310,10 @@ private theorem front_windows (stage : BiplexCoreFamily.StageConfig)
           (FftStageNFamily.syncToDelay stage input) (FftStageNFamily.muxEnable stage input) t &&
           FftStageNFamily.muxEnable stage input t) (syncImpulse 0) := by
       intro k hk
-      have pos := stage.positiveDepth
-      have prev := en (stage.depth + k - 1) (by omega)
-      have now := due k hk
       dsimp only
-      rw [FftStageNFamily.async_due_history, active k hk, Bool.and_true]
-      rw [show m + stage.depth + k = m + (stage.depth + k - 1) + 1 by omega] at now ⊢
-      rw [FftStageNFamily.asyncDueSpec, prev, Bool.true_and, ← FftStageNFamily.sync_history_contract]
-      exact now
+      rw [FftStageNFamily.async_due_history, FftStageNFamily.asyncDueSpec,
+        ← FftStageNFamily.sync_history_contract, active k hk, Bool.and_true]
+      exact due k hk
     constructor
     · simpa only [frontMarker, FftStageNFamily.syncToButterfly, if_pos ha, m] using
         delayed_window (stage.fan+stage.bram) gated

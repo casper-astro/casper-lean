@@ -1,3 +1,4 @@
+import CasperLean.Blocks.XengDescrambleGate
 import CasperLean.Blocks.XengDescrambleData
 import CasperLean.Blocks.XengDescrambleRead
 import CasperLean.Blocks.XengDescrambleWrite
@@ -92,10 +93,11 @@ structure State (c : Config) where
   read : Read.State
   memory : Memory c
   pendingSync : Bool
+  readArmed : Bool
   output : Output c
 
 def initial (c : Config) : State c :=
-  ⟨writeInit c (zeroTagged c), Read.initial, initialCell c, false,
+  ⟨writeInit c (zeroTagged c), Read.initial, initialCell c, false, false,
     ⟨.defined ⟨0, .outputInitial⟩, false, false⟩⟩
 
 /-- One physical edge: RAM A, valid_out and sync_out all have one-cycle
@@ -105,8 +107,9 @@ def step (c : Config) (t : Nat) (s : State c) (i : Input (Payload c)) : State c 
   read := Read.step (readConfig c) s.read (startRead s.write)
   memory := store c t (request c s.write) s.memory
   pendingSync := if startRead s.write then false else if i.sync then true else s.pendingSync
+  readArmed := s.readArmed || s.output.sync
   output := ⟨readMemory c (request c s.write) s.memory s.read.element,
-    Read.pulse (readConfig c) s.read, startRead s.write && s.pendingSync⟩
+    Read.pulse (readConfig c) s.read && (s.readArmed || s.output.sync), startRead s.write && s.pendingSync⟩
 
 def run (c : Config) (i : Nat → Input (Payload c)) : Nat → State c
   | 0 => initial c
@@ -170,6 +173,27 @@ theorem memory_history (c : Config) (i : Nat → Input (Payload c)) (t a : Nat) 
     simp only [run, step, store, write_projection, expectedCell, lastWrite_succ, requests]
     split <;> simp_all [expectedCell, requests]
 
+open Casper.XengDescrambleGate
+
+def readArmed (c : Config) (i : Nat → Input (Payload c)) :=
+  armed (starts c i) (fun k => (i k).sync)
+
+theorem latch_projection (c : Config) (i : Nat → Input (Payload c)) (t : Nat) :
+    (run c i t).pendingSync = pending (starts c i) (fun k => (i k).sync) t := by
+  induction t with
+  | zero => rfl
+  | succ t ih => simp only [run, step, write_projection, ih, pending, starts]; rfl
+
+theorem armed_projection (c : Config) (i : Nat → Input (Payload c)) (t : Nat) :
+    (run c i (t + 1)).readArmed = readArmed c i t := by
+  induction t with
+  | zero => rfl
+  | succ t ih =>
+    change ((run c i (t+1)).readArmed ||
+      (startRead (run c i t).write && (run c i t).pendingSync)) = _
+    rw [ih, write_projection, latch_projection]
+    rfl
+
 /-- A public contract for all three outputs at every edge. The data clause
 uses the independent latest-event specification, including initialization and
 collisions even when valid_out is low. -/
@@ -182,7 +206,7 @@ structure OutputLaws (c : Config) (i : Nat → Input (Payload c)) (t : Nat)
       else .defined (expectedCell c i t (readTrace c i t).element)
     else .outOfRange (readTrace c i t).element
   valid : o.valid =
-    (decide (gap c ≤ (readTrace c i t).delay) && !(readTrace c i t).done)
+    (decide (gap c ≤ (readTrace c i t).delay) && !(readTrace c i t).done && readArmed c i t)
   sync : o.sync = (starts c i t && pending)
 
 theorem output_contract (c : Config) (i : Nat → Input (Payload c)) (t : Nat) :
@@ -191,8 +215,19 @@ theorem output_contract (c : Config) (i : Nat → Input (Payload c)) (t : Nat) :
   · simp only [run, step, readMemory, write_projection, read_projection,
       memory_history, requests]
     rfl
-  · simp [run, step, read_projection, Read.pulse, readConfig]
+  · rw [← armed_projection]
+    change (Read.pulse (readConfig c) (run c i t).read && (run c i (t+1)).readArmed) = _
+    rw [read_projection]
+    rfl
   · simp [run, step, write_projection, starts]
+
+theorem pre_sync_invalid (c : Config) (i : Nat → Input (Payload c)) (t : Nat)
+    (quiet : ∀ k < t, (i k).sync = false) : (run c i t).output.valid = false := by
+  cases t with
+  | zero => rfl
+  | succ t =>
+    rw [(output_contract c i t).valid, readArmed,
+      (before_sync _ _ t (fun k hk => quiet k (by omega))).1, Bool.and_false]
 
 /-- The pending-sync contract is an existential event interval: a sync since
 the most recent start, with start taking priority at its own edge. -/
@@ -365,6 +400,8 @@ def nodes411 : List Node :=
    ⟨"456", "read_ctrl", "SubSystem", "Ports=[1, 2];RequestExecContextInheritance=off", 456⟩,
    ⟨"478", "write_ctrl", "SubSystem", "Ports=[4, 4];RequestExecContextInheritance=off", 478⟩,
    ⟨"588", "x_cast", "SubSystem", "Ports=[1, 1];RequestExecContextInheritance=off;n_bits_in=n_bits_xeng_out;n_bits_out=n_bits_in/8;fix_pnt_pos=(n_bits-1)*2;demux_factor=demux_factor", 588⟩,
+   ⟨"1148", "ReadArmed", "xbsIndex_r4/Register", "Ports=[2, 1];MultithreadedSim=auto;init=0;rst=off;en=on;dbl_ovrd=off;xl_use_area=off;xl_area=[0,0,0,0,0,0,0];has_advanced_control=0;block_type=register;block_version=10.1.3", 0⟩,
+   ⟨"1149", "ValidGate", "xbsIndex_r4/Logical", "Ports=[2, 1];MultithreadedSim=auto;logical_function=AND;inputs=2;en=off;latency=0;precision=Full;arith_type=Unsigned;n_bits=16;bin_pt=0;align_bp=on;dbl_ovrd=off;xl_use_area=off;xl_area=[0,0,0,0,0,0,0];has_advanced_control=0;block_type=logical;block_version=10.1.3", 0⟩,
    ⟨"624", "acc_out", "Outport", "VectorParamsAs1DForOutWhenUnconnected=off", 0⟩,
    ⟨"625", "valid_out", "Outport", "Port=2;VectorParamsAs1DForOutWhenUnconnected=off", 0⟩,
    ⟨"626", "sync_out", "Outport", "Port=3;VectorParamsAs1DForOutWhenUnconnected=off", 0⟩]
@@ -417,6 +454,8 @@ theorem nodes411_exact : nodes411 =
    ⟨"456", "read_ctrl", "SubSystem", "Ports=[1, 2];RequestExecContextInheritance=off", 456⟩,
    ⟨"478", "write_ctrl", "SubSystem", "Ports=[4, 4];RequestExecContextInheritance=off", 478⟩,
    ⟨"588", "x_cast", "SubSystem", "Ports=[1, 1];RequestExecContextInheritance=off;n_bits_in=n_bits_xeng_out;n_bits_out=n_bits_in/8;fix_pnt_pos=(n_bits-1)*2;demux_factor=demux_factor", 588⟩,
+   ⟨"1148", "ReadArmed", "xbsIndex_r4/Register", "Ports=[2, 1];MultithreadedSim=auto;init=0;rst=off;en=on;dbl_ovrd=off;xl_use_area=off;xl_area=[0,0,0,0,0,0,0];has_advanced_control=0;block_type=register;block_version=10.1.3", 0⟩,
+   ⟨"1149", "ValidGate", "xbsIndex_r4/Logical", "Ports=[2, 1];MultithreadedSim=auto;logical_function=AND;inputs=2;en=off;latency=0;precision=Full;arith_type=Unsigned;n_bits=16;bin_pt=0;align_bp=on;dbl_ovrd=off;xl_use_area=off;xl_area=[0,0,0,0,0,0,0];has_advanced_control=0;block_type=logical;block_version=10.1.3", 0⟩,
    ⟨"624", "acc_out", "Outport", "VectorParamsAs1DForOutWhenUnconnected=off", 0⟩,
    ⟨"625", "valid_out", "Outport", "Port=2;VectorParamsAs1DForOutWhenUnconnected=off", 0⟩,
    ⟨"626", "sync_out", "Outport", "Port=3;VectorParamsAs1DForOutWhenUnconnected=off", 0⟩] := rfl
@@ -434,8 +473,10 @@ def wires411 : List Wire :=
    ("456#out:1", "447#in:1"),
    ("424#out:1", "624#in:1"),
    ("424#out:1", "434#in:1"),
-   ("418#out:1", "625#in:1"),
-   ("418#out:1", "439#in:1"),
+   ("418#out:1", "1149#in:1"),
+   ("1148#out:1", "1149#in:2"),
+   ("1149#out:1", "625#in:1"),
+   ("1149#out:1", "439#in:1"),
    ("416#out:1", "424#in:3"),
    ("478#out:4", "435#in:1"),
    ("478#out:4", "424#in:6"),
@@ -462,6 +503,8 @@ def wires411 : List Wire :=
    ("421#out:1", "437#in:1"),
    ("451#out:1", "626#in:1"),
    ("451#out:1", "441#in:1"),
+   ("451#out:1", "1148#in:1"),
+   ("451#out:1", "1148#in:2"),
    ("452#out:1", "451#in:2"),
    ("415#out:1", "478#in:4"),
    ("415#out:1", "422#in:1"),
@@ -494,8 +537,10 @@ theorem wires411_exact : wires411 =
    ("456#out:1", "447#in:1"),
    ("424#out:1", "624#in:1"),
    ("424#out:1", "434#in:1"),
-   ("418#out:1", "625#in:1"),
-   ("418#out:1", "439#in:1"),
+   ("418#out:1", "1149#in:1"),
+   ("1148#out:1", "1149#in:2"),
+   ("1149#out:1", "625#in:1"),
+   ("1149#out:1", "439#in:1"),
    ("416#out:1", "424#in:3"),
    ("478#out:4", "435#in:1"),
    ("478#out:4", "424#in:6"),
@@ -522,6 +567,8 @@ theorem wires411_exact : wires411 =
    ("421#out:1", "437#in:1"),
    ("451#out:1", "626#in:1"),
    ("451#out:1", "441#in:1"),
+   ("451#out:1", "1148#in:1"),
+   ("451#out:1", "1148#in:2"),
    ("452#out:1", "451#in:2"),
    ("415#out:1", "478#in:4"),
    ("415#out:1", "422#in:1"),
@@ -1494,8 +1541,8 @@ private theorem length_flatMap_map {α β γ : Type} (xs : List α)
 theorem inventory_exact :
     allNodes = instances.flatMap (fun i => (system i.2).nodes.map fun n => (i.1,n)) ∧
     allWires = instances.flatMap (fun i => (system i.2).wires.map fun w => (i.1,w)) ∧
-    allNodes.length = 287 ∧
-    allWires.length = 309 := by
+    allNodes.length = 289 ∧
+    allWires.length = 313 := by
   refine ⟨rfl, rfl, ?_, ?_⟩
   · rw [allNodes, length_flatMap_map]
     decide

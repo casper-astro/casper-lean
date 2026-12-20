@@ -3,7 +3,7 @@ import Std
 /-!
 Resolved source requests, MATLAB callback/cache semantics, structural drawing
 model, and pinned-source boundaries for `casper_library_pfbs/pfb_fir_taps` at
-xzackli/mlib_devel 6989d899ee09873333fdad1b6c182869bcfa027f.
+mlib_devel 1525e02316c693758db9f4fd3199e1c9e7c61bb2.
 
 All numeric source inputs remain integers before resolution. Negative
 parallelism exponents are supported when their aggregate lane count is a
@@ -15,8 +15,8 @@ per-lane `xbsIndex_r4/Convert` blocks.
 -/
 namespace Casper.PfbFirTaps
 
-def sourceRevision : String := "6989d899ee09873333fdad1b6c182869bcfa027f"
-def sourceRef : String := "refs/heads/m2025a"
+def sourceRevision : String := "1525e02316c693758db9f4fd3199e1c9e7c61bb2"
+def sourceRef : String := "refs/heads/fix/nonb4-pfb"
 def catalogEntry : String := "casper_library_pfbs/pfb_fir_taps"
 
 /-- The initializer accepts canonical checkbox strings and the legacy numeric
@@ -534,6 +534,7 @@ theorem per_port_alignment (a b : Bool) (fan bram : Nat) :
 /-- Geometry and service parameters, used conditionally on the storage and reduction branches. -/
 structure ChildRequests where
   syncChild : String
+  delayStages : Nat
   delayLength : Nat
   ramDepth : Nat
   ramColumns : Nat
@@ -571,7 +572,7 @@ structure ChildRequests where
 
 def childRequests (r : Resolved) : ChildRequests :=
   { syncChild := if r.taps = 1 then "" else if r.asyncMode then "sync_delay_en" else "sync_delay",
-    delayLength := depth r * (r.taps - 1),
+    delayStages := r.taps - 1, delayLength := depth r,
     ramDepth := depth r, ramColumns := components r * (r.taps - 1),
     ramColumnWidth := r.dataWidth, ramColumnBp := 0, ramInitValue := 0,
     ramAsyncA := false, ramAsyncB := false, ramPortARatioBits := 0, ramAWrite := false,
@@ -1075,7 +1076,7 @@ def flattenPairs : List (String × MatlabVal) → List MatlabVal
 /-- Exact `state_args` from `pfb_fir_taps_init.m:54`. -/
 def pfbStateArgs (varargin : List (String × MatlabVal)) : List MatlabVal :=
   [.str "defaults", .cellRow (flattenPairs pfbDefaultsCell),
-   .str "draw_version", .intScalar 5,
+   .str "draw_version", .intScalar 6,
    .str "drawing_version", .intScalar 3] ++ flattenPairs varargin
 
 structure CacheState where
@@ -1420,22 +1421,45 @@ def enStageDrawing (r : Resolved) (f : FloatRequest) : List ChildBlock × List W
      [ ⟨"den1", 1, "den2", 1⟩ ])
   else ([], [])
 
+/-- Stage zero denotes the raw wire. The last qualifier keeps the public
+internal name used by the previous drawing. -/
+def syncSource (r : Resolved) (k : Nat) : String :=
+  if k = 0 then "sync"
+  else if r.asyncMode then
+    if k = r.taps - 1 then "accepted_sync" else "accepted_sync" ++ toString k
+  else "sync_delay" ++ toString k
+
+def syncDelayStage (r : Resolved) (i : Nat) : List ChildBlock × List Wire :=
+  let name := "sync_delay" ++ toString (i + 1)
+  let out := syncSource r (i + 1)
+  let ref := if r.asyncMode then "casper_library_delays/sync_delay_en"
+             else "casper_library_delays/sync_delay"
+  let delay : ChildBlock := ⟨name, ref, [("DelayLen", toString (depth r))]⟩
+  let input : Wire := ⟨syncSource r i, 1, name, 1⟩
+  if r.asyncMode then
+    ([delay, ⟨out, "xbsIndex_r4/Logical",
+       [("logical_function", "AND"), ("inputs", "2"), ("latency", "0")]⟩],
+     [input, ⟨"en", 1, name, 2⟩, ⟨name, 1, out, 1⟩, ⟨"en", 1, out, 2⟩])
+  else ([delay], [input])
+
 def syncDelayDrawing (r : Resolved) : List ChildBlock × List Wire :=
-  if r.taps = 1 then
-    ([], [⟨"sync", 1, "dsync0", 1⟩])
-  else
-    let delayRef := if r.asyncMode then "casper_library_delays/sync_delay_en"
-                    else "casper_library_delays/sync_delay"
-    let sdNode := ⟨"sync_delay", delayRef, [("DelayLen", toString (syncLength r))]⟩
-    if r.asyncMode then
-      ([ sdNode,
-         ⟨"accepted_sync", "xbsIndex_r4/Logical",
-           [("logical_function", "AND"), ("inputs", "2"), ("latency", "0")]⟩ ],
-       [ ⟨"sync", 1, "sync_delay", 1⟩, ⟨"en", 1, "sync_delay", 2⟩,
-         ⟨"sync_delay", 1, "accepted_sync", 1⟩, ⟨"en", 1, "accepted_sync", 2⟩,
-         ⟨"accepted_sync", 1, "dsync0", 1⟩ ])
-    else
-      ([sdNode], [⟨"sync", 1, "sync_delay", 1⟩, ⟨"sync_delay", 1, "dsync0", 1⟩])
+  let stages := List.range (r.taps - 1)
+  (stages.flatMap fun i => (syncDelayStage r i).1,
+   (stages.flatMap fun i => (syncDelayStage r i).2) ++ [⟨syncSource r (r.taps - 1), 1, "dsync0", 1⟩])
+
+theorem sync_delay_stage_wiring (r : Resolved) (i : Nat) (hi : i < r.taps - 1)
+    (ha : r.asyncMode = true) :
+    let name := "sync_delay" ++ toString (i + 1)
+    let out := syncSource r (i + 1)
+    ⟨name, "casper_library_delays/sync_delay_en", [("DelayLen", toString (depth r))]⟩ ∈
+      (syncDelayDrawing r).1 ∧
+    ∀ w ∈ ([⟨syncSource r i, 1, name, 1⟩, ⟨"en", 1, name, 2⟩,
+            ⟨name, 1, out, 1⟩, ⟨"en", 1, out, 2⟩] : List Wire), w ∈ (syncDelayDrawing r).2 := by
+  constructor
+  · exact List.mem_flatMap.mpr ⟨i, List.mem_range.mpr hi, by simp [syncDelayStage, ha]⟩
+  · intro w hw
+    exact List.mem_append_left _ (List.mem_flatMap.mpr
+      ⟨i, List.mem_range.mpr hi, by simpa only [syncDelayStage, ha, ↓reduceIte] using hw⟩)
 
 def historyStageDrawing (r : Resolved) (dataInBlk : String) :
     List ChildBlock × List Wire × String :=
@@ -1836,13 +1860,10 @@ theorem drawing_slices_positive (r : Resolved) (f : FloatRequest) :
         · simp at href
         · simp at href
       · simp at hen
-    · unfold syncDelayDrawing at hsd
-      split at hsd
-      · simp at hsd
-      · dsimp only at hsd
-        split at hsd <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at hsd
-        · rcases hsd with rfl | rfl <;> simp at href
-        · rcases hsd with rfl; simp at href
+    · obtain ⟨i, _, hi⟩ := List.mem_flatMap.mp hsd
+      cases ha : r.asyncMode <;> simp [syncDelayStage, ha] at hi
+      · subst b; simp at href
+      · rcases hi with rfl | rfl <;> simp at href
     · exact historyStage_slices_positive r _ b hhist href
     · exact absurd href (arithStage_no_slice r f _ b harith)
     · unfold outStageDrawing at hout
@@ -2043,13 +2064,10 @@ theorem drawing_never_instantiates_fixed_to_float (r : Resolved) (f : FloatReque
         · simp
         · simp
       · simp at hen
-    · unfold syncDelayDrawing at hsd
-      split at hsd
-      · simp at hsd
-      · dsimp only at hsd
-        split at hsd <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at hsd
-        · rcases hsd with rfl | rfl <;> simp
-        · rcases hsd with rfl; simp
+    · obtain ⟨i, _, hi⟩ := List.mem_flatMap.mp hsd
+      cases ha : r.asyncMode <;> simp [syncDelayStage, ha] at hi
+      · subst b; simp
+      · rcases hi with rfl | rfl <;> simp
     · exact historyStage_no_fixed_to_float r _ b hhist
     · exact arithStage_no_fixed_to_float r f _ b harith
     · unfold outStageDrawing at hout

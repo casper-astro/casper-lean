@@ -9,10 +9,7 @@ Repaired 100 GbE instrumentation at xzackli/mlib_devel@399af2db.
 The model covers all eleven counters, both complete 512-bit snapshot drives,
 the nonzero RX-valid producer, packet acceptance, and source-aligned resets.
 
-The accepted `frame_len_checker` child (`FrameLenCheckerComplete`) is imported
-to preserve the baseline deferred-bug witness (`txerrctr_child_resolves`,
-CASPER-014) with its exact original statement, alongside the explicit
-finite-state recurrence and agreement lemmas.
+The frame checker uses the same sticky oversize test as the 10 and 40 GbE wrappers.
 The vendor/HDL and raw frontend boundaries remain separate from these proofs.
 -/
 
@@ -115,15 +112,15 @@ theorem counterBits_unsigned (width count : Nat) :
       simp [h, Casper.SoftwareRegister.bitValue]
 
 /-- Mask parameters of every debug register: `bitwidths` = `debug_ctr_width`,
-`arith_types` 0, `io_delay` 1, `io_dir` To Processor and the literal `sim_port` `no`. -/
+`arith_types` 0, `io_delay` 1, `io_dir` To Processor and the literal `sim_port` `off`. -/
 def counterRegisterParameters (width : Int) : Casper.SoftwareRegister.Resolved :=
   { Casper.SoftwareRegister.libraryDefaults with
-    widths := [width], ioDelay := 1, simPort := some "no" }
+    widths := [width], ioDelay := 1, simPort := some "off" }
 
 /-- The accepted child's resolved configuration for a positive register width. -/
 def counterRegisterConfig (width : Nat) : Casper.SoftwareRegister.Config :=
   { fields := [⟨"reg", width, 0, .unsigned⟩], direction := .toProcessor
-    ioDelay := 1, simPort := true, showFormat := true
+    ioDelay := 1, simPort := false, showFormat := true
     samplePeriod := "1", initVal := "dec2hex(0)" }
 
 theorem counterRegister_default_resolves :
@@ -146,6 +143,11 @@ theorem counterRegister_oversized_rejected :
 def counterFrames (width : Nat) (count : Nat → Nat) (time : Nat) :
     Option Casper.SoftwareRegister.Frame :=
   some [counterBits width (count time)]
+
+theorem counterRegister_no_sim_output (width : Nat) (count : Nat → Nat) (t : Nat) :
+    (Casper.SoftwareRegister.runToAt (counterRegisterConfig width) (counterFrames width count)
+      t).simulation = none :=
+  Casper.SoftwareRegister.to_simulation_disabled _ _ _ rfl
 
 /-- The accepted register delivers the counter sample `sample` exactly two clocks later. -/
 theorem counterRegister_delivery (width : Nat) (count : Nat → Nat) (sample : Nat) :
@@ -263,23 +265,25 @@ def frameLimit (width : Nat) (threshold : Int) : Nat :=
 
 def frameError (width : Nat) (threshold : Int) (inputs : Nat → FrameInput)
     (time : Nat) : Bool :=
-  frameTerminal (inputs time) && decide (frameCount width inputs time ≠ frameLimit width threshold)
+  frameTerminal (inputs time) && Casper.Blocks.FrameLenChecker.lengthMismatch
+    (frameLimit width threshold) (frameCount width inputs)
+    (fun j => (inputs j).valid) (fun j => frameTerminal (inputs j)) time
 
 def frameErrorSpec (width : Nat) (threshold : Int) (inputs : Nat → FrameInput)
     (time : Nat) : Bool :=
-  frameTerminal (inputs time) &&
-    decide (frameOpenWords inputs time % 2 ^ width ≠ frameLimit width threshold)
+  frameTerminal (inputs time) && decide (frameOpenWords inputs time ≠ frameLimit width threshold)
 
-/-- Exact all-history contract, preserving the modular comparison rather than ideal length. -/
 theorem frame_error_contract (width : Nat) (threshold : Int)
     (inputs : Nat → FrameInput) (time : Nat) :
     frameError width threshold inputs time = frameErrorSpec width threshold inputs time := by
-  simp [frameError, frameErrorSpec, frameCount_closed]
-
-theorem frame_error_modulo_alias (width words periods : Nat) (threshold : Int) :
-    decide ((words + periods * 2 ^ width) % 2 ^ width ≠ frameLimit width threshold) =
-      decide (words % 2 ^ width ≠ frameLimit width threshold) := by
-  simp [Nat.add_mod, Nat.mul_mod]
+  have fit : frameLimit width threshold < 2^width :=
+    Casper.Blocks.FrameLenChecker.limit_lt_modulus _ _
+  have step (t : Nat) : frameOpenWords inputs (t+1) = if frameTerminal (inputs t)
+      then 0 else frameOpenWords inputs t + (inputs t).valid.toNat := by
+    cases hv : (inputs t).valid <;> simp [frameOpenWords, hv]
+  rw [frameError, Casper.Blocks.FrameLenChecker.lengthMismatch_contract width _
+    _ (frameOpenWords inputs) _ _ rfl step (frameCount_closed width inputs)]
+  simp [frameErrorSpec, Nat.not_le_of_gt fit]
 
 def frameWitnessInput (terminalClock time : Nat) : FrameInput :=
   ⟨true, decide (time = terminalClock), false⟩
@@ -292,25 +296,10 @@ theorem frameWitness_openWords (terminalClock time : Nat) (h : time ≤ terminal
     have hlt : time ≠ terminalClock := by omega
     simp [frameOpenWords, frameTerminal, frameWitnessInput, hlt, ih (by omega)]
 
-/-- Any whole counter modulus of extra words is invisible at the terminal clock. -/
-theorem frame_longer_alias (width length periods : Nat) (hpositive : 0 < length)
-    (hfit : length < 2 ^ width) :
-    frameError width (length - 1)
-      (frameWitnessInput (length - 1 + periods * 2 ^ width))
-      (length - 1 + periods * 2 ^ width) = false := by
-  rw [frame_error_contract]
-  have hlimit : frameLimit width ((length : Int) - 1) = length - 1 := by
-    unfold frameLimit
-    have hi : ((length : Int) - 1).toNat = length - 1 := by omega
-    rw [hi, Nat.min_eq_left (by omega)]
-  simp [frameErrorSpec, frameWitness_openWords _ _ (Nat.le_refl _),
-    frameTerminal, frameWitnessInput, hlimit, Nat.add_mod, Nat.mul_mod,
-    Nat.mod_eq_of_lt (show length - 1 < 2 ^ width by omega)]
-
-/-- CASPER-014 persists: a six-word frame aliases the configured two-word frame. -/
-theorem six_word_frame_alias_witness :
+/-- Six words are rejected even though the two-bit counter wraps to one. -/
+theorem six_word_frame_rejected :
     frameWidth 2 = 2 ∧
-    frameError (frameWidth 2) 1 (frameWitnessInput 5) 5 = false := by decide
+    frameError (frameWidth 2) 1 (frameWitnessInput 5) 5 = true := by decide
 
 /-! ### Packet acceptance and enable sources -/
 

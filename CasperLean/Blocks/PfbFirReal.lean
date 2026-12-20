@@ -463,6 +463,30 @@ def runCircuit (c : Config) (coeff : Coefficients c)
     Clock.syncOut c.bram c.fan c.spacing c.taps c.mult c.add c.conv x.sync t,
     fun stage => originCircuit c stage.val t, true, (c.outputBits : Int) - 1⟩
 
+/-- Every `pfb_fir_real` output word lies in `[-(2^(W-1)), 2^(W-1)-1]` (`W = c.outputBits`). -/
+theorem outputData_saturation_bounds (c : Config) (coeff : Coefficients c)
+    (width : Pol c → Lane c → Nat) (x : Input c width) (p : Pol c) (lane : Lane c) (t : Nat) :
+    -(2 : Int) ^ (c.outputBits - 1) ≤ ((runCircuit c coeff width x t).data p lane).toInt ∧
+    ((runCircuit c coeff width x t).data p lane).toInt ≤ (2 : Int) ^ (c.outputBits - 1) - 1 :=
+  Numeric.component_saturation_bounds c.adderBits c.taps c.add c.conv c.outputBits
+    c.taps_pos c.output_positive c.quantization c.outputShift
+    (treeProduct c coeff width x p lane) t
+
+/-- Positive `+full_scale` saturation for `pfb_fir_real`: post-scale rounding reaching
+`+2^(W-1)` clamps to `+2^(W-1) - 1` rather than wrapping to `-2^(W-1)`. -/
+theorem outputData_positive_full_scale_saturates (c : Config) (coeff : Coefficients c)
+    (width : Pol c → Lane c → Nat) (x : Input c width) (p : Pol c) (lane : Lane c)
+    (t : Nat) (hfilled : c.tail ≤ t)
+    (hover : (2 : Int) ^ (c.outputBits - 1) ≤
+      CasperLean.LastTap.rescale c.quantization c.outputShift
+        (Casper.PfbFir.Numeric.treeResult c.adderBits c.taps
+          (Tree.sumFirst c.taps (fun stage => productSpec c coeff width x p lane stage (t - c.tail))))) :
+    ((runCircuit c coeff width x t).data p lane).toInt = (2 : Int) ^ (c.outputBits - 1) - 1 := by
+  change (outputData c coeff width x p lane t).toInt = _
+  rw [outputData_correct]
+  simp only [valueSpec, hfilled, ↓reduceIte]
+  exact Casper.PfbFir.Numeric.convert_positive_full_scale_saturates _ c.output_positive _ _ hover
+
 /-- All physical outputs, metadata, exact contribution identities and arbitrary
 sync histories for every connected configuration (`T = 1` and `T ≥ 2`). No input
 history, output behavior, child correctness, coefficient headroom or correspondence

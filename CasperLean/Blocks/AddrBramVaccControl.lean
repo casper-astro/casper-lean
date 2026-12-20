@@ -3,40 +3,55 @@ import Std
 /-!
 Control circuit for the exact pinned `casper_library_accumulators/addr_bram_vacc`.
 
-Clock `t` denotes register outputs before edge `t`.  The pulse-extender counter
-resets on a rising edge, whereas the address counter resets on the raw input
-delayed by one clock.  The specification below records event epochs, independently
-of the executable register transition.  It therefore retains held-high and
-startup behavior instead of assuming that `new_acc` is always a one-clock pulse.
+Clock `t` denotes register outputs before edge `t`.  The pulse-extender output
+is gated by a sticky `Armed` register so cold start stays quiet before the first
+rising edge of `new_acc`.  Both the pulse-extender counter and the count-limited
+address counter (`cnt_to = vec_len - 1`) reset on rising edges of `new_acc`
+(with the address reset delayed by one clock via `Delay4`).
 -/
 
 namespace Casper.AddrBramVacc
 
 structure ControlState where
   previous : Bool
+  armed : Bool
   count : Nat
+  edgePrevious : Bool
   reset : Bool
   address : Nat
   we : Bool
   deriving DecidableEq, Repr
 
 def controlInitial : ControlState :=
-  ⟨false, 0, false, 0, false⟩
+  ⟨false, false, 0, false, false, 0, false⟩
 
 def pulseSelect (span : Nat) (s : ControlState) : Bool :=
-  decide (s.count ≠ span)
+  s.armed && decide (s.count ≠ span)
 
 def controlStep (span period : Nat) (newAcc : Bool) (s : ControlState) : ControlState :=
+  let pos := newAcc && !s.previous
+  let edgeRise := newAcc && !s.edgePrevious
+  let gate := pulseSelect span s
   { previous := newAcc
-    count := if newAcc && !s.previous then 0
-      else if s.count = span then s.count else s.count + 1
-    reset := newAcc
+    armed := if pos then true else s.armed
+    count := if pos then 0 else if gate then s.count + 1 else s.count
+    edgePrevious := newAcc
+    reset := edgeRise
     address := if s.reset then 0 else (s.address + 1) % period
-    we := pulseSelect span s }
+    we := gate }
 
 def controlRun (span period : Nat) (input : Nat → Bool) : Nat → ControlState
   | 0 => controlInitial
   | t + 1 => controlStep span period (input t) (controlRun span period input t)
+
+/-- A count-limited counter wrapping at `period - 1` coincides with `(a + 1) % period`. -/
+theorem countLimitedStep_eq_mod (period a : Nat) (ha : a < period) :
+    (if a = period - 1 then 0 else a + 1) = (a + 1) % period := by
+  by_cases h : a = period - 1
+  · have he : a + 1 = period := by omega
+    rw [ite_eq_left h, he, Nat.mod_self]
+  · have hlt : a + 1 < period := by omega
+    rw [ite_eq_right h, Nat.mod_eq_of_lt hlt]
 
 /-- Input history immediately before the indicated clock, with explicit startup. -/
 def previousInput (input : Nat → Bool) : Nat → Bool
@@ -46,18 +61,26 @@ def previousInput (input : Nat → Bool) : Nat → Bool
 def risingInput (input : Nat → Bool) (t : Nat) : Bool :=
   input t && !(previousInput input t)
 
+/-- Delayed rising-edge signal stored in `Delay4`. -/
+def previousRise (input : Nat → Bool) : Nat → Bool
+  | 0 => false
+  | t + 1 => risingInput input t
+
 /-- The successor of the last rising-input clock in the strict prefix `[0,t)`. -/
 def lastRise (input : Nat → Bool) : Nat → Nat
   | 0 => 0
   | t + 1 => if risingInput input t then t + 1 else lastRise input t
 
-/-- The last address-reset edge in the strict prefix; reset sees delayed raw input. -/
+/-- The last address-reset edge in the strict prefix; reset sees delayed rising edge. -/
 def lastReset (input : Nat → Bool) : Nat → Nat
   | 0 => 0
-  | t + 1 => if previousInput input t then t + 1 else lastReset input t
+  | t + 1 => if previousRise input t then t + 1 else lastReset input t
+
+def controlCountSpec (span : Nat) (input : Nat → Bool) (t : Nat) : Nat :=
+  if lastRise input t = 0 then 0 else min span (t - lastRise input t)
 
 def controlPulseSpec (span : Nat) (input : Nat → Bool) (t : Nat) : Bool :=
-  decide (t - lastRise input t < span)
+  decide (0 < lastRise input t ∧ t - lastRise input t < span)
 
 def controlWeSpec (span : Nat) (input : Nat → Bool) : Nat → Bool
   | 0 => false
@@ -76,6 +99,17 @@ theorem lastReset_le (input : Nat → Bool) (t : Nat) : lastReset input t ≤ t 
   | succ t ih =>
     simp only [lastReset]
     split <;> omega
+
+/-- Delayed rising-edge resets lag rising-input epochs by exactly one clock once armed. -/
+theorem lastReset_eq_lastRise_shift (input : Nat → Bool) (t : Nat) :
+    lastReset input (t + 1) =
+      if lastRise input t = 0 then 0 else lastRise input t + 1 := by
+  induction t with
+  | zero => rfl
+  | succ t ih =>
+    rw [lastReset, lastRise]
+    dsimp [previousRise]
+    by_cases hr : risingInput input t = true <;> simp [hr, ih]
 
 /-- Nonzero epochs identify a real event, and no later event is omitted. -/
 theorem lastRise_latest (input : Nat → Bool) (t : Nat) :
@@ -105,16 +139,44 @@ theorem lastRise_latest (input : Nat → Bool) (t : Nat) :
       · intro s hge hlt
         omega
 
+theorem lastRise_eq_zero_of_prefix_low (input : Nat → Bool) (t : Nat)
+    (quiet : ∀ s, s < t → input s = false) :
+    lastRise input t = 0 := by
+  induction t with
+  | zero => rfl
+  | succ t ih =>
+    have hlow : input t = false := quiet t (by omega)
+    have hr : risingInput input t = false := by simp [risingInput, hlow]
+    simp [lastRise, hr, ih (fun s hs => quiet s (by omega))]
+
 theorem controlPrevious_exact (span period : Nat) (input : Nat → Bool) (t : Nat) :
     (controlRun span period input t).previous = previousInput input t := by
   cases t <;> rfl
 
-theorem controlReset_exact (span period : Nat) (input : Nat → Bool) (t : Nat) :
-    (controlRun span period input t).reset = previousInput input t := by
+theorem controlEdgePrevious_exact (span period : Nat) (input : Nat → Bool) (t : Nat) :
+    (controlRun span period input t).edgePrevious = previousInput input t := by
   cases t <;> rfl
 
+theorem controlReset_exact (span period : Nat) (input : Nat → Bool) (t : Nat) :
+    (controlRun span period input t).reset = previousRise input t := by
+  cases t with
+  | zero => rfl
+  | succ t =>
+    simp [controlRun, controlStep, controlEdgePrevious_exact, previousRise, risingInput]
+
+theorem controlArmed_exact (span period : Nat) (input : Nat → Bool) (t : Nat) :
+    (controlRun span period input t).armed = decide (0 < lastRise input t) := by
+  induction t with
+  | zero => rfl
+  | succ t ih =>
+    simp only [controlRun, controlStep, lastRise]
+    rw [controlPrevious_exact, ih]
+    change (if risingInput input t then true else decide (0 < lastRise input t)) =
+      decide (0 < if risingInput input t then t + 1 else lastRise input t)
+    cases risingInput input t <;> simp
+
 theorem control_min_increment (span elapsed : Nat) :
-    (if min span elapsed = span then min span elapsed else min span elapsed + 1) =
+    (if min span elapsed ≠ span then min span elapsed + 1 else min span elapsed) =
       min span (elapsed + 1) := by
   by_cases h : span ≤ elapsed
   · have hs : span ≤ elapsed + 1 := by omega
@@ -125,40 +187,56 @@ theorem control_min_increment (span elapsed : Nat) :
     simp [Nat.min_eq_right he, Nat.min_eq_right hs, hn]
 
 theorem controlCount_exact (span period : Nat) (input : Nat → Bool) (t : Nat) :
-    (controlRun span period input t).count = min span (t - lastRise input t) := by
+    (controlRun span period input t).count = controlCountSpec span input t := by
   induction t with
-  | zero => simp [controlRun, controlInitial, lastRise]
+  | zero => rfl
   | succ t ih =>
     have he := lastRise_le input t
-    simp only [controlRun, controlStep]
-    rw [controlPrevious_exact, ih]
+    simp only [controlCountSpec] at ih
+    simp only [controlRun, controlStep, pulseSelect, controlCountSpec,
+      controlPrevious_exact, controlArmed_exact, ih]
     change (if risingInput input t then 0
-      else if min span (t - lastRise input t) = span then min span (t - lastRise input t)
-      else min span (t - lastRise input t) + 1) =
-        min span (t + 1 - lastRise input (t + 1))
+      else if decide (0 < lastRise input t) &&
+          decide ((if lastRise input t = 0 then 0 else min span (t - lastRise input t)) ≠ span) then
+        (if lastRise input t = 0 then 0 else min span (t - lastRise input t)) + 1
+      else if lastRise input t = 0 then 0 else min span (t - lastRise input t)) =
+        if lastRise input (t + 1) = 0 then 0 else min span (t + 1 - lastRise input (t + 1))
     cases hr : risingInput input t with
     | false =>
       simp only [hr, Bool.false_eq_true, ↓reduceIte, lastRise]
-      have ht : t + 1 - lastRise input t = (t - lastRise input t) + 1 := by omega
-      rw [ht]
-      exact control_min_increment span (t - lastRise input t)
+      by_cases hz : lastRise input t = 0
+      · simp [hz]
+      · have hp : 0 < lastRise input t := by omega
+        simp only [hz, hp, decide_true, Bool.true_and, ↓reduceIte]
+        have ht : t + 1 - lastRise input t = (t - lastRise input t) + 1 := by omega
+        rw [ht]
+        simpa using control_min_increment span (t - lastRise input t)
     | true => simp [hr, lastRise]
 
 theorem controlCount_bounded (span period : Nat) (input : Nat → Bool) (t : Nat) :
     (controlRun span period input t).count ≤ span := by
   rw [controlCount_exact]
-  exact Nat.min_le_left _ _
+  unfold controlCountSpec
+  split
+  · exact Nat.zero_le _
+  · exact Nat.min_le_left _ _
 
 theorem controlPulse_exact (span period : Nat) (input : Nat → Bool) (t : Nat) :
     pulseSelect span (controlRun span period input t) = controlPulseSpec span input t := by
   unfold pulseSelect controlPulseSpec
-  rw [controlCount_exact]
-  by_cases h : t - lastRise input t < span
-  · have he : t - lastRise input t ≤ span := by omega
-    have hn : t - lastRise input t ≠ span := by omega
-    simp [Nat.min_eq_right he, hn, h]
-  · have he : span ≤ t - lastRise input t := by omega
-    simp [Nat.min_eq_left he, h]
+  rw [controlArmed_exact, controlCount_exact]
+  unfold controlCountSpec
+  by_cases hp : 0 < lastRise input t
+  · have hz : lastRise input t ≠ 0 := by omega
+    simp only [hp, hz, decide_true, Bool.true_and, ↓reduceIte]
+    by_cases h : t - lastRise input t < span
+    · have he : t - lastRise input t ≤ span := by omega
+      have hn : t - lastRise input t ≠ span := by omega
+      simp [Nat.min_eq_right he, hn, h]
+    · have he : span ≤ t - lastRise input t := by omega
+      simp [Nat.min_eq_left he, h]
+  · have hz : lastRise input t = 0 := by omega
+    simp [hz]
 
 theorem controlAddress_exact (span period : Nat) (input : Nat → Bool) (t : Nat) :
     (controlRun span period input t).address = (t - lastReset input t) % period := by
@@ -168,7 +246,7 @@ theorem controlAddress_exact (span period : Nat) (input : Nat → Bool) (t : Nat
     have he := lastReset_le input t
     simp only [controlRun, controlStep]
     rw [controlReset_exact, ih]
-    cases hr : previousInput input t with
+    cases hr : previousRise input t with
     | false =>
       simp only [hr, Bool.false_eq_true, ↓reduceIte, lastReset]
       have ht : t + 1 - lastReset input t = (t - lastReset input t) + 1 := by omega
@@ -182,9 +260,42 @@ theorem controlAddress_bounded (span period : Nat) (hp : 0 < period)
   rw [controlAddress_exact]
   exact Nat.mod_lt _ hp
 
+/-- The modulo transition implements the saved counter's terminal comparator
+at every reachable state, with the reset pin driven by Delay4. -/
+theorem control_count_limited (span : Nat) (hp : 0 < span)
+    (input : Nat → Bool) (t : Nat) :
+    (controlRun span span input (t + 1)).address =
+      let a := (controlRun span span input t).address
+      if previousRise input t then 0 else if a = span - 1 then 0 else a + 1 := by
+  simp only [controlRun, controlStep, controlReset_exact,
+    countLimitedStep_eq_mod span _ (controlAddress_bounded span span hp input t)]
+
 theorem controlWe_delay (span period : Nat) (input : Nat → Bool) (t : Nat) :
     (controlRun span period input (t + 1)).we =
       pulseSelect span (controlRun span period input t) := rfl
+
+/-- Retriggers take the union of complete windows, with no initial window. -/
+theorem pulse_iff_recent_edge (span period : Nat) (input : Nat → Bool) (t : Nat) :
+    pulseSelect span (controlRun span period input t) = true ↔
+      ∃ r, r < t ∧ risingInput input r = true ∧ t ≤ r + span := by
+  rw [controlPulse_exact, controlPulseSpec, decide_eq_true_eq]
+  constructor
+  · rintro ⟨hp, ht⟩
+    have := lastRise_le input t
+    exact ⟨lastRise input t - 1, by omega, (lastRise_latest input t hp).1, by omega⟩
+  · rintro ⟨r, hr, he, ht⟩
+    have h : r < lastRise input t := by
+      clear ht
+      induction t with
+      | zero => omega
+      | succ t ih =>
+        rw [lastRise]
+        split
+        · omega
+        · rename_i hn
+          have hne : r ≠ t := by rintro rfl; contradiction
+          exact ih (by omega)
+    omega
 
 theorem controlWe_exact (span period : Nat) (input : Nat → Bool) (t : Nat) :
     (controlRun span period input t).we = controlWeSpec span input t := by
@@ -195,36 +306,55 @@ theorem controlWe_exact (span period : Nat) (input : Nat → Bool) (t : Nat) :
 /-- Complete unbounded control contract, including all internal control registers. -/
 theorem controlRun_complete (span period : Nat) (input : Nat → Bool) (t : Nat) :
     (controlRun span period input t).previous = previousInput input t ∧
-    (controlRun span period input t).count = min span (t - lastRise input t) ∧
-    (controlRun span period input t).reset = previousInput input t ∧
+    (controlRun span period input t).armed = decide (0 < lastRise input t) ∧
+    (controlRun span period input t).count = controlCountSpec span input t ∧
+    (controlRun span period input t).edgePrevious = previousInput input t ∧
+    (controlRun span period input t).reset = previousRise input t ∧
     (controlRun span period input t).address = (t - lastReset input t) % period ∧
     (controlRun span period input t).we = controlWeSpec span input t :=
-  ⟨controlPrevious_exact span period input t, controlCount_exact span period input t,
+  ⟨controlPrevious_exact span period input t, controlArmed_exact span period input t,
+    controlCount_exact span period input t, controlEdgePrevious_exact span period input t,
     controlReset_exact span period input t, controlAddress_exact span period input t,
     controlWe_exact span period input t⟩
 
 theorem control_initial_ports (span period : Nat) (input : Nat → Bool) :
     (controlRun span period input 0).address = 0 ∧
     (controlRun span period input 0).we = false ∧
-    pulseSelect span (controlRun span period input 0) = decide (0 ≠ span) := by
+    pulseSelect span (controlRun span period input 0) = false := by
   exact ⟨rfl, rfl, rfl⟩
 
-/-- The first delayed write exists at startup even before a command's aligned window. -/
 theorem control_first_clock (span period : Nat) (input : Nat → Bool) :
     (controlRun span period input 1).address = 1 % period ∧
-    (controlRun span period input 1).we = decide (0 ≠ span) := by
+    (controlRun span period input 1).we = false := by
   exact ⟨rfl, rfl⟩
 
+/-- Cold-start quietness: without a prior `new_acc` assertion, both `pulse_ext` and `we` stay low. -/
+theorem control_cold_start_quiet (span period : Nat) (input : Nat → Bool) (t : Nat)
+    (quiet : ∀ s, s < t → input s = false) :
+    pulseSelect span (controlRun span period input t) = false ∧
+    (controlRun span period input t).we = false := by
+  have hz := lastRise_eq_zero_of_prefix_low input t quiet
+  constructor
+  · rw [controlPulse_exact]
+    simp [controlPulseSpec, hz]
+  · cases t with
+    | zero => rfl
+    | succ u =>
+      have hzu := lastRise_eq_zero_of_prefix_low input u (fun s hs => quiet s (by omega))
+      rw [controlWe_exact]
+      simp [controlWeSpec, controlPulseSpec, hzu]
+
 theorem control_reset_priority (span period : Nat) (input : Nat → Bool) (t : Nat)
-    (h : input t = true) :
+    (h : risingInput input t = true) :
     (controlRun span period input (t + 2)).address = 0 := by
-  simp [controlRun, controlStep, h]
+  rw [controlAddress_exact]
+  simp [lastReset, previousRise, h]
 
 theorem control_rise_priority (span period : Nat) (input : Nat → Bool) (t : Nat)
     (h : risingInput input t = true) :
     (controlRun span period input (t + 1)).count = 0 := by
   rw [controlCount_exact]
-  simp [lastRise, h]
+  simp [controlCountSpec, lastRise, h]
 
 /-- Every rising input is delivered to write-enable exactly two clocks later. -/
 theorem control_rise_delivery (span period : Nat) (hs : 0 < span)
@@ -232,6 +362,27 @@ theorem control_rise_delivery (span period : Nat) (hs : 0 < span)
     (controlRun span period input (t + 2)).we = true := by
   rw [controlWe_exact]
   simp [controlWeSpec, controlPulseSpec, lastRise, h, hs]
+
+/-- Universal active-write alignment: at every clock where `we = true`, the output
+address equals the exact sample index `(t + 1) - lastRise input (t + 1) < span`. -/
+theorem control_active_write_alignment (span period : Nat) (hp : span ≤ period)
+    (input : Nat → Bool) (t : Nat)
+    (hwe : (controlRun span period input (t + 2)).we = true) :
+    (controlRun span period input (t + 2)).address = (t + 1) - lastRise input (t + 1) ∧
+    (controlRun span period input (t + 2)).address < span := by
+  rw [controlWe_exact] at hwe
+  simp only [controlWeSpec, controlPulseSpec, decide_eq_true_eq] at hwe
+  obtain ⟨hpos, hlt⟩ := hwe
+  have hle := lastRise_le input (t + 1)
+  have hshift := lastReset_eq_lastRise_shift input (t + 1)
+  have hnz : lastRise input (t + 1) ≠ 0 := by omega
+  simp only [hnz, ↓reduceIte] at hshift
+  rw [controlAddress_exact, hshift]
+  have hsub : t + 2 - (lastRise input (t + 1) + 1) = (t + 1) - lastRise input (t + 1) := by omega
+  have hmod : ((t + 1) - lastRise input (t + 1)) % period = (t + 1) - lastRise input (t + 1) :=
+    Nat.mod_eq_of_lt (by omega)
+  rw [hsub, hmod]
+  exact ⟨rfl, hlt⟩
 
 theorem control_unbounded_progress (span period : Nat) (hs : 0 < span)
     (input : Nat → Bool)
@@ -244,6 +395,9 @@ theorem control_unbounded_progress (span period : Nat) (hs : 0 < span)
 theorem previousInput_low (t : Nat) : previousInput (fun _ => false) t = false := by
   cases t <;> rfl
 
+theorem previousRise_low (t : Nat) : previousRise (fun _ => false) t = false := by
+  cases t <;> rfl
+
 theorem lastRise_low (t : Nat) : lastRise (fun _ => false) t = 0 := by
   induction t with
   | zero => rfl
@@ -252,30 +406,18 @@ theorem lastRise_low (t : Nat) : lastRise (fun _ => false) t = 0 := by
 theorem lastReset_low (t : Nat) : lastReset (fun _ => false) t = 0 := by
   induction t with
   | zero => rfl
-  | succ t ih => simp [lastReset, previousInput_low, ih]
+  | succ t ih => simp [lastReset, previousRise_low, ih]
 
 theorem control_low_complete (span period t : Nat) :
-    (controlRun span period (fun _ => false) t).count = min span t ∧
+    (controlRun span period (fun _ => false) t).armed = false ∧
+    (controlRun span period (fun _ => false) t).count = 0 ∧
     (controlRun span period (fun _ => false) t).address = t % period ∧
-    (controlRun span period (fun _ => false) (t + 1)).we = decide (t < span) := by
-  constructor
-  · simp [controlCount_exact, lastRise_low]
-  constructor
+    (controlRun span period (fun _ => false) t).we = false := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · simp [controlArmed_exact, lastRise_low]
+  · simp [controlCount_exact, controlCountSpec, lastRise_low]
   · simp [controlAddress_exact, lastReset_low]
-  · simp [controlWe_exact, controlWeSpec, controlPulseSpec, lastRise_low]
-
-/-- Startup is active without any new-accumulation event; no hidden reset premise. -/
-theorem control_startup_productive (span period t : Nat) (ht : t < span) :
-    (controlRun span period (fun _ => false) (t + 1)).we = true := by
-  simpa [ht] using (control_low_complete span period t).2.2
-
-/-- At startup the final write can use address N, not N-1, when N is not the period. -/
-theorem control_startup_address_defect (k period : Nat) (hp : k + 1 < period) :
-    (controlRun (k + 1) period (fun _ => false) (k + 1)).we = true ∧
-    (controlRun (k + 1) period (fun _ => false) (k + 1)).address = k + 1 := by
-  constructor
-  · exact control_startup_productive (k + 1) period k (by omega)
-  · simpa [Nat.mod_eq_of_lt hp] using (control_low_complete (k + 1) period (k + 1)).2.1
+  · exact (control_cold_start_quiet span period (fun _ => false) t (fun _ _ => rfl)).2
 
 theorem lastRise_high_succ (t : Nat) : lastRise (fun _ => true) (t + 1) = 1 := by
   induction t with
@@ -284,20 +426,18 @@ theorem lastRise_high_succ (t : Nat) : lastRise (fun _ => true) (t + 1) = 1 := b
     rw [lastRise]
     simp [risingInput, previousInput, ih]
 
-theorem lastReset_high_add_two (t : Nat) : lastReset (fun _ => true) (t + 2) = t + 2 := by
-  simp [lastReset, previousInput]
+theorem lastReset_high_add_two (t : Nat) : lastReset (fun _ => true) (t + 2) = 2 := by
+  rw [lastReset_eq_lastRise_shift]
+  simp [lastRise_high_succ]
 
-theorem control_held_high_address (span period t : Nat) :
-    (controlRun span period (fun _ => true) (t + 2)).address = 0 := by
-  simp [controlAddress_exact, lastReset_high_add_two]
-
-/-- A new rising edge restarts the complete window, even during an active pulse.
-The prefix before t and the level after the last sample are unrestricted. -/
+/-- A new rising edge restarts the complete window and aligns the address sweep,
+even during an active pulse or when `new_acc` remains high. -/
 theorem control_restart_window (span period : Nat) (x : Nat → Bool) (t k : Nat)
     (rise : x t = true ∧ (t = 0 ∨ x (t - 1) = false))
     (quiet : ∀ j, t < j → j ≤ t + k → ¬(x j = true ∧ x (j - 1) = false)) :
     pulseSelect span (controlRun span period x (t + 1 + k)) = decide (k < span) ∧
-    (controlRun span period x (t + 2 + k)).we = decide (k < span) := by
+    (controlRun span period x (t + 2 + k)).we = decide (k < span) ∧
+    (controlRun span period x (t + 2 + k)).address = k % period := by
   have hr : risingInput x t = true := by
     cases t <;> simp [risingInput, previousInput] at rise ⊢ <;> exact rise
   have epoch : lastRise x (t + 1 + k) = t + 1 := by
@@ -310,38 +450,45 @@ theorem control_restart_window (span period : Nat) (x : Nat → Bool) (t k : Nat
         exact hj
       rw [← Nat.add_assoc, lastRise, show t + 1 + k = t + k + 1 by omega, he]
       simpa [show t + 1 + k = t + k + 1 by omega] using ih (fun j a b => quiet j a (by omega))
-  rw [show t + 2 + k = t + 1 + k + 1 by omega, controlWe_delay,
-    controlPulse_exact, controlPulseSpec, epoch]
-  simp
+  have rstEpoch : lastReset x (t + 2 + k) = t + 2 := by
+    rw [show t + 2 + k = (t + 1 + k) + 1 by omega, lastReset_eq_lastRise_shift, epoch]
+    simp
+  refine ⟨?_, ?_, ?_⟩
+  · rw [controlPulse_exact, controlPulseSpec, epoch]
+    simp
+  · rw [show t + 2 + k = t + 1 + k + 1 by omega, controlWe_delay,
+      controlPulse_exact, controlPulseSpec, epoch]
+    simp
+  · rw [controlAddress_exact, rstEpoch]
+    have hsub : t + 2 + k - (t + 2) = k := by omega
+    rw [hsub]
 
-/-- Held high from an arbitrary edge, the selector expires while the raw
-level continues to reset the independent address path. -/
+/-- Held high from an arbitrary rising edge, `new_acc` sweeps addresses `0..span-1`
+in order rather than holding the address counter in reset at `0`. -/
 theorem control_held_window (span period : Nat) (x : Nat → Bool) (t k : Nat)
     (before : t = 0 ∨ x (t - 1) = false)
     (high : ∀ j, t ≤ j → j ≤ t + k → x j = true) :
     pulseSelect span (controlRun span period x (t + 1 + k)) = decide (k < span) ∧
     (controlRun span period x (t + 2 + k)).we = decide (k < span) ∧
-    (controlRun span period x (t + 2 + k)).address = 0 := by
-  have hw := control_restart_window span period x t k
+    (controlRun span period x (t + 2 + k)).address = k % period := by
+  exact control_restart_window span period x t k
     ⟨high t (by omega) (by omega), before⟩ (by
       intro j hj hu h
       have := high (j - 1) (by omega) (by omega)
       simp [this] at h)
-  refine ⟨hw.1, hw.2, ?_⟩
-  rw [show t + 2 + k = t + k + 2 by omega]
-  exact control_reset_priority _ _ _ _ (high _ (by omega) (by omega))
 
-/-- CASPER-110 remains visible for every repeated level, including after expiry. -/
-theorem control_held_level_reset (span period k : Nat) :
-    (controlRun span period (fun _ => true) (k + 2)).address = 0 ∧
+/-- Permanently held-high `new_acc` sweeps every vector bin `0..span-1` without overwrite. -/
+theorem control_held_level_sweep (span period k : Nat) :
+    (controlRun span period (fun _ => true) (k + 2)).address = k % period ∧
     (controlRun span period (fun _ => true) (k + 2)).we = decide (k < span) := by
-  exact ⟨control_held_high_address _ _ _, by
-    simp [controlWe_exact, controlWeSpec, controlPulseSpec, lastRise_high_succ]⟩
+  have hw := control_held_window span period (fun _ => true) 0 k (.inl rfl) (fun _ _ _ => rfl)
+  simpa [Nat.zero_add, Nat.add_comm 2 k] using And.intro hw.2.2 hw.2.1
 
-/-- The documentation's length-four example is about the embedded child alone. -/
+/-- Armed length-four pulse extender over ten clocks on held-high `new_acc`:
+quiet at `t = 0`, then active for exactly four clocks `t = 1..4`. -/
 theorem pulse_four_ten_clocks :
-    (List.range 10).map (fun t => pulseSelect 4 (controlRun 4 8 (fun _ => true) t)) =
-      [true, true, true, true, true, false, false, false, false, false] := by decide
+    (List.range 10).map (fun t => pulseSelect 4 (controlRun 4 4 (fun _ => true) t)) =
+      [false, true, true, true, true, false, false, false, false, false] := by decide
 
 def isolatedNewAcc : Nat → Bool
   | 0 => true
@@ -360,11 +507,8 @@ theorem lastRise_isolated_succ (t : Nat) : lastRise isolatedNewAcc (t + 1) = 1 :
     simp [isolated_rising_succ, ih]
 
 theorem lastReset_isolated_add_two (t : Nat) : lastReset isolatedNewAcc (t + 2) = 2 := by
-  induction t with
-  | zero => rfl
-  | succ t ih =>
-    rw [lastReset]
-    simp [previousInput, isolatedNewAcc, ih]
+  rw [lastReset_eq_lastRise_shift]
+  simp [lastRise_isolated_succ]
 
 /-- All clocks of an isolated command: exact write window and exact address order. -/
 theorem control_isolated_complete (span period t : Nat) :
@@ -372,7 +516,7 @@ theorem control_isolated_complete (span period t : Nat) :
     (controlRun span period isolatedNewAcc (t + 2)).address = t % period ∧
     (controlRun span period isolatedNewAcc (t + 2)).we = decide (t < span) := by
   constructor
-  · simp [controlCount_exact, lastRise_isolated_succ]
+  · simp [controlCount_exact, controlCountSpec, lastRise_isolated_succ]
   constructor
   · simp [controlAddress_exact, lastReset_isolated_add_two]
   · simp [controlWe_exact, controlWeSpec, controlPulseSpec, lastRise_isolated_succ]

@@ -6,7 +6,7 @@ import CasperLean.Blocks.PfbFirSource
 # Source-facing real PFB topology and MATLAB mask/callback model
 
 Descriptors and MATLAB mask/helper/callback model for `pfb_fir_real` at
-`xzackli/mlib_devel@6989d899ee09873333fdad1b6c182869bcfa027f`.
+`mlib_devel@1525e02316c693758db9f4fd3199e1c9e7c61bb2`.
 Covers empty (`T = 0`), singleton (`T = 1`, `CASPER-220`), and multi-tap (`T ≥ 2`)
 topologies, single `conv_latency` assignment (`CASPER-409`), evaluated shared
 alignment delay (`CASPER-366`), growth-aware forced truncation (`CASPER-065`),
@@ -17,7 +17,7 @@ upgrade policy, exact `pfb_fir_real_init` callback order, `validate_delay_bram`,
 -/
 namespace Casper.PfbFirReal.Source
 
-def sourceRevision : String := "6989d899ee09873333fdad1b6c182869bcfa027f"
+def sourceRevision : String := "1525e02316c693758db9f4fd3199e1c9e7c61bb2"
 def catalogEntry : String := "casper_library_pfbs/pfb_fir_real"
 def sourceLibrary : String := "casper_library/casper_library_pfbs.slx"
 def sourceInitializer : String := "casper_library/pfb_fir_real_init.m"
@@ -582,9 +582,13 @@ def convertBlockNode (c : Config) (p lane : Nat) : BlockNode :=
      ("n_bits", toString c.outputBits),
      ("bin_pt", toString (c.outputBits - 1)),
      ("quantization", quantizationName c.quantization),
-     ("overflow", "Wrap"),
+     ("overflow", "Saturate"),
      ("latency", toString c.conv),
      ("pipeline", "on")]⟩
+
+theorem convert_block_saturate (c : Config) (p lane : Nat) :
+    ("overflow", "Saturate") ∈ (convertBlockNode c p lane).params := by
+  simp [convertBlockNode]
 
 theorem convert_block_single_latency (c : Config) (p lane : Nat) :
     ((convertBlockNode c p lane).params.filter (fun kv => kv.1 == "latency")) =
@@ -707,7 +711,7 @@ structure NumericOverrides where
 `convertLatencyAssignments = [c.raw.convLatency]` (duplicate `add_latency` removed). -/
 def numericOverrides (c : Config) : NumericOverrides :=
   ⟨true, c.adderBits, c.productBP, true, true, -(c.growth : Int),
-   c.outputBits, c.outputBP, c.quantization, true,
+   c.outputBits, c.outputBP, c.quantization, false,
    [c.raw.convLatency], c.conv, c.conv⟩
 
 theorem parent_numeric_overrides (c : Config) :
@@ -717,7 +721,7 @@ theorem parent_numeric_overrides (c : Config) :
     (numericOverrides c).scale = -(c.growth : Int) ∧
     (numericOverrides c).outputBits = c.outputBits ∧
     (numericOverrides c).outputBP = (c.outputBits : Int) - 1 ∧
-    (numericOverrides c).outputWrap = true ∧
+    (numericOverrides c).outputWrap = false ∧
     (numericOverrides c).quantization = c.quantization ∧
     (numericOverrides c).convertLatencyAssignments = [c.raw.convLatency] ∧
     (numericOverrides c).convertLatency = c.conv ∧

@@ -186,7 +186,8 @@ theorem specifiedBcuSync_quiet (network : Network) (env : Environment network)
     ∀ time, specifiedBcuSync network env core time = false := by
   intro time
   unfold specifiedBcuSync BiplexCplxUnscrambler.Storage.outputSync
-  simp only [HW.delayed, bcu_child_sync_quiet _ _ _ _ quiet, ite_self]
+  simp only [HW.delayed, BiplexCplxUnscrambler.Storage.qualifiedSync,
+    bcu_child_sync_quiet _ _ _ _ quiet, Bool.false_and, ite_self]
 
 /-- These identities are independent of numerical bus contents.  RAM startup
 is indexed by the child and physical address, so it cannot masquerade as a
@@ -238,7 +239,7 @@ def bcuChildOrigin (p : Blocks.BiplexCplxUnscramblerP) (positive : 0 < p.FFTSize
 consume the source-selected control path; no service assumption is required. -/
 def bcuBusOrigin (p : Blocks.BiplexCplxUnscramblerP) (positive : 0 < p.FFTSize)
     (sync enable : Nat → Bool) (second : Bool) : Nat → BcuBusOrigin :=
-  originBarrel p (BiplexCplxUnscrambler.Storage.childSync p positive (Blocks.bcuBramMap p) false sync enable)
+  originBarrel p (BiplexCplxUnscrambler.Storage.qualifiedSync p positive (Blocks.bcuBramMap p) sync enable)
     (BiplexCplxUnscrambler.Storage.childValid p (Blocks.bcuBramMap p) false enable) .registerStartup
     (bcuChildOrigin p positive sync enable false)
     (bcuChildOrigin p positive sync enable true) second

@@ -50,7 +50,7 @@ theorem witness_raw_resolves (c : Config) (hd : DrawLegal c) :
     have hh := c.accLen_pos
     omega
   have hlat : ¬badLatency (witnessRaw c) := by
-    have hl : 0 < c.multLatency + c.addLatency := (auto_legal c h).1.2.2
+    have hl : 0 < c.multLatency + c.addLatency := (auto_legal c h).1.2.2.1
     simp only [witnessRaw, badLatency]
     omega
   have hbram : ¬badBram (witnessRaw c) := by
@@ -293,7 +293,7 @@ theorem seven_draw_rejected (demux : Blocks.XengDescramble4Ant.Demux) (bram : Bo
   cases demux <;> cases bram <;> rfl
 
 theorem ordered_schedule_failures :
-    resolve {fallbackDefault with ants := 4, accLen := 4, demux := 2} = .readCapacityRejected ∧
+    resolve {fallbackDefault with ants := 4, accLen := 4, demux := 2} = .outputSpaceRejected ∧
     resolve {fallbackDefault with ants := 7} = .writeCountRejected ∧
     resolve {fallbackDefault with accLen := 8} = .readLifetimeRejected ∧
     resolve {fallbackDefault with multTypes := [-7]} = .multiplierCodeRejected :=
@@ -309,6 +309,13 @@ theorem vector_draws (bram : Bool) :
 theorem retained_stride_cases_draw (bram : Bool) :
     DrawLegal (fourParamWitness 3 1 .one bram 1) ∧
     DrawLegal {nonpowerGeneralWitness .one bram with rawAnts := 6, multTypes := [0, 1, 2, 1]} := by
+  cases bram <;> decide +kernel
+
+theorem nonpower_nine_draws (bram : Bool) :
+    let c := fourParamWitness 3 5 .one bram 1
+    DrawLegal c ∧ c.accLen = 9 ∧ c.bits = 4 ∧ 2 * c.bits + 1 + Cmac.bitGrowth c.accLen = 13 ∧
+    (fourConfig c).laneBits = 13 ∧ (fourConfig c).inputBits = 104 ∧
+    CasperLean.Blocks.XengDescramble.inputWidth (generalConfig c) = 13 := by
   cases bram <;> decide +kernel
 
 theorem source_feedback_witnesses :

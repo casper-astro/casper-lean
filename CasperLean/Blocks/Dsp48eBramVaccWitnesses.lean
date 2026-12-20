@@ -30,11 +30,10 @@ def witnessWindow (c : Config) (xs : Nat → Input) (start count : Nat) :
     let s := run c xs (start + i)
     (outputValid c s, outputBits c s)
 
-/-- The emitted startup words are present, zero and marked valid, despite the
-absence of a request. An optional-token startup convention would differ. -/
-theorem startup_valid_zero_witness :
+/-- The initial zero words have a low valid sideband. -/
+theorem startup_quiet_witness :
     witnessWindow witnessConfig8 witnessNoPulse 0 6 =
-      [(true, 0), (true, 0), (true, 0), (true, 0), (true, 0), (true, 0)] := by
+      [(false, 0), (false, 0), (false, 0), (false, 0), (false, 0), (false, 0)] := by
   decide
 
 /-- Six distinct payloads identify the source events; equality cannot hide a
@@ -46,7 +45,7 @@ theorem latency_and_order_witness :
   decide
 
 /-- Valid is an output sideband, not a clock enable: samples continue entering
-and accumulating after the startup valid interval expires. -/
+and accumulating even when no request arrives. -/
 theorem invalid_sideband_does_not_stall_witness :
     outputValid witnessConfig8 (run witnessConfig8 witnessNoPulse 6) = false ∧
     outputValid witnessConfig8 (run witnessConfig8 witnessNoPulse 12) = false ∧
@@ -72,8 +71,8 @@ def extenderCount (length : Nat) (req : Nat → Bool) : Nat → PulseState
   | t + 1 => extenderStep length (extenderCount length req t) (req t)
 
 theorem extender_rst_example :
-    (List.range 10).map (fun t => (extenderCount 4 (fun _ => true) t).count != 4) =
-      [true, true, true, true, true, false, false, false, false, false] := by decide
+    (List.range 10).map (fun t => extenderValid 4 (extenderCount 4 (fun _ => true) t)) =
+      [false, true, true, true, true, false, false, false, false, false] := by decide
 
 theorem extender_in_circuit (c : Config) (xs : Nat → Input) (t : Nat) :
     (run c xs t).pulse = extenderCount c.length (fun i => (xs i).newAcc) t := by

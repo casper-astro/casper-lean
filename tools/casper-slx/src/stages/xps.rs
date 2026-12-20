@@ -120,6 +120,23 @@ fn check_edits(p: &Fields, keys: &[&str]) -> Result<()> {
     Ok(())
 }
 
+fn check_mts(p: &Fields, master: u32) -> Result<()> {
+    let enabled = |tile| flag(p, &format!("Tile{tile}_enable"), false);
+    let mts = |tile| flag(p, &format!("t{tile}_enable_mts"), false);
+    let master_enabled = enabled(master)?;
+    let master_mts = mts(master)?;
+    for tile in master..master + 4 {
+        // Saved MTS settings on disabled followers are inactive.
+        if mts(tile)? && (tile == master || enabled(tile)?) {
+            ensure!(
+                master_enabled && master_mts,
+                "Tile {master} must be enabled with MTS on for tile {tile}"
+            );
+        }
+    }
+    Ok(())
+}
+
 // PlatformBlock has no mask arguments. Its contract quantifies over the
 // planner's inputs. Check numeric edits even though they stay in the topology.
 fn platform(ctx: &StageEmit) -> Result<StageSpec> {
@@ -134,6 +151,8 @@ fn platform(ctx: &StageEmit) -> Result<StageSpec> {
             )?;
         }
         "rfdc" => {
+            check_mts(p, 224)?;
+            check_mts(p, 228)?;
             // Both the old DT_adc0_* and tile-qualified t224_DT_adc0_* masks.
             // Coarse-frequency menu items such as Fs/2 are literal labels.
             for key in p.0.keys() {
@@ -495,6 +514,11 @@ fn xaui(ctx: &StageEmit) -> Result<StageSpec> {
 fn ddr4(ctx: &StageEmit) -> Result<StageSpec> {
     let (i, p) = (ctx.i, &ctx.p);
     check_edits(p, &["width", "sample_period"])?;
+    // A 64-byte burst consumes three of the 30 MIG column address bits.
+    ensure!(
+        (1..=27).contains(&nat(p, "user_addr_width", 27)?),
+        "DDR4 user_addr_width must be 1..27 bits"
+    );
     // The drawing uses fixed-width ports and preserves both edits as text.
     let config = ctx.config(
         "Casper.Blocks.Ddr4.MaskConfig",

@@ -27,7 +27,7 @@ def taps (c : Config) : Nat := c.antennas / 2 + 1
 def validCount (c : Config) : Nat := c.antennas * taps c
 def elements (c : Config) : Nat := c.antennas * (c.antennas - 1) / 2 + c.antennas
 def pivot (c : Config) : Nat := 3 * validCount c / 4
-def inputWidth (c : Config) : Nat := 2 * c.inputBits + bitLength c.accumulation
+def inputWidth (c : Config) : Nat := 2 * c.inputBits + 1 + ceilLog2 c.accumulation
 def paddedWidth (c : Config) : Nat := 2 ^ ceilLog2 (inputWidth c)
 def packedWidth (c : Config) : Nat := 8 * paddedWidth c
 def outputWidth (c : Config) : Nat := packedWidth c / c.demux
@@ -47,9 +47,8 @@ def tapWidth (c : Config) : Nat := bitLength (taps c)
 def addressWidth (c : Config) : Nat := ceilLog2 (elements c)
 def extenderWidth (c : Config) : Nat := ceilLog2 (pulseLength c + 1)
 
-/-- This is an explicit resolved primitive domain, not a claim that the MATLAB
-mask itself checks these predicates. In particular non-power-of-two antennas
-and the diagnostic-and-clamp branch remain included. -/
+/-- Numerical domain of the total primitive model. Mask admission additionally
+requires a nonnegative shipping delay, checked by elaborate and preflight. -/
 def Resolved (c : Config) : Prop :=
   0 < c.antennas ∧ 0 < c.inputBits ∧ 0 < c.accumulation ∧
   (c.demux = 1 ∨ c.demux = 2 ∨ c.demux = 4 ∨ c.demux = 8) ∧
@@ -60,6 +59,7 @@ instance (c : Config) : Decidable (Resolved c) := inferInstanceAs (Decidable (_ 
 
 inductive Resolution where
   | rawEvaluationBoundary
+  | outputSpaceError
   | unassignedOffsets
   | vendorResolutionBoundary (configuration : Config)
   | resolved (configuration : Config)
@@ -72,44 +72,56 @@ def supportedDemux (r : RawConfig) : Bool :=
 def toConfig (r : RawConfig) : Config :=
   ⟨r.antennas.toNat, r.inputBits.toNat, r.accumulation.toNat, r.demux.toNat⟩
 
-/-- Classification preserves raw signed inputs. Boundary cases are not called
-source rejections: the source only displays a dialog for insufficient space. -/
+/-- A negative ship_el_del raises casper:xengDescrambleOutputSpace before drawing. -/
 def elaborate (r : RawConfig) : Resolution :=
   if nonpositive r then .rawEvaluationBoundary
   else if !(supportedDemux r) then .unassignedOffsets
+  else if insufficientSpace (toConfig r) then .outputSpaceError
   else if Resolved (toConfig r) then .resolved (toConfig r)
   else .vendorResolutionBoundary (toConfig r)
 
 theorem configurations_exhaustive (r : RawConfig) :
     elaborate r = .rawEvaluationBoundary ∨ elaborate r = .unassignedOffsets ∨
-    (∃ c, elaborate r = .vendorResolutionBoundary c) ∨
+    elaborate r = .outputSpaceError ∨ (∃ c, elaborate r = .vendorResolutionBoundary c) ∨
     (∃ c, elaborate r = .resolved c ∧ Resolved c) := by
   unfold elaborate
-  split
-  · exact Or.inl rfl
-  · split
-    · exact Or.inr (Or.inl rfl)
-    · split
-      · rename_i h
-        exact Or.inr (Or.inr (Or.inr ⟨_, rfl, h⟩))
-      · exact Or.inr (Or.inr (Or.inl ⟨_, rfl⟩))
+  split <;> simp_all
+  split <;> simp_all
+  split <;> simp_all
+  split <;> simp_all
 
 theorem resolved_configuration (r : RawConfig) (c : Config)
-    (h : elaborate r = .resolved c) : Resolved c := by
+    (h : elaborate r = .resolved c) : Resolved c ∧ taps c * c.demux ≤ c.accumulation := by
   unfold elaborate at h
-  split at h <;> simp_all
-  split at h <;> simp_all
-  split at h <;> simp_all
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  cases h
+  simp_all [insufficientSpace]
 
 theorem raw_negative_preserved (r : RawConfig) (h : r.antennas ≤ 0) :
     elaborate r = .rawEvaluationBoundary := by
   simp [elaborate, nonpositive, h]
 
-theorem gap_diagnostic_continues (c : Config)
-    (h : c.accumulation < taps c * c.demux) :
-    insufficientSpace c = true ∧ gap c = 0 ∧ readStop c = readWords c - 1 := by
-  have hz := Nat.div_eq_of_lt h
-  simp [insufficientSpace, gap, hz, readStop, h]
+theorem negative_delay_rejected (r : RawConfig) (hp : nonpositive r = false)
+    (hd : supportedDemux r = true) :
+    elaborate r = .outputSpaceError ↔ rawGap (toConfig r) < 0 := by
+  have h : 0 < (toConfig r).demux := by
+    simp [supportedDemux] at hd
+    unfold toConfig
+    dsimp
+    omega
+  have ht : 0 < taps (toConfig r) := by unfold taps; omega
+  have hn : (toConfig r).accumulation / (taps (toConfig r) * (toConfig r).demux) < 1 ↔
+      (toConfig r).accumulation < taps (toConfig r) * (toConfig r).demux := by
+    rw [Nat.div_lt_iff_lt_mul (Nat.mul_pos ht h), Nat.one_mul]
+  have iff : insufficientSpace (toConfig r) = true ↔ rawGap (toConfig r) < 0 := by
+    simp only [insufficientSpace, decide_eq_true_eq, rawGap]
+    omega
+  rw [← iff]
+  cases he : insufficientSpace (toConfig r) <;> simp [elaborate, hp, hd, he]
+  split <;> simp
 
 theorem spacing_partition (c : Config) :
     gap c = 0 ∨ 0 < gap c := by omega
@@ -138,9 +150,7 @@ theorem unsupported_demux_witness : elaborate ⟨8,4,128,3⟩ = .unassignedOffse
 theorem fractional_pivot_witness : elaborate ⟨3,4,128,8⟩ =
     .vendorResolutionBoundary ⟨3,4,128,8⟩ := by decide
 
-/- PR-14 guards the *caller*. The saved SID 411 mask still clamps a
-negative timer. All clocks here are exact integers in the resolved
-arithmetic domain of the mask, indexed from the first input slot. -/
+/- The parent checks the same output-space bound before the RAM schedule. -/
 namespace Parent
 
 def frame (c : Config) := c.antennas * c.accumulation
@@ -179,16 +189,17 @@ def conflict (c : Config) (j : Nat) : Bool :=
   | some w => firstRead c j ≤ w || lastRead c j ≥ w + frame c
 
 inductive Fault where
-  | overrun | count | lifetime (address : Nat)
+  | outputSpace | overrun | count | lifetime (address : Nat)
   deriving DecidableEq
 
 def preflight (c : Config) : Option Fault :=
-  if duration c > frame c then some .overrun
+  if insufficientSpace c then some .outputSpace
+  else if duration c > frame c then some .overrun
   else if !coverage c then some .count
   else ((List.range (elements c)).find? (conflict c)).map Fault.lifetime
 
 def Safe (c : Config) : Prop :=
-  readWords c * (gap c + 1) ≤ frame c ∧
+  taps c * c.demux ≤ c.accumulation ∧ readWords c * (gap c + 1) ≤ frame c ∧
   4 * (lowerWrites c).length = (if c.antennas = 4 then 36 else 3 * validCount c) ∧
   (writes c).length = elements c ∧
   ∀ j < elements c, ∃ w, (writes c)[j]? = some w ∧
@@ -212,23 +223,28 @@ theorem preflight_iff (c : Config) (ha : 0 < c.antennas) :
       ∀ j < elements c, ∃ w, (writes c)[j]? = some w ∧
         w < firstRead c j ∧ lastRead c j < w + frame c := by
     simp only [List.find?_eq_none, List.mem_range, Bool.not_eq_true, conflict_free]
-  have test : preflight c = none ↔ duration c ≤ frame c ∧ coverage c = true ∧
+  have test : preflight c = none ↔ taps c * c.demux ≤ c.accumulation ∧
+      duration c ≤ frame c ∧ coverage c = true ∧
       (List.range (elements c)).find? (conflict c) = none := by
-    by_cases h : duration c > frame c
-    · simp [preflight, h, Nat.not_le.mpr h]
-    · cases hc : coverage c <;> simp [preflight, hc, h, Nat.le_of_not_lt h]
+    by_cases hs : taps c * c.demux ≤ c.accumulation
+    · have hf : insufficientSpace c = false := by simp [insufficientSpace, hs]
+      simp only [hs, true_and]
+      by_cases h : duration c > frame c
+      · simp [preflight, hf, h, Nat.not_le.mpr h]
+      · cases hc : coverage c <;> simp [preflight, hf, hc, h, Nat.le_of_not_lt h]
+    · simp [preflight, insufficientSpace, hs, Nat.lt_of_not_ge hs]
   rw [test, free]
   simp [Safe, coverage, duration, period_eq c ha, writes, and_assoc]
 
-theorem reject_overrun (c : Config) (h : frame c < duration c) :
-    preflight c = some .overrun := by simp [preflight, h]
+theorem reject_output_space (c : Config) (h : c.accumulation < taps c * c.demux) :
+    preflight c = some .outputSpace := by simp [preflight, insufficientSpace, h]
 
 theorem all_read_beats_live (c : Config) (ha : 0 < c.antennas)
     (ok : preflight c = none) (j k : Nat) (hj : j < elements c) (hk : k < c.demux) :
     ∃ w, (writes c)[j]? = some w ∧
       w < readStart c + (j * c.demux + k + 1) * period c ∧
       readStart c + (j * c.demux + k + 1) * period c < w + frame c := by
-  obtain ⟨w, hw, h₁, h₂⟩ := ((preflight_iff c ha).mp ok).2.2.2 j hj
+  obtain ⟨w, hw, h₁, h₂⟩ := ((preflight_iff c ha).mp ok).2.2.2.2 j hj
   refine ⟨w, hw, ?_⟩
   have := Nat.mul_le_mul_right (period c) (show k ≤ c.demux - 1 by omega)
   unfold lastRead firstRead at h₂
@@ -236,23 +252,21 @@ theorem all_read_beats_live (c : Config) (ha : 0 < c.antennas)
   rw [show j * c.demux + k + 1 = j * c.demux + 1 + k by omega, Nat.add_mul]
   omega
 
-theorem exact_fit :
-    preflight ⟨6,4,7,2⟩ = none ∧ duration ⟨6,4,7,2⟩ = 42 ∧
-    frame ⟨6,4,7,2⟩ = 42 ∧ insufficientSpace ⟨6,4,7,2⟩ = true := by decide
+theorem output_space_boundary :
+    preflight ⟨6,4,7,2⟩ = some .outputSpace ∧ preflight ⟨6,4,8,2⟩ = none ∧
+    preflight ⟨4,4,20,8⟩ = some .outputSpace ∧ preflight ⟨4,4,24,8⟩ = none := by decide
 
 theorem rejection_examples :
-    preflight ⟨6,4,6,2⟩ = some .overrun ∧
+    preflight ⟨6,4,6,2⟩ = some .outputSpace ∧
     preflight ⟨7,4,128,8⟩ = some .count ∧
     preflight ⟨6,4,14,2⟩ = some (.lifetime 20) := by decide
 
 end Parent
 
-/-- The standalone warning is real. It is not a test of parent admission. -/
-theorem warning_witness :
-    elaborate ⟨4,1,1,8⟩ = .resolved ⟨4,1,1,8⟩ ∧
-    insufficientSpace ⟨4,1,1,8⟩ = true ∧ rawGap ⟨4,1,1,8⟩ = -1 ∧
-    gap ⟨4,1,1,8⟩ = 0 ∧ Parent.preflight ⟨6,4,6,2⟩ = some .overrun ∧
-    Parent.preflight ⟨6,4,7,2⟩ = none := by decide
+theorem output_space_error_witness :
+    elaborate ⟨4,1,1,8⟩ = .outputSpaceError ∧ rawGap ⟨4,1,1,8⟩ = -1 ∧
+    elaborate ⟨6,4,7,2⟩ = .outputSpaceError ∧
+    elaborate ⟨6,4,8,2⟩ = .resolved ⟨6,4,8,2⟩ := by decide
 
 namespace Mask
 
@@ -856,7 +870,7 @@ theorem zero_default (r : Resolver) : validated r libraryArgs = .ok none := rfl
 
 theorem callback_rejects (e : Environment) :
     initParent e (sampleArgs 4 1 8) = ⟨some .accumulation, [], e.saved⟩ ∧
-    initParent e (sampleArgs 6 6 2) = ⟨some (.schedule .overrun), [], e.saved⟩ ∧
+    initParent e (sampleArgs 6 6 2) = ⟨some (.schedule .outputSpace), [], e.saved⟩ ∧
     initParent e (sampleArgs 7 128 8) = ⟨some (.schedule .count), [], e.saved⟩ ∧
     initParent e (sampleArgs 6 14 2) = ⟨some (.schedule (.lifetime 20)), [], e.saved⟩ :=
   ⟨rfl,rfl,rfl,rfl⟩

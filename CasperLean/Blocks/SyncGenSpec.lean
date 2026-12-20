@@ -4,7 +4,10 @@
   The three delivered controls are unsigned 32-bit words.  The selected
   threshold is unsigned after initialization. Selector LSB zero chooses the
   unsigned constant, and selector LSB value one chooses the entire unsigned variable
-  word.  The comparator observes the current counter and is delayed one clock.
+  word.  The comparator tests `threshold <= counter` and registers through a
+  flip-flop inhibiting strict overshoots during counter reset, so constant
+  periods and two-step manual resets remain bit-identical while dynamic
+  reductions of `sync_period_var` below the running counter wrap immediately.
   Both manual sync and the final output are rising-edge observations.
 
   This module contains no netlist, primitive evaluator, or circuit runner.
@@ -27,9 +30,7 @@ def unsignedMax : Int := 4294967295
 /-- The integer presented by the model's unsigned 32-bit Constant primitive. -/
 def saturate32 (raw : Int) : Int := max unsignedMin (min unsignedMax raw)
 
-/-- Controls delivered to the fabric on one clock.  There is no restriction on
-their evolution, and variable-threshold bits above the selector width remain
-part of the threshold. -/
+/-- Controls delivered to the fabric on one clock. -/
 structure Inputs where
   sync : Word
   syncPeriodSel : Word
@@ -38,8 +39,7 @@ structure Inputs where
 
 def lsb (w : Word) : Bool := decide (w.val % 2 = 1)
 
-/-- Mux data input zero is the constant; data input one is the variable word.
-The variable word is not decremented and is not narrowed to 16 bits. -/
+/-- Mux data input zero is the constant; data input one is the variable word. -/
 def threshold (raw : Int) (x : Inputs) : Int :=
   if lsb x.syncPeriodSel then (x.syncPeriodVar.val : Int) else saturate32 raw
 
@@ -58,8 +58,7 @@ this input-side Boolean event stream. -/
 def manualEdges (xs : Nat → Inputs) (t : Nat) : Bool :=
   rise (fun u => lsb (xs u).sync) t
 
-/-- The two arithmetic/control registers of the independent recurrence.
-The two edge-detector delays are expressed independently by `previous`. -/
+/-- The two arithmetic/control registers of the independent recurrence. -/
 structure Regs where
   q : Nat
   bcmp : Bool
@@ -67,11 +66,11 @@ structure Regs where
 
 def initialRegs : Regs := ⟨0, false⟩
 
-/-- Counter reset has priority over increment; comparison is sampled from the
-old counter even when that same clock resets the counter. -/
+/-- Counter reset has priority over increment; During reset only exact matches propagate. -/
 def tick (threshold : Int) (manual : Bool) (s : Regs) : Regs :=
-  { q := if s.bcmp || manual then 0 else (s.q + 1) % modulus
-    bcmp := decide ((s.q : Int) = threshold) }
+  let reset := s.bcmp || manual
+  { q := if reset then 0 else (s.q + 1) % modulus
+    bcmp := !(reset && decide (threshold < (s.q : Int))) && decide (threshold ≤ (s.q : Int)) }
 
 def regs (threshold : Nat → Int) (manual : Nat → Bool) : Nat → Regs
   | 0 => initialRegs
@@ -147,7 +146,8 @@ theorem q_succ (threshold : Nat → Int) (manual : Nat → Bool) (t : Nat) :
 
 theorem bcmp_succ (threshold : Nat → Int) (manual : Nat → Bool) (t : Nat) :
     (regs threshold manual (t + 1)).bcmp =
-      decide (((regs threshold manual t).q : Int) = threshold t) := rfl
+      (!(resetAt threshold manual t && decide (threshold t < ((regs threshold manual t).q : Int))) &&
+        decide (threshold t ≤ ((regs threshold manual t).q : Int))) := rfl
 
 theorem q_bound (threshold : Nat → Int) (manual : Nat → Bool) (t : Nat) :
     (regs threshold manual t).q < modulus := by

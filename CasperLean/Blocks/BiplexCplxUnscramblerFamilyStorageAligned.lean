@@ -69,7 +69,7 @@ theorem serviced_frame_contract (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize)
     ((run p bram ins T)[if q then 1 else 0]?.bind
       (·[outputFrameStart p bram marker+frame*2^p.FFTSize+j.val]?)).getD none=
       some ⟨ty,biplexUnscramblePure (p.FFTSize-1) (bcuInputFrame p marker frame x y) j.val q⟩ := by
-  let r := childSync p hn bram false rst en
+  let r := qualifiedSync p hn bram rst en
   let e := childValid p bram false en
   let a := childData p hn bram false ty rst en x y
   let b := childData p hn bram true ty rst en x y
@@ -77,7 +77,10 @@ theorem serviced_frame_contract (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize)
   let t := outputFrameStart p bram marker+frame*2^p.FFTSize+j.val
   have hs : ∀ u, M≤u → u≤T → r u=syncImpulse M u := by
     intro u hu hut
-    exact child_sync_service p hn bram rst en marker T u hr S hu hut
+    have valid := child_valid_service p bram en marker T u S (by
+      dsimp [M,reorderMarker] at hu
+      omega) hut
+    simp [r,qualifiedSync,valid,child_sync_service p hn bram rst en marker T u hr S hu hut,M]
   have he : p.async=true → ∀ u, M<u → u≤T → e u=true := by
     intro _ u hu hut
     apply child_valid_service p bram en marker T u S _ hut

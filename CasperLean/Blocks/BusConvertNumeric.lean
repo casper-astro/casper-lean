@@ -1,20 +1,13 @@
 import CasperLean.Blocks.ComplexConvertArithmetic
 
 /-!
-# Numeric and bit-routing primitives for `casper_library_bus/bus_convert` (`6989d899`)
+# Numeric and bit-routing primitives for `casper_library_bus/bus_convert`
 
-At `xzackli/mlib_devel@6989d899ee09873333fdad1b6c182869bcfa027f`, `bus_convert_init.m`
-honors both signed (`type_out = 1`) and unsigned (`type_out = 0`) outputs:
-* Signed output (`type_out = 1`) uses `casper_library_misc/convert_of` when `of = 'on'`
-  and `xbsIndex_r4/Convert` (`Signed  (2's comp)`) when `of = 'off'`.
-* Unsigned output (`type_out = 0`) uses `xbsIndex_r4/Convert` (`Unsigned`) and, when
-  `of = 'on'`, synthesizes the `unsigned_overflow` post-rounding detector.
-
-Both overflow detectors (`convert_of_init.m` for signed outputs and `unsigned_overflow`
-in `bus_convert_init.m` for unsigned outputs) round fractional bits before testing high
-bits, and handle the all-fractional `shift ≥ bit_width_o` case without out-of-range slices.
-The theorems `signedOverflowFlag_contract` and `unsignedOverflowFlag_contract` prove that
-both circuits are exact post-rounding range oracles over their admitted formats.
+Only signed-to-signed lanes use the sign-extension detector of `convert_of`.
+For a nonnegative input and a signed destination, the sign position is the
+first out-of-range bit. The unsigned detector therefore checks nOut - 1
+magnitude bits, including zero magnitude bits for a one-bit destination.
+Both paths include any rounding carry before testing the destination range.
 -/
 
 namespace Casper.BusConvertFamily
@@ -1118,9 +1111,9 @@ theorem signed_high_nonzero_iff (w fh word : Nat) (hw : 0 < w) (hfh : fh < w)
 `boolean`), every quantizer, every positive width pair, and every `bpIn ≤ nIn` and
 arbitrary `bpOut : Int`, `unsignedOverflowFlag` raises `true` if and only if the
 post-rounding rescaled integer lies outside `InUnsignedRange nOut`. -/
-theorem unsignedOverflowFlag_contract (arith : InputArithmetic) (q : Quant)
+theorem unsignedOverflowFlag_contract_any_width (arith : InputArithmetic) (q : Quant)
     (nIn nOut : Nat) (bpIn bpOut : Int) (bits : Nat)
-    (hnIn : 0 < nIn) (hnOut : 0 < nOut)
+    (hnIn : 0 < nIn)
     (hbpIn : bpIn ≤ (nIn : Int))
     (hbool : arith = .boolean → nIn = 1 ∧ bpIn = 0)
     (hbits : bits < Casper.ComplexConvert.pow2 nIn) :
@@ -1623,6 +1616,16 @@ theorem unsignedOverflowFlag_contract (arith : InputArithmetic) (q : Quant)
           rw [hp1] at hpow_le
           omega
 
+theorem unsignedOverflowFlag_contract (arith : InputArithmetic) (q : Quant)
+    (nIn nOut : Nat) (bpIn bpOut : Int) (bits : Nat)
+    (hnIn : 0 < nIn) (_hnOut : 0 < nOut)
+    (hbpIn : bpIn ≤ (nIn : Int))
+    (hbool : arith = .boolean → nIn = 1 ∧ bpIn = 0)
+    (hbits : bits < Casper.ComplexConvert.pow2 nIn) :
+    UnsignedOverflowFlagContract arith q nIn nOut bpIn bpOut bits
+      (unsignedOverflowFlag arith q nIn nOut bpIn bpOut bits) :=
+  unsignedOverflowFlag_contract_any_width arith q nIn nOut bpIn bpOut bits hnIn hbpIn hbool hbits
+
 theorem unsignedOverflowFlag_zero (arith : InputArithmetic) (q : Quant) (nIn nOut : Nat)
     (bpIn bpOut : Int) (hnIn : 0 < nIn) (hnOut : 0 < nOut) (hbpIn : bpIn ≤ (nIn : Int))
     (hbool : arith = .boolean → nIn = 1 ∧ bpIn = 0) :
@@ -1637,18 +1640,47 @@ theorem unsignedOverflowFlag_zero (arith : InputArithmetic) (q : Quant) (nIn nOu
   · rfl
   · exact False.elim ((hc.mp hf) hzero)
 
-/-- Unified live overflow detector for a `bus_convert` lane (`type_out = 1` uses `convert_of`,
-`type_out = 0` uses `unsigned_overflow`). -/
+/-- Only a signed source can use the signed high-field test. For nonnegative
+inputs the sign position is already out of range, including one-bit targets. -/
 def laneOverflowFlag (outputSigned : Bool) (arith : InputArithmetic) (q : Quant)
     (nIn nOut : Nat) (bpIn bpOut : Int) (bits : Nat) : Bool :=
-  if outputSigned then signedOverflowFlag q nIn nOut bpIn bpOut bits
+  if outputSigned then
+    if arith = .signed then signedOverflowFlag q nIn nOut bpIn bpOut bits
+    else unsignedOverflowFlag arith q nIn (nOut - 1) bpIn bpOut bits
   else unsignedOverflowFlag arith q nIn nOut bpIn bpOut bits
 
-/-- Independent per-lane overflow flag contract. -/
 def LaneOverflowFlagContract (outputSigned : Bool) (arith : InputArithmetic) (q : Quant)
     (nIn nOut : Nat) (bpIn bpOut : Int) (bits : Nat) (flag : Bool) : Prop :=
-  if outputSigned then SignedOverflowFlagContract q nIn nOut bpIn bpOut bits flag
+  if outputSigned then
+    flag = true ↔ ¬ Casper.ComplexConvert.InSignedRange nOut
+      (Casper.ComplexConvert.requantize q (inputInteger arith nIn bits) bpIn bpOut)
   else UnsignedOverflowFlagContract arith q nIn nOut bpIn bpOut bits flag
+
+theorem nonnegative_signed_flag_iff (arith : InputArithmetic) (q : Quant)
+    (nIn nOut : Nat) (bpIn bpOut : Int) (bits : Nat)
+    (ha : arith ≠ .signed) (hnIn : 0 < nIn) (hbpIn : bpIn ≤ (nIn : Int))
+    (hbool : arith = .boolean → nIn = 1 ∧ bpIn = 0)
+    (hbits : bits < Casper.ComplexConvert.pow2 nIn) :
+    laneOverflowFlag true arith q nIn nOut bpIn bpOut bits = true ↔
+      ¬ Casper.ComplexConvert.InSignedRange nOut
+        (Casper.ComplexConvert.requantize q (inputInteger arith nIn bits) bpIn bpOut) := by
+  have h := unsignedOverflowFlag_contract_any_width arith q nIn (nOut-1) bpIn bpOut
+    bits hnIn hbpIn hbool hbits
+  have hx : 0 ≤ inputInteger arith nIn bits ∧
+      inputInteger arith nIn bits < (Casper.ComplexConvert.pow2 nIn : Int) := by
+    cases arith <;> simp [inputInteger] at * <;> omega
+  have hq : 0 ≤ Casper.ComplexConvert.requantize q (inputInteger arith nIn bits) bpIn bpOut := by
+    unfold Casper.ComplexConvert.requantize
+    split
+    · exact Int.mul_nonneg hx.1 (Int.natCast_nonneg _)
+    · let d := (bpIn - bpOut).toNat
+      have hpow := two_pow_le_two_pow (Nat.le_add_right nIn d)
+      exact (quantize_bounds_unsigned q _ d (nIn+d) (by omega) hx.1 (by omega)).1
+  simp only [laneOverflowFlag, ha, ↓reduceIte]
+  unfold UnsignedOverflowFlagContract at h
+  rw [h]
+  unfold InUnsignedRange Casper.ComplexConvert.InSignedRange
+  omega
 
 theorem laneOverflowFlag_contract (outputSigned : Bool) (arith : InputArithmetic) (q : Quant)
     (nIn nOut : Nat) (bpIn bpOut : Int) (bits : Nat)
@@ -1660,7 +1692,10 @@ theorem laneOverflowFlag_contract (outputSigned : Bool) (arith : InputArithmetic
       (laneOverflowFlag outputSigned arith q nIn nOut bpIn bpOut bits) := by
   cases outputSigned with
   | true =>
-      exact signedOverflowFlag_contract q nIn nOut bpIn bpOut bits hnIn hnOut hbits
+      by_cases ha : arith = .signed
+      · subst arith
+        exact signedOverflowFlag_contract q nIn nOut bpIn bpOut bits hnIn hnOut hbits
+      · exact nonnegative_signed_flag_iff arith q nIn nOut bpIn bpOut bits ha hnIn hbpIn hbool hbits
   | false =>
       exact unsignedOverflowFlag_contract arith q nIn nOut bpIn bpOut bits hnIn hnOut
         hbpIn hbool hbits
@@ -1673,7 +1708,12 @@ theorem laneOverflowFlag_zero (outputSigned : Bool) (arith : InputArithmetic) (q
     laneOverflowFlag outputSigned arith q nIn nOut bpIn bpOut 0 = false := by
   cases outputSigned with
   | true =>
-      exact signedOverflowFlag_zero q nIn nOut bpIn bpOut hnIn hnOut
+      have h := laneOverflowFlag_contract true arith q nIn nOut bpIn bpOut 0 hnIn hnOut
+        hbpIn hbool (Casper.ComplexConvert.pow2_pos _)
+      simp only [LaneOverflowFlagContract, ↓reduceIte, inputInteger_zero,
+        Casper.ComplexConvert.requantize_zero, Casper.ComplexConvert.InSignedRange] at h
+      have hp := Casper.ComplexConvert.pow2_int_pos (nOut - 1)
+      cases hv : laneOverflowFlag true arith q nIn nOut bpIn bpOut 0 <;> simp [hv] at * <;> omega
   | false =>
       exact unsignedOverflowFlag_zero arith q nIn nOut bpIn bpOut hnIn hnOut hbpIn hbool
 

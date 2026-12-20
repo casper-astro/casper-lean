@@ -1,16 +1,16 @@
 import CasperLean.Blocks.XengDescramble4AntContract
 
 /-! Productive input-side witnesses for every resolved configuration.
-A window rises at clock zero and stays high. Twelve valid input words arrive at
+Sync pulses at clock zero. A window rises at clock zero and stays high. Twelve valid input words arrive at
 clocks 1 through 12, followed by silence. Payloads and initial memory are arbitrary.
 The proofs derive the internal read-start schedule instead of assuming it. -/
 namespace Casper.Blocks.XengDescramble4Ant
 
 def burstControls (t : Nat) : WriteInput :=
-  ⟨decide (1 ≤ t ∧ t ≤ 12), false, true⟩
+  ⟨decide (1 ≤ t ∧ t ≤ 12), decide (t = 0), true⟩
 
 def burstInput (c : Config) (payload : Nat → Payload c.laneBits) (t : Nat) : Input c :=
-  { acc := payload t, valid := decide (1 ≤ t ∧ t ≤ 12), sync := false, winValid := true }
+  { acc := payload t, valid := decide (1 ≤ t ∧ t ≤ 12), sync := decide (t = 0), winValid := true }
 
 def stripWindowCounter (s : WriteState) : WriteState := { s with windowCounter := 0 }
 def burstReferenceConfig : WriteConfig := ⟨2, 4⟩
@@ -68,7 +68,7 @@ private theorem burst_reference_fifteen : burstReference 15 = burstTailState := 
 private theorem burst_tail_step (t : Nat) (ht : 13 ≤ t) :
     writeStep burstReferenceConfig (burstControls t) burstTailState = burstTailState := by
   have hv : ¬ (1 ≤ t ∧ t ≤ 12) := by omega
-  have hc : burstControls t = ⟨false, false, true⟩ := by simp [burstControls, hv]
+  have hc : burstControls t = ⟨false, false, true⟩ := by simp [burstControls, hv, show t ≠ 0 by omega]
   rw [hc]
   rfl
 
@@ -179,6 +179,20 @@ theorem burst_read_identity (c : Config) (payload : Nat → Payload c.laneBits)
     (isolated_restart_event_identity c (startTrace c (burstInput c payload)) 12
       (burst_restart_present c payload) (burst_restart_quiet c payload) j hj).2
 
+theorem burst_sync (c : Config) (image : InitialMemory c) (payload : Nat → Payload c.laneBits) :
+    (executeWith c image (burstInput c payload) 14).syncOut = true := by
+  apply (complete_output_contract c image (burstInput c payload) 12).2.2.2.2.mpr
+  refine ⟨burst_restart_present c payload, 0, by decide, rfl, ?_⟩
+  intro j _ hj
+  rw [burst_start_trace]
+  simp [show j ≠ 12 by omega]
+
+theorem burst_armed (c : Config) (payload : Nat → Payload c.laneBits) (t : Nat) :
+    readArmed c (burstInput c payload) (13+t) = true := by
+  have hs := burst_sync c (sourceInitialMemory c) payload
+  rw [(public_latency_exact c _ _ 12).2.2, Bool.and_eq_true, latch_projection] at hs
+  exact Casper.XengDescrambleGate.after_start _ _ 12 t hs.1 hs.2
+
 /-- Public valid pulses occur exactly two clocks after the derived memory
 read commands. This excludes the earlier autonomous startup prefix. -/
 theorem burst_public_valid_schedule (c : Config) (image : InitialMemory c)
@@ -188,11 +202,11 @@ theorem burst_public_valid_schedule (c : Config) (image : InitialMemory c)
   have h := (public_latency_exact c image (burstInput c payload) (13 + t)).2.1
   have he : 13 + t + 2 = 15 + t := by omega
   rw [he] at h
-  rw [h]
+  rw [h, burst_armed, Bool.and_true]
   exact burst_read_schedule c payload t
 
 /-- Productive legal histories exist for every meaningful configuration
-class, including the warning-and-continue accumulation-length-one case. -/
+class, including back-to-back output words. -/
 theorem useful_burst_produces_output (c : Config) (image : InitialMemory c)
     (payload : Nat → Payload c.laneBits) :
     ∃ t, (executeWith c image (burstInput c payload) t).validOut = true := by
@@ -356,29 +370,10 @@ private theorem burst_expected_numerator (c : Config) (image : InitialMemory c)
   simp only [expectedNumerator, burst_selected_last_write]
   rw [burst_triangle_at_write, burst_aligned_payload]
 
-private theorem burst_sync_latch_zero (c : Config) (image : InitialMemory c)
+theorem burst_sync_after_start (c : Config) (image : InitialMemory c)
     (payload : Nat → Payload c.laneBits) (t : Nat) :
-    (state c image (burstInput c payload) t).syncLatch = false := by
-  induction t with
-  | zero => rfl
-  | succ t ih =>
-    change syncStep false (startRead (state c image (burstInput c payload) t).write)
-      (state c image (burstInput c payload) t).syncLatch = false
-    rw [ih]
-    simp [syncStep]
-
-theorem burst_sync_output_zero (c : Config) (image : InitialMemory c)
-    (payload : Nat → Payload c.laneBits) (t : Nat) :
-    (executeWith c image (burstInput c payload) t).syncOut = false := by
-  cases t with
-  | zero => rfl
-  | succ t =>
-    cases t with
-    | zero => rfl
-    | succ t =>
-      have h := (public_latency_exact c image (burstInput c payload) t).2.2
-      rw [h, burst_sync_latch_zero]
-      simp
+    (executeWith c image (burstInput c payload) (13 + t + 2)).syncOut = false := by
+  rw [(public_latency_exact c image _ _).2.2, burst_restart_quiet, Bool.false_and]
 
 /-- Principal nonvacuity theorem: every retained scalar group is actually
 produced with valid asserted, its unique input clock, correct conjugation/order,
@@ -401,7 +396,8 @@ theorem useful_burst_complete_delivery (c : Config) (image : InitialMemory c)
   have hvalid : readFire (familyReadConfig c)
       (readTrace c (burstInput c payload) (burstReadClock c j)) = true :=
     (burst_read_schedule c payload (j.val * readPeriod c + c.shipDelay)).2 ⟨j.val, j.isLt, rfl⟩
-  have hv := (public_latency_exact c image (burstInput c payload) (burstReadClock c j)).2.1.trans hvalid
+  have hv := (public_latency_exact c image (burstInput c payload) (burstReadClock c j)).2.1
+  rw [hvalid, burstReadClock, burst_armed, Bool.true_and] at hv
   cases he : (executeWith c image (burstInput c payload) (burstReadClock c j + 2)).accOut with
   | none =>
     have hf := hcontract.1.mp (by simp [he])
@@ -410,7 +406,7 @@ theorem useful_burst_complete_delivery (c : Config) (image : InitialMemory c)
   | some s =>
     have hs := hcontract.2.1 s (by simp [he])
     rw [burst_selected_address] at hs
-    refine ⟨s, by simp, hv, burst_sync_output_zero c image payload _, ?_, hs.2.1, ?_⟩
+    refine ⟨s, by simp, hv, burst_sync_after_start c image payload _, ?_, hs.2.1, ?_⟩
     · exact hs.1.trans (burst_expected_writer c payload j)
     · intro lane
       exact (hs.2.2 lane).trans (burst_expected_numerator c image payload j lane)

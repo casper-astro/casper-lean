@@ -53,15 +53,19 @@ theorem pulseCounter_storage_exact (span count : Nat) (hcount : count ≤ span) 
   exact Nat.mod_eq_of_lt (by omega)
 
 /-- The natural pulse counter transition is exactly its finite-width wrapping transition. -/
-theorem pulseCounter_next_storage_exact (span count : Nat) (rising : Bool)
+theorem pulseCounter_next_storage_exact (span count : Nat) (rising armed : Bool)
     (hcount : count ≤ span) :
-    (if rising then 0 else if count = span then count else count + 1) %
+    (if rising then 0 else if armed && decide (count ≠ span) then count + 1 else count) %
         nextPowerPeriod (span + 1) =
-      (if rising then 0 else if count = span then count else count + 1) := by
+      (if rising then 0 else if armed && decide (count ≠ span) then count + 1 else count) := by
   apply pulseCounter_storage_exact
   split
   · omega
-  · split <;> omega
+  · split
+    · rename_i hgate
+      simp at hgate
+      omega
+    · exact hcount
 
 theorem nextPowerWidth_examples :
     nextPowerWidth 7 = 3 ∧ nextPowerWidth 8 = 3 ∧ nextPowerWidth 16 = 4 ∧

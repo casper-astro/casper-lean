@@ -34,13 +34,45 @@ theorem simulation_and_hardware_are_distinct (cfg : MaskConfig) :
     (Hardware.executeControl (Hardware.serviceObservation 1)).appEnable = true := by
   exact ⟨Sim.family_contract cfg _ .outVld, by decide⟩
 
-/-- Width initialization is repaired; receive admission and address aliasing
-remain the unchanged source behaviors represented by their original witnesses. -/
-theorem remaining_source_counterexamples :
-    (Hardware.executeControl {Hardware.serviceObservation 1 with receiveReady := false}).pop = true ∧
-    Hardware.shiftedAddress (Hardware.extendUserAddress (BitVec.ofNat 30 (2^29))) =
-      Hardware.shiftedAddress (Hardware.extendUserAddress 0) := by
-  exact ⟨Hardware.read_with_full_receive_fifo.2, Hardware.generated_address_alias⟩
+/-- Optional user_addr_width metadata in Jasper counts useful bits.
+The physical Simulink gateway remains 30 bits wide. -/
+def burstWidthAllowed : Option Hardware.ParsedWidth → Bool
+  | none => true
+  | some w => (List.range 27).any (fun i => Hardware.matchesWidth w (i+1 : Nat))
+
+theorem burst_width_contract (w : Hardware.ParsedWidth) :
+    burstWidthAllowed (some w) = true ↔
+      ∃ n : Nat, 1 ≤ n ∧ n ≤ 27 ∧ Hardware.ExactWidth w n := by
+  simp only [burstWidthAllowed, List.any_eq_true, List.mem_range, Hardware.parsed_width_match_exact]
+  constructor
+  · rintro ⟨i, hi, he⟩
+    exact ⟨i+1, by omega, by omega, he⟩
+  · rintro ⟨n, hn, hmax, he⟩
+    exact ⟨n-1, by omega, by rwa [Nat.sub_add_cancel hn]⟩
+
+/-- At the 30-bit MIG port (after truncating the 32-bit TDEST shift),
+the valid 27-bit burst domain round trips exactly. -/
+theorem burst_address_roundtrip (a : BitVec 30) (h : a.toNat < 2^27) :
+    ((Hardware.shiftedAddress (Hardware.extendUserAddress a)).toNat % 2^30) / 8 = a.toNat := by
+  obtain ⟨he, hl, _⟩ := Hardware.valid_burst_address_injective a a h h
+  rw [Nat.mod_eq_of_lt hl, he]
+  omega
+
+/-- Receive backpressure is now gated on RX readiness, programmable full and read credits, preventing
+read command pop/issue under RX backpressure without blocking writes, and every 27-bit
+64-byte burst `user_addr` (`< 2^27`, 8 GiB MIG space; `< 2^26` for 4 GiB RFSoC 4x2)
+maps injectively into the 30-bit MIG column address space. -/
+theorem lossless_rx_backpressure_and_burst_address_contract :
+    (Hardware.executeControl {Hardware.serviceObservation 1 with receiveReady := false}).pop = false ∧
+    (Hardware.executeControl {Hardware.serviceObservation 1 with receiveProgFull := true}).pop = false ∧
+    (Hardware.executeControl {Hardware.serviceObservation 0 with receiveReady := false, receiveProgFull := true}).acceptWrite = true ∧
+    (∀ a b : BitVec 30, a.toNat < 2^27 → b.toNat < 2^27 →
+      Hardware.shiftedAddress (Hardware.extendUserAddress a) =
+        Hardware.shiftedAddress (Hardware.extendUserAddress b) → a = b) := by
+  refine ⟨Hardware.read_stalled_when_receive_fifo_full.2.1,
+    Hardware.read_stalled_when_receive_fifo_full.2.2.2.2.1, by decide, ?_⟩
+  intro a b ha hb
+  exact (Hardware.valid_burst_address_injective a b ha hb).2.2
 
 /-- Exact decoded widths are supplied at the host parser boundary. The mask's
 raw width field remains unvalidated by its rename-only callback. -/

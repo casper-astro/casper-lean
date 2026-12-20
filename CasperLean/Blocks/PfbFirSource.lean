@@ -2,7 +2,7 @@ import CasperLean.Blocks.PfbFirConfig
 import CasperLean.Blocks.PfbFirNumeric
 
 /-! Source-facing descriptors and MATLAB mask/callback/helper model for `pfb_fir`
-at `xzackli/mlib_devel@6989d899ee09873333fdad1b6c182869bcfa027f`.
+at `mlib_devel@1525e02316c693758db9f4fd3199e1c9e7c61bb2`.
 The descriptor exposes exact node, parameter, and wire inventories for empty
 (`T = 0`), singleton (`T = 1`), and multi-tap (`T ≥ 2`) builds plus `pfb_coeff_gen`
 and `sync_delay`. `Casper.PfbFir.Mask` models MATLAB values, `isequal`/`isequaln`,
@@ -11,7 +11,7 @@ scalar-cell `strcmp`, `get_var`, `same_state`/`save_state`/`delete_lines`,
 `validate_delay_bram`, `adder_tree_init`, and `pfb_fir_init` callback order. -/
 namespace Casper.PfbFir.Source
 
-def sourceRevision : String := "6989d899ee09873333fdad1b6c182869bcfa027f"
+def sourceRevision : String := "1525e02316c693758db9f4fd3199e1c9e7c61bb2"
 def catalogEntry : String := "casper_library_pfbs/pfb_fir"
 def sourceLibrary : String := "casper_library/casper_library_pfbs.slx"
 def sourceInitializer : String := "casper_library/pfb_fir_init.m"
@@ -501,7 +501,7 @@ def singletonLaneBlockNodes (c : Config) (growth p lane : Nat) : List BlockNode 
      ⟨inName ++ "_convert" ++ s, "xbsIndex_r4/Convert",
         [("arith_type", "Signed  (2's comp)"), ("n_bits", toString outW),
          ("bin_pt", toString (outW - 1)), ("quantization", quantizationName convQ),
-         ("overflow", "Wrap"), ("latency", toString c.add), ("pipeline", "on")]⟩])
+         ("overflow", "Saturate"), ("latency", toString c.add), ("pipeline", "on")]⟩])
 
 def singletonSyncBlockNode (c : Config) : BlockNode :=
   ⟨"singleton_sync", "xbsIndex_r4/Delay", [("latency", toString (c.mult + c.add))]⟩
@@ -660,7 +660,7 @@ CASPER-281): uses resolved `effectiveOutputBits` and growth-aware
 def numericOverrides (c : Config) (growth : Nat) : NumericOverrides :=
   let outW := c.effectiveOutputBits growth
   ⟨true, growth + 1 + c.productBP, c.productBP, true, -(growth : Int),
-    outW, outW - 1, true,
+    outW, outW - 1, false,
     Numeric.selectedQuantization c.quantization c.productBP growth outW, c.add⟩
 
 theorem parent_numeric_overrides (c : Config) (growth : Nat) :
@@ -670,11 +670,22 @@ theorem parent_numeric_overrides (c : Config) (growth : Nat) :
     (numericOverrides c growth).scale = -(growth : Int) ∧
     (numericOverrides c growth).outputBits = c.effectiveOutputBits growth ∧
     (numericOverrides c growth).outputFraction = c.effectiveOutputBits growth - 1 ∧
-    (numericOverrides c growth).outputWrap = true ∧
+    (numericOverrides c growth).outputWrap = false ∧
     (numericOverrides c growth).quantization =
       Numeric.selectedQuantization c.quantization c.productBP growth (c.effectiveOutputBits growth) ∧
     (numericOverrides c growth).convertLatency = c.add := by
   simp [numericOverrides]
+
+theorem singleton_convert_saturate (c : Config) (growth p lane : Nat) :
+    ∀ b ∈ singletonLaneBlockNodes c growth p lane,
+      b.source = "xbsIndex_r4/Convert" → ("overflow", "Saturate") ∈ b.params := by
+  have h1s : Nat.repr 1 = "1" := rfl
+  have h2s : Nat.repr 2 = "2" := rfl
+  intro b hb hsrc
+  simp only [singletonLaneBlockNodes, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+    List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hb
+  rcases hb with (rfl | rfl | rfl) | ((rfl | rfl | rfl) | (rfl | rfl | rfl)) <;>
+    simp_all
 
 theorem parent_forces_truncation (c : Config) (growth : Nat)
     (h : Numeric.scaleShift c.productBP growth (c.effectiveOutputBits growth) ≤ 0) :

@@ -58,8 +58,8 @@ theorem runAt_last_lane_direct (n : Nat) (async : Bool) (initial : α)
 theorem runAt_sync_source_wire (n : Nat) (async : Bool) (initial : α)
     (input : CircuitInput α) (t : Nat) :
     (runAt n async initial input t).sync =
-      registerOutput (syncDelay n) false (backEnable n async initial input)
-        (fun s => (barrelTrace n async initial input s).sync) t := rfl
+      (backEnable n async initial input t && registerOutput (syncDelay n) false (backEnable n async initial input)
+        (fun s => (barrelTrace n async initial input s).sync) t) := rfl
 
 theorem barrelTrace_source_latency (n : Nat) (async : Bool) (initial : α)
     (input : CircuitInput α) (t : Nat) :
@@ -77,7 +77,7 @@ theorem frontPacket_control_source_wires (n : Nat) (async : Bool) (initial : α)
     (input : CircuitInput α) (t : Nat) :
     (frontPacket n async initial input t).selector =
       counterRun (laneCount n) (inputService async input) input.sync t ∧
-    (frontPacket n async initial input t).sync = input.sync t ∧
+    (frontPacket n async initial input t).sync = (input.sync t && inputService async input t) ∧
     (frontPacket n async initial input t).enable = inputService async input t := by
   exact ⟨rfl, rfl, rfl⟩
 
@@ -164,8 +164,8 @@ theorem populated_source_wiring (n : Nat) (async : Bool) (initial : α)
       registerOutput (backDelay n q.val) initial (backEnable n async initial input)
         (fun s => (barrelTrace n async initial input s).data q.val) t ∧
     (runAt n async initial input t).sync =
-      registerOutput (syncDelay n) false (backEnable n async initial input)
-        (fun s => (barrelTrace n async initial input s).sync) t ∧
+      (backEnable n async initial input t && registerOutput (syncDelay n) false (backEnable n async initial input)
+        (fun s => (barrelTrace n async initial input s).sync) t) ∧
     (frontPacket n async initial input t).selector < 2 ^ n :=
   ⟨frontPacket_source_wire n async initial input t q.val q.isLt,
     runAt_data_source_wire n async initial input t q,
@@ -305,7 +305,7 @@ def childNode (c : Child) : Node :=
 def parentPorts (n : Nat) (a : Bool) : List Node :=
   let N := laneCount n
   [⟨"sync", "built-in/inport", [15,103,45,117], [("Port","1")]⟩,
-   ⟨"sync_out", "built-in/outport", [415,58,445,72], [("Port","1")]⟩] ++
+   ⟨"sync_out", "built-in/outport", [455,58,485,72], [("Port","1")]⟩] ++
   (if a then
     [⟨"en", "built-in/inport", [15,(N+1)*50+153,45,167+50*(N+1)], [("Port",(N+2).repr)]⟩,
      ⟨"dvalid", "built-in/outport", [415,113+N*50,445,127+50*N], [("Port",(N+2).repr)]⟩]
@@ -314,12 +314,17 @@ def parentPorts (n : Nat) (a : Bool) : List Node :=
     [⟨"in" ++ q.repr, "built-in/inport", [15,q*50+153,45,167+50*q], [("Port",(q+2).repr)]⟩,
      ⟨"out" ++ q.repr, "built-in/outport", [415,113+q*50,445,127+50*q], [("Port",(q+2).repr)]⟩])
 
+def syncGates : List Node :=
+  let params := [("logical_function","AND"), ("inputs","2"), ("latency","0")]
+  [⟨"sync_en", "xbsIndex_r4/Logical", [115,44,145,76], params⟩,
+   ⟨"sync_valid", "xbsIndex_r4/Logical", [410,50,440,80], params⟩]
+
 def generatedNodes (n : Nat) (a : Bool) : List Node :=
   if n == 0 then [] else
   parentPorts n a ++
   [⟨"counter", "xbsIndex_r4/Counter", [180,44,220,76], [("cnt_type","Free Running"),
     ("n_bits","n_inputs"), ("arith_type","Unsigned"), ("rst","on"), ("en",checkbox a),
-    ("operation","Down")]⟩] ++ (children n a).map childNode
+    ("operation","Down")]⟩] ++ (children n a).map childNode ++ (if a then syncGates else [])
 
 def laneWires (n : Nat) (a : Bool) (q : Nat) : List Wire :=
   let b := "barrel_switcher"
@@ -336,11 +341,13 @@ def laneWires (n : Nat) (a : Bool) (q : Nat) : List Wire :=
 def generatedWires (n : Nat) (a : Bool) : List Wire :=
   if n == 0 then [] else
   let b := "barrel_switcher"
-  [⟨"sync",1,"counter",1⟩, ⟨"dsync",1,"sync_out",1⟩, ⟨"sync",1,b,2⟩,
-   ⟨"counter",1,b,1⟩, ⟨b,1,"dsync",1⟩] ++
+  [⟨"counter",1,b,1⟩, ⟨b,1,"dsync",1⟩] ++
   (List.range (laneCount n)).flatMap (laneWires n a) ++
-  if a then [⟨"en",1,"counter",2⟩, ⟨"en",1,b,laneCount n+3⟩,
-    ⟨b,laneCount n+2,"dvalid",1⟩, ⟨b,laneCount n+2,"dsync",2⟩] else []
+  if a then [⟨"sync",1,"sync_en",1⟩, ⟨"en",1,"sync_en",2⟩,
+      ⟨"sync_en",1,"counter",1⟩, ⟨"sync_en",1,b,2⟩, ⟨"en",1,"counter",2⟩, ⟨"en",1,b,laneCount n+3⟩,
+    ⟨b,laneCount n+2,"dvalid",1⟩, ⟨b,laneCount n+2,"dsync",2⟩,
+      ⟨"dsync",1,"sync_valid",1⟩, ⟨b,laneCount n+2,"sync_valid",2⟩, ⟨"sync_valid",1,"sync_out",1⟩]
+    else [⟨"sync",1,"counter",1⟩, ⟨"sync",1,b,2⟩, ⟨"dsync",1,"sync_out",1⟩]
 
 def expand (c : Child) : Graph :=
   if c.barrel then barrelGraph c.size c.async else delayGraph c.size c.async
@@ -480,7 +487,7 @@ theorem parentPorts_exact (n : Nat) (a : Bool) :
     parentPorts n a = (
     let N := laneCount n
     [⟨"sync", "built-in/inport", [15,103,45,117], [("Port","1")]⟩,
-     ⟨"sync_out", "built-in/outport", [415,58,445,72], [("Port","1")]⟩] ++
+     ⟨"sync_out", "built-in/outport", [455,58,485,72], [("Port","1")]⟩] ++
     (if a then
       [⟨"en", "built-in/inport", [15,(N+1)*50+153,45,167+50*(N+1)], [("Port",(N+2).repr)]⟩,
        ⟨"dvalid", "built-in/outport", [415,113+N*50,445,127+50*N], [("Port",(N+2).repr)]⟩]
@@ -495,7 +502,7 @@ theorem generatedNodes_exact (n : Nat) (a : Bool) :
     parentPorts n a ++
     [⟨"counter", "xbsIndex_r4/Counter", [180,44,220,76], [("cnt_type","Free Running"),
       ("n_bits","n_inputs"), ("arith_type","Unsigned"), ("rst","on"), ("en",checkbox a),
-      ("operation","Down")]⟩] ++ (children n a).map childNode) := rfl
+      ("operation","Down")]⟩] ++ (children n a).map childNode ++ (if a then syncGates else [])) := rfl
 
 theorem laneWires_exact (n : Nat) (a : Bool) (q : Nat) :
     laneWires n a q = (
@@ -514,11 +521,13 @@ theorem generatedWires_exact (n : Nat) (a : Bool) :
     generatedWires n a = (
     if n == 0 then [] else
     let b := "barrel_switcher"
-    [⟨"sync",1,"counter",1⟩, ⟨"dsync",1,"sync_out",1⟩, ⟨"sync",1,b,2⟩,
-     ⟨"counter",1,b,1⟩, ⟨b,1,"dsync",1⟩] ++
+    [⟨"counter",1,b,1⟩, ⟨b,1,"dsync",1⟩] ++
     (List.range (laneCount n)).flatMap (laneWires n a) ++
-    if a then [⟨"en",1,"counter",2⟩, ⟨"en",1,b,laneCount n+3⟩,
-      ⟨b,laneCount n+2,"dvalid",1⟩, ⟨b,laneCount n+2,"dsync",2⟩] else []) := rfl
+    if a then [⟨"sync",1,"sync_en",1⟩, ⟨"en",1,"sync_en",2⟩,
+      ⟨"sync_en",1,"counter",1⟩, ⟨"sync_en",1,b,2⟩, ⟨"en",1,"counter",2⟩, ⟨"en",1,b,laneCount n+3⟩,
+      ⟨b,laneCount n+2,"dvalid",1⟩, ⟨b,laneCount n+2,"dsync",2⟩,
+      ⟨"dsync",1,"sync_valid",1⟩, ⟨b,laneCount n+2,"sync_valid",2⟩, ⟨"sync_valid",1,"sync_out",1⟩]
+    else [⟨"sync",1,"counter",1⟩, ⟨"sync",1,b,2⟩, ⟨"dsync",1,"sync_out",1⟩]) := rfl
 
 theorem expand_exact (c : Child) :
     expand c = (

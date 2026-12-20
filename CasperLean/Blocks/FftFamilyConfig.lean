@@ -41,7 +41,7 @@ structure Parameters where
   bitgrowth : Bool := false
   maxBits : Int := 19
   hardcodeShifts : Bool := false
-  shiftSchedule : List Rat := [1, 1, 1, 1, 1]
+  shiftSchedule : List Rat := [1, 1, 1, 1, 1, 1]
   dsp48Adders : Bool := false
   deriving DecidableEq
 
@@ -315,16 +315,20 @@ instance scheduleAvailableDecidable (p : Parameters) : Decidable (ScheduleAvaila
   inferInstanceAs (Decidable (p.hardcodeShifts = false ∨
     p.fftSize.toNat ≤ p.shiftSchedule.length))
 
-/-- Root construction requirements, not a correctness assumption about any
-child. Descendant size, arithmetic and storage outcomes remain separate. -/
+def badUnscrambler (p : Parameters) : Bool :=
+  p.unscramble && decide (p.fftSize < 2 * p.nInputs ∨ p.fftSize - 2 ≤ p.nInputs)
+
+/-- Root construction requirements, including pre-draw biplex stage count and
+unscrambler geometry guards hoisted before `delete_lines` in `fft_init.m`. -/
 def FreshReady (p : Parameters) : Prop :=
   0 < p.nInputs ∧ p.nInputs < p.fftSize ∧ 0 < p.nStreams ∧
-    scalarArithmeticExact p = true ∧ ScheduleAvailable p ∧ AliasFreeInterface p ∧ validSelectors p = true
+    scalarArithmeticExact p = true ∧ ScheduleAvailable p ∧ AliasFreeInterface p ∧
+    validSelectors p = true ∧ 2 ≤ gap p ∧ badUnscrambler p = false
 
 instance freshReadyDecidable (p : Parameters) : Decidable (FreshReady p) :=
   inferInstanceAs (Decidable (0 < p.nInputs ∧ p.nInputs < p.fftSize ∧
     0 < p.nStreams ∧ scalarArithmeticExact p = true ∧ ScheduleAvailable p ∧
-    AliasFreeInterface p ∧ validSelectors p = true))
+    AliasFreeInterface p ∧ validSelectors p = true ∧ 2 ≤ gap p ∧ badUnscrambler p = false))
 
 structure Port where
   number : Nat
@@ -364,6 +368,8 @@ def requestedPlan (p : Parameters) : Plan :=
 inductive ParentError
   | useFftDirect
   | useFftBiplex
+  | biplexTooSmall
+  | unsupportedUnscrambler
   | invalidMultiplier (stage : Nat)
   deriving DecidableEq
 
@@ -386,6 +392,8 @@ def freshPlan (p : Parameters) : FreshPlan :=
   else if p.nInputs = 0 then .error .useFftBiplex
   else if p.nInputs < 0 ∨ p.fftSize < p.nInputs then
     .boundary (.integerGeometry p.fftSize p.nInputs p.nStreams)
+  else if gap p < 2 then .error .biplexTooSmall
+  else if badUnscrambler p then .error .unsupportedUnscrambler
   else if p.nStreams ≤ 0 then .boundary (.nonpositiveStreams p.nStreams)
   else if scalarArithmeticExact p then
     if validSelectors p then
@@ -470,7 +478,7 @@ theorem mask_defaults_distinguished :
     libraryDefaults.fftSize = -1 ∧ initializerDefaults.fftSize = 6 ∧
     libraryDefaults.binPtIn = -1 ∧ initializerDefaults.binPtIn = 17 ∧
     libraryDefaults.shiftSchedule = [] ∧
-    initializerDefaults.shiftSchedule = [1, 1, 1, 1, 1] := by decide
+    initializerDefaults.shiftSchedule = [1, 1, 1, 1, 1, 1] := by decide
 
 theorem mask_max_bits_forwarded (p : Parameters) :
     (maskInvocation p).maxBits = p.maxBits ∧
@@ -708,12 +716,13 @@ theorem dynamic_schedule_ignored (p : Parameters) :
 
 theorem fresh_plan_of_ready (p : Parameters) (h : FreshReady p) :
     freshPlan p = .planned (requestedPlan p) := by
-  rcases h with ⟨hp, hpf, hs, scalars, hh, ha, stable⟩
+  rcases h with ⟨hp, hpf, hs, scalars, hh, _, stable, hgap, hunscr⟩
   have hne : p.nInputs ≠ p.fftSize := by omega
   have hp0 : p.nInputs ≠ 0 := by omega
   have hg : ¬ (p.nInputs < 0 ∨ p.fftSize < p.nInputs) := by omega
+  have hgap2 : ¬ gap p < 2 := by omega
   have hs0 : ¬ p.nStreams ≤ 0 := by omega
-  simp [freshPlan, hne, hp0, hg, hs0, scalars, hh, ha, stable]
+  simp [freshPlan, hne, hp0, hg, hgap2, hunscr, hs0, scalars, hh, stable]
 
 theorem fresh_plan_ready_iff (p : Parameters) :
     freshPlan p = .planned (requestedPlan p) ↔ FreshReady p := by
@@ -731,17 +740,24 @@ theorem fresh_plan_ready_iff (p : Parameters) :
         · rename_i hg
           split at h
           · contradiction
-          · rename_i hs
+          · rename_i hgap
             split at h
-            · rename_i scalars
-              split at h
-              · rename_i valid
-                split at h
-                · contradiction
-                · exact ⟨by omega, by omega, by omega, scalars,
-                    Classical.not_not.mp (by assumption), all_labels_injective _, valid⟩
-              · contradiction
             · contradiction
+            · rename_i hunscr
+              split at h
+              · contradiction
+              · rename_i hs
+                split at h
+                · rename_i scalars
+                  split at h
+                  · rename_i valid
+                    split at h
+                    · contradiction
+                    · exact ⟨by omega, by omega, by omega, scalars,
+                        Classical.not_not.mp (by assumption), all_labels_injective _, valid,
+                        by omega, Bool.eq_false_iff.mpr hunscr⟩
+                  · contradiction
+                · contradiction
   · exact fresh_plan_of_ready p
 
 theorem fresh_plan_partition (p : Parameters) :
@@ -759,19 +775,26 @@ theorem fresh_plan_partition (p : Parameters) :
       · exact .inr (.inl ⟨_, rfl⟩)
       · rename_i hg
         split
-        · exact .inr (.inl ⟨_, rfl⟩)
-        · rename_i hs
+        · exact .inl ⟨_, rfl⟩
+        · rename_i hgap
           split
-          · rename_i scalars
+          · exact .inl ⟨_, rfl⟩
+          · rename_i hunscr
             split
-            · rename_i valid
+            · exact .inr (.inl ⟨_, rfl⟩)
+            · rename_i hs
               split
+              · rename_i scalars
+                split
+                · rename_i valid
+                  split
+                  · exact .inr (.inl ⟨_, rfl⟩)
+                  · rename_i hh
+                    exact .inr (.inr ⟨⟨by omega, by omega, by omega, scalars,
+                        Classical.not_not.mp hh, all_labels_injective _, valid,
+                        by omega, Bool.eq_false_iff.mpr hunscr⟩, rfl⟩)
+                · exact .inl ⟨_, rfl⟩
               · exact .inr (.inl ⟨_, rfl⟩)
-              · rename_i hh
-                exact .inr (.inr ⟨⟨by omega, by omega, by omega, scalars,
-                    Classical.not_not.mp hh, all_labels_injective _, valid⟩, rfl⟩)
-            · exact .inl ⟨_, rfl⟩
-          · exact .inr (.inl ⟨_, rfl⟩)
 
 theorem source_plan_contract (p : Parameters) (h : FreshReady p) :
     freshPlan p = .planned (requestedPlan p) ∧
@@ -818,13 +841,16 @@ theorem zero_stream_boundary_witness :
       .boundary (.nonpositiveStreams 0) := by rfl
 
 theorem fresh_plan_scalar_boundary (p : Parameters) (hp : 0 < p.nInputs)
-    (hf : p.nInputs < p.fftSize) (hs : 0 < p.nStreams) (outside : scalarArithmeticExact p = false) :
+    (hgap : 2 ≤ gap p) (hunscr : badUnscrambler p = false)
+    (hs : 0 < p.nStreams) (outside : scalarArithmeticExact p = false) :
     freshPlan p = .boundary .scalarArithmetic := by
+  have hpf : p.nInputs < p.fftSize := by unfold gap at hgap; omega
   have hne : p.nInputs ≠ p.fftSize := by omega
   have hp0 : p.nInputs ≠ 0 := by omega
   have hg : ¬ (p.nInputs < 0 ∨ p.fftSize < p.nInputs) := by omega
+  have hgap2 : ¬ gap p < 2 := by omega
   have hs0 : ¬ p.nStreams ≤ 0 := by omega
-  simp [freshPlan, hne, hp0, hg, hs0, outside]
+  simp [freshPlan, hne, hp0, hg, hgap2, hunscr, hs0, outside]
 
 /-- Two compatibility subtractions and a pre-cap growth addition give odd
 integer results where the source would round to an adjacent binary64 value. -/
@@ -845,18 +871,29 @@ theorem capped_scalar_intermediate_witness :
     p.inputBitWidth + p.fftSize = 9007199254740993 ∧ directWidth p = 19 ∧ finalWidth p = 19 ∧
       scalarArithmeticExact p = false := by decide +kernel
 
+theorem default_hardcode_shifts_ready :
+    FreshReady { initializerDefaults with hardcodeShifts := true } := by decide +kernel
+
 theorem short_schedule_witness :
-    freshPlan { initializerDefaults with hardcodeShifts := true } =
+    freshPlan { initializerDefaults with hardcodeShifts := true, shiftSchedule := [1, 1, 1, 1, 1] } =
       .boundary (.shortSchedule 6 5) := by rfl
 
+theorem predraw_biplex_and_unscrambler_guards :
+    freshPlan { initializerDefaults with fftSize := 3, nInputs := 2 } =
+      .error .biplexTooSmall ∧
+    freshPlan { initializerDefaults with fftSize := 4, nInputs := 2 } =
+      .error .unsupportedUnscrambler ∧
+    freshPlan { initializerDefaults with fftSize := 7, nInputs := 4 } =
+      .error .unsupportedUnscrambler := ⟨rfl, rfl, rfl⟩
+
 theorem collision_labels_separated :
-    let p := { initializerDefaults with nStreams := 12, nInputs := 4 }
+    let p := { initializerDefaults with fftSize := 8, nStreams := 12, nInputs := 4 }
     dataPortName p "in" 1 10 = "in1_10" ∧ dataPortName p "in" 11 0 = "in11_0" ∧
     dataPortName p "out" 1 10 = "out1_10" ∧ dataPortName p "out" 11 0 = "out11_0" := by
   decide +kernel
 
 theorem large_interface_planned :
-    let p := { initializerDefaults with nStreams := 12, nInputs := 4 }
+    let p := { initializerDefaults with fftSize := 8, nStreams := 12, nInputs := 4 }
     freshPlan p = .planned (requestedPlan p) :=
   fresh_plan_of_ready _ (by decide +kernel)
 
@@ -898,7 +935,7 @@ theorem selector_and_shift_distinguished :
   have hi : invalidSelector { initializerDefaults with fftSize := 4, nInputs := 1, hardcodeShifts := true, multSpec := [binary64AfterOne] } = some 0 := by decide +kernel
   have h : scalarArithmeticExact { initializerDefaults with fftSize := 4, nInputs := 1, hardcodeShifts := true, multSpec := [binary64AfterOne] } = true := by decide +kernel
   dsimp only [initializerDefaults] at hi h
-  simp [freshPlan, h, validSelectors, hi]
+  simp [freshPlan, h, validSelectors, hi, gap, badUnscrambler]
 
 theorem default_root_productive_geometry : FreshReady initializerDefaults := by decide +kernel
 

@@ -202,9 +202,7 @@ theorem finite_prefix_consistent (c : Config) (initial : Startup c) (input : Nat
   rw [finite_trace_contract c initial input m t hm, finite_trace_contract c initial input n t hn]
 
 /-! Signed numerical projections of the actual parent accumulator bus. The
-component decoder uses the tap width, before either descrambler's separate raw
-slice stride. Thus these statements do not silently repair the non-power-of-two
-stride mismatch. -/
+two descrambler masks use this same component width for all lengths. -/
 
 def componentWidth (c : Config) : Nat := c.bits + c.bits + 1 + Cmac.bitGrowth c.accLen
 
@@ -215,12 +213,12 @@ def decodeAccumulator (c : Config) (bus : TapBus c) (lane : DualPolCmac.Lane) : 
 theorem auto_component_width (c : Config) :
     Cmac.outputWidth (DualPolCmac.childConfig (AutoTap.childConfig (autoConfig c))) =
       componentWidth c :=
-  DualPolCmac.child_output_width _
+  DualPolCmac.child_output_width _ rfl
 
 theorem baseline_component_width (c : Config) (j : Nat) :
     Cmac.outputWidth (DualPolCmac.childConfig (CasperLean.BaselineTap.childConfig (baselineConfig c j))) =
       componentWidth c :=
-  DualPolCmac.child_output_width _
+  DualPolCmac.child_output_width _ rfl
 
 theorem equal_width_resize_roundtrip (m n : Nat) (h : m = n) (word : BitVec m) :
     (word.setWidth n).setWidth m = word := by
@@ -397,7 +395,7 @@ theorem baseline_chain_signed_preservation (c : Config) (hc : Legal c) (initial 
     congrFun (tap_history c hc initial input j.val (Nat.le_of_lt j.isLt)) t]
   unfold CasperLean.BaselineTap.decodeOutput
   rw [CasperLean.BaselineTap.execute_child_projection _ (baseline_legal c hc j)]
-  exact DualPolCmac.chain_slot_decoded _ _ _ t (by rw [reset_eq]; exact chain) lane
+  exact DualPolCmac.chain_slot_decoded _ rfl _ _ t (by rw [reset_eq]; exact chain) lane
 
 /-- All accumulator registers, including arbitrary startup and repeated resets,
 follow independently stated integer sum histories at every clock. -/
@@ -440,18 +438,28 @@ theorem source_accumulator_width (c : Config) :
     Source.ceilLog2, Cmac.bitGrowth, two_mul]
   rfl
 
-/-- Both selected children really use the source's floor-log slice stride,
-which is deliberately distinct from the accumulator's ceiling-log width. -/
 theorem source_descrambler_slice_widths (c : Config) :
     Source.descramblerSliceWidth (sourceParameters c) =
       CasperLean.Blocks.XengDescramble.inputWidth (generalConfig c) ∧
     Source.descramblerSliceWidth (sourceParameters c) = (fourConfig c).laneBits := by
   constructor
-  · change 2 * c.bits + c.accLen.log2 + 1 = 2 * c.bits + (c.accLen.log2 + 1)
+  · rfl
+  · change 2 * c.bits + 1 + Cmac.bitGrowth c.accLen =
+      (2 * (c.bits : Int) + (Cmac.bitGrowth c.accLen : Int) + 1).toNat
     omega
-  · change 2 * c.bits + c.accLen.log2 + 1 =
-      (2 * (c.bits : Int) + (c.accLen.log2 : Int) + 1).toNat
-    omega
+
+/-- The eight signed components have the same boundaries from either tap
+through either reader, without a power-of-two assumption. -/
+theorem tap_descrambler_widths (c : Config) (j : Nat) :
+    Cmac.outputWidth (DualPolCmac.childConfig (AutoTap.childConfig (autoConfig c))) =
+      componentWidth c ∧
+    Cmac.outputWidth (DualPolCmac.childConfig (CasperLean.BaselineTap.childConfig (baselineConfig c j))) =
+      componentWidth c ∧
+    componentWidth c = CasperLean.Blocks.XengDescramble.inputWidth (generalConfig c) ∧
+    componentWidth c = (fourConfig c).laneBits := by
+  obtain ⟨g, f⟩ := source_descrambler_slice_widths c
+  rw [Source.packing_agreement, source_accumulator_width] at g f
+  exact ⟨auto_component_width c, baseline_component_width c j, g, f⟩
 
 theorem source_window_parameter (c : Config) :
     Source.windowDelay (sourceParameters c).rawAnts (sourceParameters c).accLen

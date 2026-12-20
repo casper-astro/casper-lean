@@ -336,7 +336,7 @@ def explicitArgs (g : Generator) (n : Int) (a : Bool) : List Value :=
   [textValue (sizeName g), number n, textValue "async", textValue (checkbox a)]
 
 def defaults : Generator → List Value
-  | .square => explicitArgs .square 1 true
+  | .square => explicitArgs .square 1 true ++ [textValue "draw_version", number 1]
   | .barrel => explicitArgs .barrel 1 false ++
     [textValue "reg_retiming", textValue "on", textValue "draw_version", number 3]
   | .delay => explicitArgs .delay 9 true ++
@@ -346,7 +346,8 @@ def serialized (g : Generator) (args : List Value) : List Value :=
   textValue "defaults" :: rowCell (defaults g) :: args
 
 theorem defaults_contract :
-    defaults .square = [textValue "n_inputs", number 1, textValue "async", textValue "on"] ∧
+    defaults .square = [textValue "n_inputs", number 1, textValue "async", textValue "on",
+      textValue "draw_version", number 1] ∧
     defaults .barrel = [textValue "n_inputs", number 1, textValue "async", textValue "off",
       textValue "reg_retiming", textValue "on", textValue "draw_version", number 3] ∧
     defaults .delay = [textValue "DelayLen", number 9, textValue "async", textValue "on",

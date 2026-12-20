@@ -70,7 +70,7 @@ theorem prefix_consistency (c : Config) (x y : Nat → Sample) (u v : Nat → Bo
 /-- Public valid is determined by input-edge clocks, not data payload equality. -/
 theorem public_valid_contract (c : Config) (input : Nat → Sample) (newAcc : Nat → Bool) (t : Nat) :
     (output c input newAcc t).valid = true ↔
-      t < c.length ∨ ∃ s, s < t ∧ risingEdge newAcc s = true ∧ t ≤ s + c.length := by
+      ∃ s, s < t ∧ risingEdge newAcc s = true ∧ t ≤ s + c.length := by
   change valid c.length (run c input newAcc t).control = true ↔ _
   rw [control_projection]
   exact valid_iff_recent_edge _ _ _
@@ -94,13 +94,20 @@ theorem productive_witness (c : Config) (t : Nat) :
     (output c (unitInput c) alternatingInput (t + c.length)).valid = true ∧
       (output c (unitInput c) alternatingInput (t + c.length)).dout = 1 ∧
       contributors c alternatingInput (t + c.length) = [t] := by
-  have hv := alternating_valid_all c t
-  have hvs : validSpec c.length alternatingInput t = true := by
-    simpa only [control_valid_refinement] using hv
-  refine ⟨?_, ?_, clear_cuts_history c alternatingInput t hvs⟩
-  · simpa only [output, control_projection] using alternating_valid_all c (t + c.length)
-  · rw [feedback_equation, hvs]
-    simp [scaledInput, unitInput]
+  have hv := alternating_valid c (t + c.length) (by have := length_positive c; omega)
+  refine ⟨by simpa only [output, control_projection] using hv, ?_, ?_⟩
+  · rw [feedback_equation]
+    by_cases ht : t = 0
+    · subst t
+      rw [dout_startup c _ _ 0 (length_positive c)]
+      simp [scaledInput, unitInput]
+    · rw [← control_valid_refinement, alternating_valid c t (by omega)]
+      simp [scaledInput, unitInput]
+  · rw [contributors_delayed]
+    by_cases ht : t = 0
+    · subst t
+      simp [contributors_startup c _ 0 (length_positive c)]
+    · simp [← control_valid_refinement, alternating_valid c t (by omega)]
 
 /-- Startup zeros and a nonzero first injection distinguish the exact delay
 from both shorter and longer plausible feedback models. -/
@@ -109,24 +116,20 @@ theorem exact_latency_witness (c : Config) :
       (output c (unitInput c) (fun _ => false) c.length).dout = 1 := by
   refine ⟨dout_startup c _ _, ?_⟩
   have h := feedback_equation c (unitInput c) (fun _ => false) 0
-  have hv : validSpec c.length (fun _ => false) 0 = true := by
-    simp [validSpec, age, lastStart, length_positive c]
-  simpa [hv, unitInput, scaledInput] using h
+  rw [dout_startup c _ _ 0 (length_positive c)] at h
+  simpa [unitInput, scaledInput] using h
 
-/-- This is the original source behavior, not a repaired interpretation of
-valid as 'a completed integration since an observed new_acc'. -/
-theorem cold_valid_counterexample (c : Config) :
-    (output c (unitInput c) (fun _ => false) 0).valid = true ∧
-      (output c (unitInput c) (fun _ => false) 0).dout = 0 ∧
-      contributors c (fun _ => false) 0 = [] := by
-  refine ⟨?_, dout_startup c _ _ 0 (length_positive c), contributors_startup c _ 0 (length_positive c)⟩
-  simpa only [output, control_projection] using startup_valid c.length (length_positive c) (fun _ => false)
+theorem cold_start_quiet (c : Config) (input : Nat → Sample) (u : Nat → Bool) (t : Nat)
+    (quiet : ∀ s < t, u s = false) :
+    (output c input u t).valid = false ∧ (physicalOutput c input u t).valid = false := by
+  rw [physical_output_refinement]
+  simp only [output, control_projection, control_cold_start_quiet c.length u t quiet, and_self]
 
 /-- CASPER-354. Direct public and physical observations for arbitrary histories,
 including overlap. The comparator is observed before the edge updates count. -/
 theorem embedded_pulse_timing (c : Config) (x : Nat → Sample) (u : Nat → Bool) (t : Nat) :
     ((physicalOutput c x u t).valid = true ↔
-      t < c.length ∨ ∃ s, s < t ∧ u s = true ∧ (s = 0 ∨ u (s - 1) = false) ∧
+      ∃ s, s < t ∧ u s = true ∧ (s = 0 ∨ u (s - 1) = false) ∧
         t ≤ s + c.length) ∧
     (output c x u t).valid = (physicalOutput c x u t).valid ∧
     wordValid c.length (wordControlRun c.length u t) = (physicalOutput c x u t).valid := by

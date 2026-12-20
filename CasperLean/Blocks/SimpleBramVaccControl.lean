@@ -5,7 +5,7 @@ import Init.Data.BitVec.Lemmas
 Cycle-exact pulse_ext/posedge composition for the embedded simple_bram_vacc
 child. Outputs are observed before updating state. The independent public
 specification records only input rising-edge clock identities, not counter
-states, and includes the source's initial high-valid window.
+states, and excludes clock zero and all untriggered prefixes.
 -/
 
 namespace Casper.SimpleBramVacc
@@ -13,19 +13,22 @@ namespace Casper.SimpleBramVacc
 structure Control where
   count : Nat
   previous : Bool
+  armed : Bool
   deriving DecidableEq, Repr
 
-/-- Source comparator is `count != L`, not a test of the current input. -/
-def valid (L : Nat) (q : Control) : Bool := decide (q.count ≠ L)
+def initialControl : Control := ⟨0, false, false⟩
 
-/-- Reset has priority over enable. The comparator drives the enable pin, so
-the counter holds at L. There is no external enable or reset input. -/
+/-- Gate drives both the output and Counter3.en. -/
+def valid (L : Nat) (q : Control) : Bool := q.armed && decide (q.count ≠ L)
+
+/-- The rising edge resets Counter3 and drives both D and EN of Armed. -/
 def controlStep (L : Nat) (q : Control) (newAcc : Bool) : Control :=
-  ⟨if newAcc && !q.previous then 0
-    else if q.count = L then q.count else q.count + 1, newAcc⟩
+  let edge := newAcc && !q.previous
+  ⟨if edge then 0 else if valid L q then q.count + 1 else q.count,
+    newAcc, if edge then true else q.armed⟩
 
 def controlRun (L : Nat) (newAcc : Nat → Bool) : Nat → Control
-  | 0 => ⟨0, false⟩
+  | 0 => initialControl
   | t + 1 => controlStep L (controlRun L newAcc t) (newAcc t)
 
 /-- The one-cycle input history used by an input-only specification. -/
@@ -37,25 +40,35 @@ def risingEdge (newAcc : Nat → Bool) (t : Nat) : Bool :=
   newAcc t && !previousInput newAcc t
 
 /-- The newest window-start clock strictly after an input rising edge already
-observed by time t. Clock zero is the initialized window's start marker. -/
+observed by time t. Zero records the absence of an edge. -/
 def lastStart (newAcc : Nat → Bool) : Nat → Nat
   | 0 => 0
   | t + 1 => if risingEdge newAcc t then t + 1 else lastStart newAcc t
 
-def age (newAcc : Nat → Bool) (t : Nat) : Nat := t - lastStart newAcc t
+/-- Before arming the clock enable is low, so no elapsed cycles accrue. -/
+def age (newAcc : Nat → Bool) (t : Nat) : Nat :=
+  if lastStart newAcc t = 0 then 0 else t - lastStart newAcc t
 
 def validSpec (L : Nat) (newAcc : Nat → Bool) (t : Nat) : Bool :=
-  decide (age newAcc t < L)
+  decide (0 < lastStart newAcc t ∧ t - lastStart newAcc t < L)
 
 theorem control_previous (L : Nat) (newAcc : Nat → Bool) (t : Nat) :
     (controlRun L newAcc t).previous = previousInput newAcc t := by
   cases t <;> rfl
 
+theorem control_armed (L : Nat) (newAcc : Nat → Bool) (t : Nat) :
+    (controlRun L newAcc t).armed = decide (0 < lastStart newAcc t) := by
+  induction t with
+  | zero => rfl
+  | succ t ih =>
+    simp only [controlRun, controlStep, control_previous, ih, lastStart, risingEdge]
+    by_cases h : (newAcc t && !previousInput newAcc t) = true <;> simp only [h, ↓reduceIte] <;> simp
+
 theorem control_count_succ (L : Nat) (newAcc : Nat → Bool) (t : Nat) :
     (controlRun L newAcc (t + 1)).count =
       if risingEdge newAcc t then 0
-      else if (controlRun L newAcc t).count = L then (controlRun L newAcc t).count
-      else (controlRun L newAcc t).count + 1 := by
+      else if valid L (controlRun L newAcc t) then (controlRun L newAcc t).count + 1
+      else (controlRun L newAcc t).count := by
   simp only [controlRun, controlStep, control_previous, risingEdge]
   rfl
 
@@ -66,31 +79,20 @@ theorem lastStart_le (newAcc : Nat → Bool) (t : Nat) : lastStart newAcc t ≤ 
     simp only [lastStart]
     split <;> omega
 
-theorem age_succ (newAcc : Nat → Bool) (t : Nat) :
-    age newAcc (t + 1) =
-      if risingEdge newAcc t then 0 else age newAcc t + 1 := by
-  have h := lastStart_le newAcc t
-  cases hr : risingEdge newAcc t <;> simp [age, lastStart, hr] <;> omega
-
-/-- Full arbitrary-history counter refinement to elapsed time after the most
-recent input edge. Neither side assumes the desired valid output. -/
 theorem control_count_refinement (L : Nat) (newAcc : Nat → Bool) (t : Nat) :
     (controlRun L newAcc t).count = min L (age newAcc t) := by
   induction t with
-  | zero => simp [controlRun, age, lastStart]
+  | zero => simp [controlRun, initialControl, age, lastStart]
   | succ t ih =>
-    rw [control_count_succ, age_succ, ih]
+    have := lastStart_le newAcc t
+    rw [control_count_succ, valid, control_armed, ih]
     cases hr : risingEdge newAcc t
-    · simp only [Bool.false_eq_true, ↓reduceIte]
-      by_cases ha : age newAcc t < L
-      · have hm : min L (age newAcc t) = age newAcc t := by omega
-        have hm' : min L (age newAcc t + 1) = age newAcc t + 1 := by omega
-        rw [hm, hm']
-        simp [show age newAcc t ≠ L by omega]
-      · have hm : min L (age newAcc t) = L := by omega
-        have hm' : min L (age newAcc t + 1) = L := by omega
-        simp [hm, hm']
-    · simp
+    · by_cases h : lastStart newAcc t = 0
+      · simp [age, lastStart, hr, h]
+      · have hp : 0 < lastStart newAcc t := by omega
+        simp [age, lastStart, hr, h, hp]
+        split <;> omega
+    · simp [age, lastStart, hr]
 
 theorem control_count_bound (L : Nat) (newAcc : Nat → Bool) (t : Nat) :
     (controlRun L newAcc t).count ≤ L := by
@@ -99,39 +101,45 @@ theorem control_count_bound (L : Nat) (newAcc : Nat → Bool) (t : Nat) :
 
 theorem control_valid_refinement (L : Nat) (newAcc : Nat → Bool) (t : Nat) :
     valid L (controlRun L newAcc t) = validSpec L newAcc t := by
-  have h : (min L (age newAcc t) ≠ L) = (age newAcc t < L) := by
-    apply propext
-    omega
-  simp only [valid, control_count_refinement, validSpec, h]
+  rw [valid, control_armed, control_count_refinement]
+  by_cases h : lastStart newAcc t = 0
+  · simp [h, validSpec]
+  · have hp : 0 < lastStart newAcc t := by omega
+    have hm : (min L (t - lastStart newAcc t) ≠ L) ↔ t - lastStart newAcc t < L := by omega
+    simp [validSpec, age, h, hp, hm]
 
 /-- Principal state-and-output control result, quantified over every finite
 prefix of every Boolean new_acc history and every vector length. -/
 theorem control_refinement (L : Nat) (newAcc : Nat → Bool) (t : Nat) :
     (controlRun L newAcc t).previous = previousInput newAcc t ∧
+    (controlRun L newAcc t).armed = decide (0 < lastStart newAcc t) ∧
     (controlRun L newAcc t).count = min L (age newAcc t) ∧
     (controlRun L newAcc t).count ≤ L ∧
     valid L (controlRun L newAcc t) = validSpec L newAcc t :=
-  ⟨control_previous L newAcc t, control_count_refinement L newAcc t,
+  ⟨control_previous L newAcc t, control_armed L newAcc t, control_count_refinement L newAcc t,
     control_count_bound L newAcc t, control_valid_refinement L newAcc t⟩
 
 /-- Explicit finite-width representation of the source unsigned counter. -/
 structure WordControl (L : Nat) where
   count : BitVec (counterWidth L)
   previous : Bool
+  armed : Bool
   deriving DecidableEq, Repr
 
 def encodeControl (L : Nat) (q : Control) : WordControl L :=
-  ⟨BitVec.ofNat (counterWidth L) q.count, q.previous⟩
+  ⟨BitVec.ofNat (counterWidth L) q.count, q.previous, q.armed⟩
+
+def wordValid (L : Nat) (q : WordControl L) : Bool :=
+  q.armed && decide (q.count.toNat ≠ L)
 
 def wordControlStep (L : Nat) (q : WordControl L) (newAcc : Bool) : WordControl L :=
-  ⟨if newAcc && !q.previous then 0
-    else if q.count.toNat = L then q.count else q.count + 1, newAcc⟩
+  let edge := newAcc && !q.previous
+  ⟨if edge then 0 else if wordValid L q then q.count + 1 else q.count,
+    newAcc, if edge then true else q.armed⟩
 
 def wordControlRun (L : Nat) (newAcc : Nat → Bool) : Nat → WordControl L
-  | 0 => ⟨0, false⟩
+  | 0 => ⟨0, false, false⟩
   | t + 1 => wordControlStep L (wordControlRun L newAcc t) (newAcc t)
-
-def wordValid (L : Nat) (q : WordControl L) : Bool := decide (q.count.toNat ≠ L)
 
 theorem encoded_count_exact (L : Nat) (q : Control) (hq : q.count ≤ L) :
     (encodeControl L q).count.toNat = q.count := by
@@ -144,12 +152,13 @@ natural-number transition on its proved invariant; overflow is not assumed. -/
 theorem encoded_control_step (L : Nat) (q : Control) (x : Bool)
     (hq : q.count ≤ L) :
     wordControlStep L (encodeControl L q) x = encodeControl L (controlStep L q x) := by
-  have hn : (BitVec.ofNat (counterWidth L) q.count).toNat = q.count :=
-    encoded_count_exact L q hq
-  have hm : L % 2 ^ counterWidth L = L := Nat.mod_eq_of_lt (log2_upper_capacity L)
-  cases hr : x && !q.previous <;>
-    by_cases he : q.count = L <;>
-    simp [wordControlStep, encodeControl, controlStep, hn, hm, hr, he, BitVec.ofNat_add]
+  have hv : wordValid L (encodeControl L q) = valid L q := by
+    unfold wordValid
+    rw [encoded_count_exact L q hq]
+    rfl
+  simp only [wordControlStep, controlStep, hv]
+  cases hr : x && !q.previous <;> cases he : valid L q <;>
+    simp [encodeControl, hr, BitVec.ofNat_add]
 
 /-- The finite counter implementation-to-model bridge for all histories and
 unbounded execution prefixes. -/
@@ -164,7 +173,7 @@ theorem word_control_refinement (L : Nat) (newAcc : Nat → Bool) (t : Nat) :
 theorem word_valid_refinement (L : Nat) (newAcc : Nat → Bool) (t : Nat) :
     wordValid L (wordControlRun L newAcc t) = validSpec L newAcc t := by
   rw [word_control_refinement]
-  change decide ((encodeControl L (controlRun L newAcc t)).count.toNat ≠ L) = _
+  unfold wordValid
   rw [encoded_count_exact L _ (control_count_bound L newAcc t)]
   exact control_valid_refinement L newAcc t
 
@@ -201,27 +210,19 @@ theorem edge_le_lastStart (newAcc : Nat → Bool) (t s : Nat)
       omega
 
 /-- Equivalent public contract phrased entirely as a bounded recent-edge
-condition on input clocks, including the initialized startup window. -/
+condition on input clocks. -/
 theorem valid_iff_recent_edge (L : Nat) (newAcc : Nat → Bool) (t : Nat) :
     valid L (controlRun L newAcc t) = true ↔
-      t < L ∨ ∃ s, s < t ∧ risingEdge newAcc s = true ∧ t ≤ s + L := by
-  rw [control_valid_refinement]
-  simp only [validSpec, decide_eq_true_eq]
+      ∃ s, s < t ∧ risingEdge newAcc s = true ∧ t ≤ s + L := by
+  rw [control_valid_refinement, validSpec, decide_eq_true_eq]
   constructor
   · intro h
     rcases lastStart_origin newAcc t with hz | ⟨s, hs, he, ho⟩
-    · left
-      simpa [age, hz] using h
-    · right
-      refine ⟨s, hs, he, ?_⟩
-      simp only [age, ho] at h
-      omega
-  · rintro (h | ⟨s, hs, he, hwindow⟩)
-    · unfold age
-      omega
-    · have hm := edge_le_lastStart newAcc t s hs he
-      unfold age
-      omega
+    · omega
+    · exact ⟨s, hs, he, by omega⟩
+  · rintro ⟨s, hs, he, hwindow⟩
+    have := edge_le_lastStart newAcc t s hs he
+    omega
 
 /-- A rising edge resets next state even if counting was disabled. This is
 the actual reset-before-enable priority at simultaneous control events. -/
@@ -242,7 +243,7 @@ theorem edge_window (L : Nat) (newAcc : Nat → Bool) (s j : Nat)
     (he : risingEdge newAcc s = true) (hj : j < L) :
     valid L (controlRun L newAcc (s + 1 + j)) = true := by
   apply (valid_iff_recent_edge _ _ _).mpr
-  exact Or.inr ⟨s, by omega, he, by omega⟩
+  exact ⟨s, by omega, he, by omega⟩
 
 theorem lastStart_after_edge (newAcc : Nat → Bool) (s j : Nat)
     (he : risingEdge newAcc s = true)
@@ -268,7 +269,7 @@ theorem exact_edge_window (L : Nat) (newAcc : Nat → Bool) (s j : Nat)
     (quiet : ∀ k, s < k → k ≤ s + j → risingEdge newAcc k = false) :
     valid L (controlRun L newAcc (s + 1 + j)) = decide (j < L) := by
   rw [control_valid_refinement]
-  simp [validSpec, age, lastStart_after_edge newAcc s j he quiet]
+  simp [validSpec, lastStart_after_edge newAcc s j he quiet]
 
 /-- Agreement on a finite input prefix suffices for state agreement at its
 boundary. Infinite histories therefore give compatible arbitrary finite
@@ -291,19 +292,13 @@ theorem no_edges_lastStart (newAcc : Nat → Bool)
   | zero => rfl
   | succ t ih => simp [lastStart, h, ih]
 
-/-- The source asserts valid before any trigger, for exactly its first L
-clocks. It does not assert that those outputs are completed integrations. -/
-theorem no_trigger_valid (L t : Nat) :
-    valid L (controlRun L (fun _ => false) t) = decide (t < L) := by
-  have hz : lastStart (fun _ => false) t = 0 := by
-    apply no_edges_lastStart
-    intro s
-    simp [risingEdge]
-  simp [control_valid_refinement, validSpec, age, hz]
-
-theorem startup_valid (L : Nat) (hL : 0 < L) (newAcc : Nat → Bool) :
-    valid L (controlRun L newAcc 0) = true := by
-  simp [valid, controlRun, show 0 ≠ L by omega]
+theorem control_cold_start_quiet (L : Nat) (u : Nat → Bool) (t : Nat)
+    (quiet : ∀ s < t, u s = false) :
+    valid L (controlRun L u t) = false := by
+  apply Bool.eq_false_iff.mpr
+  intro hv
+  obtain ⟨s, hs, he, _⟩ := (valid_iff_recent_edge L u t).mp hv
+  simp [risingEdge, quiet s hs] at he
 
 theorem held_high_lastStart (t : Nat) : lastStart (fun _ => true) (t + 1) = 1 := by
   induction t with
@@ -314,7 +309,7 @@ theorem held_high_lastStart (t : Nat) : lastStart (fun _ => true) (t + 1) = 1 :=
 which distinguishes the implementation from a level-triggered extender. -/
 theorem held_high_valid (L t : Nat) :
     valid L (controlRun L (fun _ => true) (t + 1)) = decide (t < L) := by
-  simp [control_valid_refinement, validSpec, age, held_high_lastStart]
+  simp [control_valid_refinement, validSpec, held_high_lastStart]
 
 /-- An explicit input-side fairness condition suffices for infinitely many
 public valid clocks; the premise says nothing about any implementation output. -/
@@ -339,16 +334,11 @@ theorem alternating_rising_edge (k : Nat) :
     have h0 : ((2 * k + 1) + 1) % 2 = 0 := by omega
     simp [h0]
 
-/-- The explicit alternating input supplies a reset at least every two clocks.
-Every supported family has L >= 6, so its valid output stays high forever. -/
-theorem alternating_valid_all (c : Config) (t : Nat) :
+theorem alternating_valid (c : Config) (t : Nat) (ht : 0 < t) :
     valid c.length (controlRun c.length alternatingInput t) = true := by
-  cases t with
-  | zero => exact startup_valid c.length (length_positive c) alternatingInput
-  | succ t =>
-    apply (valid_iff_recent_edge _ _ _).mpr
-    have hL := length_ge_six c
-    exact Or.inr ⟨2 * (t / 2), by omega, alternating_rising_edge _, by omega⟩
+  apply (valid_iff_recent_edge _ _ _).mpr
+  have := length_ge_six c
+  exact ⟨2 * ((t - 1) / 2), by omega, alternating_rising_edge _, by omega⟩
 
 /-- Productive operation exists uniformly for every legal ring size, width,
 binary point and signedness; no impossible control assumption is used. -/
@@ -381,8 +371,8 @@ theorem held_interval_timing (L s j : Nat) (u : Nat → Bool)
   rw [word_valid_refinement, ← control_valid_refinement]
   exact ⟨hv, hv⟩
 
-theorem startup_without_trigger_counterexample :
-    valid 5 (controlRun 5 (fun _ => false) 0) = true ∧
-      valid 5 (controlRun 5 (fun _ => false) 5) = false := by decide
+theorem delayed_pulse_witness :
+    (List.range 10).map (fun t => valid 4 (controlRun 4 (fun j => decide (j = 2)) t)) =
+      [false, false, false, true, true, true, true, false, false, false] := by decide
 
 end Casper.SimpleBramVacc

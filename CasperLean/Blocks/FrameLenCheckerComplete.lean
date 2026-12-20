@@ -58,7 +58,7 @@ mask length. Arbitrary fuel is harmless: Netlist.sem uses the optimized runner. 
 theorem integer_complete (n : Int) (hn : 0 < n) (fuel T : Nat) (input : Nat → Input) :
     Netlist.sem fuel (frameLenChecker n) (inputs input T) T =
       #[stream T (fun t => some (bit (terminal (input t) &&
-        decide (openWords input t % 2^width n.toNat ≠ n.toNat-1))))] := by
+        decide (openWords input t ≠ n.toNat-1))))] := by
   rw [frameLenChecker_positive n hn]
   simp only [Netlist.sem, complete_contract]
   have hn' : 0 < n.toNat := by omega
@@ -80,24 +80,23 @@ theorem resolution_complete (n : Int) (fuel T : Nat) (ins : Array (Array (Option
 @[simp] theorem bit_eq_iff (a b : Bool) : bit a = bit b ↔ a = b := by
   cases a <;> cases b <;> decide
 
-/-- The terminal word counts towards frame length. Every alias class is
-included: the circuit compares a finite-width counter, not an unbounded length. -/
+/-- The terminal word counts towards frame length. -/
 theorem accepted_frame (n : Nat) (hn : 0 < n) (input : Nat → Input)
     (T t : Nat) (ht : t ≤ T) (last : terminal (input t) = true) :
     (((drawing (width n) ((n : Int)-1)).run (inputs input T) T)[0]?.bind (·[t]?)).getD none =
-      some (bit false) ↔ (openWords input t + 1) % 2^width n = n := by
+      some (bit false) ↔ openWords input t + 1 = n := by
   rw [boolean_sample _ _ input T t ht]
   simp only [Option.some.injEq, bit_eq_iff]
   exact completed_frame n hn input t last
 
 theorem bounded_exact (n : Nat) (hn : 0 < n) (input : Nat → Input)
     (T t : Nat) (ht : t ≤ T) (last : terminal (input t) = true)
-    (bound : openWords input t + 1 ≤ 2^width n) :
+    (_bound : openWords input t + 1 ≤ 2^width n) :
     (((drawing (width n) ((n : Int)-1)).run (inputs input T) T)[0]?.bind (·[t]?)).getD none =
       some (bit false) ↔ openWords input t + 1 = n := by
   rw [boolean_sample _ _ input T t ht]
   simp only [Option.some.injEq, bit_eq_iff]
-  exact completed_bounded n hn input t last bound
+  exact completed_frame n hn input t last
 
 /-- A valid EOF, bad_frame, or both resets the following state, after the
 current pre-edge state has supplied the current output comparison. -/
@@ -172,7 +171,7 @@ theorem wrong_length_witness (n : Nat) (hn : 0 < n) :
       (·[n]?)).getD none = some (bit true) := by
   rw [boolean_sample _ _ _ _ _ le_rfl]
   simp [errorSpec, witness_terminal, witness_openWords n n le_rfl, limit_length n hn,
-    Nat.mod_eq_of_lt (length_lt_modulus n), show n ≠ n-1 by omega]
+    show n ≠ n-1 by omega]
 
 /-- Arbitrarily many consecutive legal frames remain productive. No draining
 or reinitialization step is inserted between periods. -/
@@ -188,13 +187,12 @@ theorem periodic_run_witness (n : Nat) (hn : 0 < n) (k : Nat) :
   exact ⟨last, by rw [boolean_sample _ _ _ _ _ (by omega), accepted],
     terminal_reset _ _ _ _ _ le_rfl last⟩
 
-/-- All overlength alias classes survive in actual execution. -/
-theorem wraparound_alias (n k : Nat) (hn : 0 < n) (input : Nat → Input)
-    (T t : Nat) (ht : t ≤ T)
-    (count : openWords input t = n-1 + k*2^width n) (last : terminal (input t) = true) :
+theorem error_iff_wrong_length (n : Nat) (hn : 0 < n) (input : Nat → Input)
+    (T t : Nat) (ht : t ≤ T) (last : terminal (input t) = true) :
     (((drawing (width n) ((n : Int)-1)).run (inputs input T) T)[0]?.bind (·[t]?)).getD none =
-      some (bit false) := by
-  rw [boolean_sample _ _ input T t ht, overlength_alias n k hn input t count last]
+      some (bit true) ↔ openWords input t + 1 ≠ n := by
+  rw [boolean_sample _ _ input T t ht, ne_eq, ← completed_frame n hn input t last]
+  simp
 
 /-- Exact contributing event identities are clock numbers, independent of
 payload equality (the public interface has no payload port). -/
@@ -216,7 +214,7 @@ theorem event_identity (w : Nat) (threshold : Int) (input : Nat → Input) (T : 
 
 theorem event_membership (w : Nat) (threshold : Int) (input : Nat → Input) (T t : Nat) :
     t ∈ errorEvents w threshold input T ↔ t ≤ T ∧
-      terminal (input t) = true ∧ openWords input t % 2^w ≠ limit w threshold := by
+      terminal (input t) = true ∧ openWords input t ≠ limit w threshold := by
   rw [event_identity]
   simp [specifiedErrors, errorSpec, Nat.lt_succ_iff]
 
@@ -285,12 +283,12 @@ theorem output_metadata (w : Nat) (threshold : Int) (input : Nat → Input)
     bit_metadata _⟩
 
 /-- Distinguishing boundary witnesses: default resolution, one-word startup,
-simultaneous invalid markers, and the retained twelve-versus-four alias. -/
+simultaneous invalid markers, and rejection of twelve versus four. -/
 theorem boundary_witnesses :
     width 644 = 11 ∧ width 4 = 3 ∧ width 1 = 1 ∧
     errorSpec (width 1) 0 (fun _ => ⟨true,true,true⟩) 0 = false ∧
     errorSpec (width 4) 3 (fun _ => ⟨false,true,true⟩) 0 = false ∧
-    errorSpec (width 4) 3 (witnessInput 11) 11 = false ∧
+    errorSpec (width 4) 3 (witnessInput 11) 11 = true ∧
     errorSpec (width 4) 3 (witnessInput 10) 10 = true := by
   decide +kernel
 

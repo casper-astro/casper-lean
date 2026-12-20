@@ -112,22 +112,17 @@ theorem invalid_output_need_not_hold :
 def resetOnDisabled : CircuitInput (Option (Nat × Nat)) :=
   tagged (fun t => decide (t ≠ 1)) (fun t => decide (t = 1))
 
-/-- Reset while disabled changes the represented counter phase before the next
-accepted event. The result distinguishes reset-first from enable-first logic. -/
-theorem reset_while_disabled_changes_routing :
+theorem reset_while_disabled_preserves_routing :
     counterRun 2 resetOnDisabled.enable resetOnDisabled.sync 1 = 1 ∧
-    counterRun 2 resetOnDisabled.enable resetOnDisabled.sync 2 = 0 ∧
+    counterRun 2 resetOnDisabled.enable resetOnDisabled.sync 2 = 1 ∧
     (runAt 1 true none resetOnDisabled 3).valid = some true ∧
-    observed 1 true resetOnDisabled 3 = [some (0, 0), some (0, 1)] ∧
-    observed 1 true resetOnDisabled 4 = [some (2, 0), some (3, 0)] := by
+    observed 1 true resetOnDisabled 3 = observed 1 true { resetOnDisabled with sync := fun _ => false } 3 ∧
+    observed 1 true resetOnDisabled 4 = observed 1 true { resetOnDisabled with sync := fun _ => false } 4 := by
   decide
 
-/-- A sync pulse on a disabled input tick is still seen by the counter, but its
-barrel-delayed pulse is not admitted by the enabled sync delay. This witness
-records actual loss of that *sync pulse*, not loss of accepted payload events. -/
 theorem disabled_sync_pulse_not_forwarded :
     resetOnDisabled.sync 1 = true ∧ resetOnDisabled.enable 1 = false ∧
-    (barrelTrace 1 true none resetOnDisabled 2).sync = true ∧
+    (barrelTrace 1 true none resetOnDisabled 2).sync = false ∧
     (barrelTrace 1 true none resetOnDisabled 2).enable = false ∧
     ((List.range 10).map (fun t => (runAt 1 true none resetOnDisabled t).sync)) =
       [false, false, false, false, false, false, false, false, false, false] := by

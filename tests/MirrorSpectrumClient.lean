@@ -27,7 +27,13 @@ namespace CasperLean.MirrorSpectrumFull.PublicClient
 #check CasperLean.MirrorSpectrumFull.conj_correct
 #check CasperLean.MirrorSpectrumFull.conj_coherent
 #check CasperLean.MirrorSpectrumFull.scalar_fixed_exact
+#check CasperLean.MirrorSpectrumFull.scalar_fixed_minimum
 #check CasperLean.MirrorSpectrumFull.scalar_fixed_residual
+-- The high Fix_4_3 lane encodes 0 - 1j. Its conjugate reaches 0 + 7/8 j.
+example : conjExec 16 arithmeticWitness 0x0800 = .ok 0x0700 := by decide
+
+#check CasperLean.MirrorSpectrumFull.minimum_saturate_witness
+#check CasperLean.MirrorSpectrumFull.run_minimum_imaginary_saturate
 #check CasperLean.MirrorSpectrumFull.scalar_floating_payload
 #check CasperLean.MirrorSpectrumFull.scalar_floating_sign
 #check CasperLean.MirrorSpectrumFull.public_metadata

@@ -85,6 +85,7 @@ def controlRelevant (r : SnapshotFamily.Register) : Prop :=
     .offsetWe1, .offsetWe2, .offsetWe3, .offsetWe4, .offsetWe5,
     .offsetStop1, .offsetStop2, .offsetStop3, .offsetStop4, .offsetStop5,
     .offsetInit1, .offsetInit2, .offsetInit3, .offsetInit4, .offsetInit5,
+    .offsetCirc1, .offsetCirc2, .offsetCirc3, .offsetCirc4, .offsetCirc5,
     .stopWe1, .stopWe2, .stopGo1, .stopGo2, .stopInit1, .stopInit2]
 
 def ControlRelated (a b : SnapshotFamily.Bank) : Prop :=
@@ -148,6 +149,11 @@ theorem control_next_congr (c : SnapshotFamily.CircuitConfig) (t s : Nat)
   have h_offsetInit3 := hb .offsetInit3 (by simp [controlRelevant])
   have h_offsetInit4 := hb .offsetInit4 (by simp [controlRelevant])
   have h_offsetInit5 := hb .offsetInit5 (by simp [controlRelevant])
+  have h_offsetCirc1 := hb .offsetCirc1 (by simp [controlRelevant])
+  have h_offsetCirc2 := hb .offsetCirc2 (by simp [controlRelevant])
+  have h_offsetCirc3 := hb .offsetCirc3 (by simp [controlRelevant])
+  have h_offsetCirc4 := hb .offsetCirc4 (by simp [controlRelevant])
+  have h_offsetCirc5 := hb .offsetCirc5 (by simp [controlRelevant])
   have h_stopWe1 := hb .stopWe1 (by simp [controlRelevant])
   have h_stopWe2 := hb .stopWe2 (by simp [controlRelevant])
   have h_stopGo1 := hb .stopGo1 (by simp [controlRelevant])
@@ -203,12 +209,12 @@ theorem control_next_congr (c : SnapshotFamily.CircuitConfig) (t s : Nat)
   all_goals
     simp [SnapshotFamily.equationNext, SnapshotFamily.sourceWrite,
       SnapshotFamily.sourceTrigger, SnapshotFamily.sourceInit,
-      SnapshotFamily.sourceArm, SnapshotFamily.sourceCirc,
+      SnapshotFamily.sourceArm, SnapshotFamily.sourceCirc, SnapshotFamily.sourceStopCirc,
       SnapshotFamily.controlBit, SnapshotFamily.sourceRequest,
       SnapshotFamily.sourceWrap, hw, hg, hs, ha, hc, hp, hoff,
       hb_write, hb_go, hb_stop, hb_init, ho_write, ho_go, ho_stop, ho_init,
       hd_write, hd_go, hd_stop, hd_init,
-      h_armD1, h_armD2, h_triggerMode, h_validMode, h_armed, h_go, h_offsetCount, h_offsetCountD1, h_offsetParamD1, h_offsetEnable, h_offsetCompare, h_offsetGo, h_stopModeD1, h_stopMode, h_stopSeen, h_stopCont, h_count, h_active, h_writeGate, h_initD1, h_initD2, h_contD1, h_wrapPrev, h_storageWrite, h_dramPhase, h_dramPulse, h_dramPulseD1, h_dramWe, h_offsetWe1, h_offsetWe2, h_offsetWe3, h_offsetWe4, h_offsetWe5, h_offsetStop1, h_offsetStop2, h_offsetStop3, h_offsetStop4, h_offsetStop5, h_offsetInit1, h_offsetInit2, h_offsetInit3, h_offsetInit4, h_offsetInit5, h_stopWe1, h_stopWe2, h_stopGo1, h_stopGo2, h_stopInit1, h_stopInit2]
+      h_armD1, h_armD2, h_triggerMode, h_validMode, h_armed, h_go, h_offsetCount, h_offsetCountD1, h_offsetParamD1, h_offsetEnable, h_offsetCompare, h_offsetGo, h_stopModeD1, h_stopMode, h_stopSeen, h_stopCont, h_count, h_active, h_writeGate, h_initD1, h_initD2, h_contD1, h_wrapPrev, h_storageWrite, h_dramPhase, h_dramPulse, h_dramPulseD1, h_dramWe, h_offsetWe1, h_offsetWe2, h_offsetWe3, h_offsetWe4, h_offsetWe5, h_offsetStop1, h_offsetStop2, h_offsetStop3, h_offsetStop4, h_offsetStop5, h_offsetInit1, h_offsetInit2, h_offsetInit3, h_offsetInit4, h_offsetInit5, h_offsetCirc1, h_offsetCirc2, h_offsetCirc3, h_offsetCirc4, h_offsetCirc5, h_stopWe1, h_stopWe2, h_stopGo1, h_stopGo2, h_stopInit1, h_stopInit2]
 
 /-- With no arm, trigger or write service the write-control closure is stable.
 Other registers may fill with idle payloads; they are not incorrectly reset. -/
@@ -226,7 +232,7 @@ theorem idle_control_fixed (c : SnapshotFamily.CircuitConfig) (t : Nat) :
       SnapshotFamily.sourceOffset, SnapshotFamily.sourceBasic,
       SnapshotFamily.sourceWrite, SnapshotFamily.sourceTrigger,
       SnapshotFamily.sourceInit, SnapshotFamily.sourceArm,
-      SnapshotFamily.sourceCirc, SnapshotFamily.controlBit,
+      SnapshotFamily.sourceCirc, SnapshotFamily.sourceStopCirc, SnapshotFamily.controlBit,
       SnapshotFamily.sourceRequest, SnapshotFamily.sourceWrap,
       SnapshotFamily.initialBank, SnapshotFamily.scalar,
       SnapshotFamily.flag, SnapshotFamily.truth, hd, ho, hcc]
@@ -579,5 +585,36 @@ theorem stored_extra_cast_counterexample :
     let impulse : Nat → Nat := fun t => if t = 0 then 1 else 0
     pipeline 0 impulse (2 + regeneratedExtraCastLatency) 2 = 1 ∧
     pipeline 0 impulse (2 + storedExtraCastLatency) 2 = 0 := by decide
+
+
+/-- The master drives each of the five slave arm pins directly. The local
+software arm bit is clear. Payloads, delays and bank widths may differ. -/
+theorem multi_bank_zero_skew_slave_arming (master : CircuitConfig) (u : Nat → Inputs)
+    (slave : Fin 5 → CircuitConfig) (v : Fin 5 → Nat → Inputs)
+    (ext : ∀ i, (childRaw (slave i).raw).extArm = true)
+    (quiet : ∀ i t, SnapshotFamily.controlBit (inputSpec (slave i) (v i) t) 0 = 0)
+    (wire : ∀ i t, (v i t).arm = armOut master u t) (i : Fin 5) (t : Nat) :
+    armOut (slave i) (v i) t = armOut master u t ∧
+    SnapshotFamily.sourceInit (run (slave i) (v i) t).bank =
+      SnapshotFamily.sourceInit (run master u t).bank := by
+  have h : ∀ k, armOut (slave i) (v i) k = armOut master u k := by
+    intro k
+    rw [armOut_contract, SnapshotFamily.sourceArm, quiet]
+    simp [childConfig, inputSpec, ext, wire]
+  refine ⟨h t, ?_⟩
+  have d1 (j : CircuitConfig) (x : Nat → Inputs) (k : Nat) :
+      (run j x (k+1)).bank .armD1 = SnapshotFamily.flag (armOut j x k) := by
+    rw [(full_contract j x).1, armOut_contract]; rfl
+  have d2 (j : CircuitConfig) (x : Nat → Inputs) (k : Nat) :
+      (run j x (k+1)).bank .armD2 = (run j x k).bank .armD1 := by
+    rw [(full_contract j x).1, (full_contract j x).1]; rfl
+  cases t with
+  | zero => rfl
+  | succ k =>
+    unfold SnapshotFamily.sourceInit
+    rw [d2, d2, d1, d1, h]
+    cases k with
+    | zero => rfl
+    | succ k => rw [d1, d1, h]
 
 end Casper.Blocks.BitfieldSnapshot

@@ -83,14 +83,84 @@ theorem mismatchTrace_boolean (w : Nat) (threshold : Int)
       some (bit (decide (openWords input t % 2^w ≠ limit w threshold))) := by
   simp [mismatchTrace, countTrace_boolean, constant_value, relation_words]
 
-/-- Every public value of the primitive composition equals the independently
-defined current-clock event predicate, for arbitrary Boolean histories. -/
+theorem equal_words (w q k : Nat) :
+    (Prim.relational "a=b" 0).evalComb [word w q, word w k] =
+      some (bit (decide (q = k))) := by
+  simp [Prim.evalComb, word, bit, boolTy, TV.val, ofBits]
+
+theorem sticky_step (s eq valid last : Bool) :
+    sticky.stepState (some (bit s)) [some (bit eq), some (bit last),
+        some (bit ((valid && eq) || last))] =
+      some (bit (if last then false else s || (valid && eq))) := by
+  cases s <;> cases eq <;> cases valid <;> cases last <;> decide
+
+/-- Boolean specialization for the debug counters in the Ethernet wrappers.
+The count is the wrapper's finite register, sampled before the clock edge. -/
+def overLimit (k : Nat) (count : Nat → Nat) (validWord last : Nat → Bool) : Nat → Bool
+  | 0 => false
+  | t+1 => if last t then false else
+      overLimit k count validWord last t || (validWord t && decide (count t = k))
+
+def lengthMismatch (k : Nat) (count : Nat → Nat) (validWord last : Nat → Bool) (t : Nat) : Bool :=
+  decide (count t ≠ k) || overLimit k count validWord last t
+
+/-- An out-of-range comparator can never match. For every representable
+threshold this is the exact comparison, with no length bound. -/
+theorem lengthMismatch_contract (w k : Nat) (count total : Nat → Nat)
+    (valid last : Nat → Bool) (init : total 0 = 0)
+    (step : ∀ t, total (t+1) = if last t then 0 else total t + (valid t).toNat)
+    (counterEq : ∀ t, count t = total t % 2^w) (t : Nat) :
+    lengthMismatch k count valid last t =
+      decide (total t ≠ k ∨ 2^w ≤ k) := by
+  by_cases fit : k < 2^w
+  · have stickyEq : ∀ j, overLimit k count valid last j =
+        decide (k < total j) := by
+      intro j
+      induction j with
+      | zero => simp [overLimit, init]
+      | succ j ih =>
+        rw [overLimit, ih, step, counterEq]
+        cases last j <;> cases valid j <;> simp
+        by_cases h : k < total j
+        · simp [h, Nat.le_of_lt h]
+        · rw [Nat.mod_eq_of_lt (show total j < 2^w by omega)]
+          simp [h, show total j = k ↔ k < total j + 1 by omega]
+    rw [lengthMismatch, stickyEq, counterEq]
+    by_cases h : k < total t
+    · simp [h, Nat.ne_of_gt h]
+    · simp [h, Nat.not_le_of_gt fit, Nat.mod_eq_of_lt (show total t < 2^w by omega)]
+  · have h := Nat.mod_lt (total t) (Nat.two_pow_pos w)
+    simp [lengthMismatch, counterEq, show total t % 2^w ≠ k by omega, Nat.le_of_not_gt fit]
+
+theorem sticky_boolean (w : Nat) (k : Int) (input : Nat → Input) (t : Nat) :
+    stickyTrace w k (booleanInp input) t = some (bit (decide (limit w k < openWords input t))) := by
+  induction t with
+  | zero =>
+    simp [stickyTrace, equalTrace, countTrace_boolean, constant_value, equal_words, openWords]
+    rfl
+  | succ t ih =>
+    have he : equalTrace w k (booleanInp input) t =
+        some (bit (decide (openWords input t % 2^w = limit w k))) := by
+      simp [equalTrace, countTrace_boolean, constant_value, equal_words]
+    rw [stickyTrace, ih, enableTrace, hitTrace, terminalTrace_boolean, he, booleanInp,
+      gate_and_bits, gate_or_bits, sticky_step, openWords]
+    cases ht : terminal (input t) <;> cases hv : (input t).valid <;> simp
+    by_cases h : limit w k < openWords input t
+    · simp [h, Nat.le_of_lt h]
+    · have := limit_lt_modulus w k
+      rw [Nat.mod_eq_of_lt (show openWords input t < 2^w by omega)]
+      simp [h, show openWords input t = limit w k ↔ limit w k < openWords input t + 1 by omega]
+
 theorem outputTrace_boolean (w : Nat) (threshold : Int)
     (input : Nat → Input) (t : Nat) :
     outputTrace w threshold (booleanInp input) t =
       some (bit (errorSpec w threshold input t)) := by
-  simp [outputTrace, terminalTrace_boolean, mismatchTrace_boolean,
-    gate_and_bits, errorSpec]
+  rw [outputTrace, rejectTrace, terminalTrace_boolean, mismatchTrace_boolean, sticky_boolean,
+    gate_or_bits, gate_and_bits, errorSpec]
+  by_cases h : limit w threshold < openWords input t
+  · simp [h, Nat.ne_of_gt h]
+  · have := limit_lt_modulus w threshold
+    simp [h, Nat.mod_eq_of_lt (show openWords input t < 2^w by omega)]
 
 /-- Present Boolean contracts include exact metadata and one-bit boundedness. -/
 theorem bit_metadata (b : Bool) :
@@ -124,7 +194,16 @@ theorem outputTrace_prefix (w : Nat) (threshold : Int)
     (a b : Nat → Nat → Option TV) (t : Nat)
     (h : ∀ u ≤ t, ∀ p ∈ [1, 2, 3], a p u = b p u) :
     outputTrace w threshold a t = outputTrace w threshold b t := by
-  rw [outputTrace, outputTrace, terminalTrace_congr a b t
+  have hs : stickyTrace w threshold a t = stickyTrace w threshold b t := by
+    induction t with
+    | zero => rfl
+    | succ t ih =>
+      have ht := terminalTrace_congr a b t (h t (by omega) 1 (by simp))
+        (h t (by omega) 2 (by simp)) (h t (by omega) 3 (by simp))
+      simp only [stickyTrace, ih (fun u hu => h u (by omega)), enableTrace, hitTrace,
+        equalTrace, ht, h t (by omega) 1 (by simp),
+        countTrace_prefix w a b t (fun u hu => h u (by omega))]
+  rw [outputTrace, outputTrace, rejectTrace, rejectTrace, hs, terminalTrace_congr a b t
     (h t le_rfl 1 (by simp)) (h t le_rfl 2 (by simp)) (h t le_rfl 3 (by simp))]
   simp only [mismatchTrace, countTrace_prefix w a b t
     (fun u hu p hp => h u (by omega) p hp)]
@@ -171,7 +250,7 @@ theorem outputTrace_none_of_missing (w : Nat) (threshold : Int)
 theorem outputTrace_none_of_count (w : Nat) (threshold : Int)
     (inp : Nat → Nat → Option TV) (t : Nat) (h : countTrace w inp t = none) :
     outputTrace w threshold inp t = none := by
-  simp [outputTrace, mismatchTrace, h, gate_none_right]
+  simp [outputTrace, rejectTrace, mismatchTrace, h, gate_none_left, gate_none_right]
 
 /-- Missingness affects the current output and all later counter-dependent
 outputs; this is separately stated from the present-Boolean hardware contract. -/

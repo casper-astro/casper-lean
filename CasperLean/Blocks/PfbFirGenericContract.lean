@@ -4,14 +4,14 @@ import CasperLean.Blocks.PfbFirGenericSemantics
 /-!
 Public complete contract for the represented fixed-point wrapper. Source
 classification, the executable composition, independent state/history formulas,
-and the scalar rounding/congruence relation remain separately visible. This
+and the scalar rounding/saturation relation remain separately visible. This
 module asserts no execution of MATLAB, vendor primitives or generated HDL.
 -/
 namespace Casper.PfbFirGeneric
 
 /-- The public fixed-point contract quantifies arbitrary histories and clock
 indices. Every arithmetic clause uses the accepted independent rounding and
-wrap relation; no child-output correctness assumption is a premise. -/
+saturation relation; no child-output correctness assumption is a premise. -/
 theorem complete_contract (policy : ResetPolicy) (c : Resolved)
     (coefficients : Coefficients) (x : History) (t : Nat) (hv : c.Valid)
     (hfold : c.coefficientFolded = (bindCoefficientFolding c coefficients).coefficientFolded) :
@@ -21,7 +21,7 @@ theorem complete_contract (policy : ResetPolicy) (c : Resolved)
     Casper.PfbFirTaps.MachineInvariant (tapsConfig c)
       (referenceHistory policy c coefficients x) t
       (Casper.PfbFirTaps.run (tapsConfig c) (executableHistory policy c coefficients x) t)) ∧
-    (∀ lane, Casper.BusConvertFamily.ConversionContract (quantizer c) .wrap c.outputWidth
+    (∀ lane, Casper.BusConvertFamily.ConversionContract (quantizer c) .saturate c.outputWidth
       (scaledBinaryPoint c) (outputBinaryPoint c)
       (Casper.PfbFirTaps.laneSumSpec (tapsConfig c)
         (referenceHistory policy c coefficients x) t lane)
@@ -194,33 +194,131 @@ theorem productive_sync_family (policy : ResetPolicy) (c : Resolved)
     (by omega) hd hs hq hservice
   exact ⟨u + tapLatency c + c.convLatency, hu⟩
 
-/-- Idle-cycle external sync at clock zero (`sync = true, en = false` in `asyncMode = true`),
-followed by enabled clocks: `pfb_fir_coeff_gen` and `pfb_fir_taps` both reset/load on the
-idle sync and deliver a phase-locked `syncOut = some true` after `P * (taps - 1)` enabled clocks. -/
+/-- Markers pass through the coefficient and conversion registers. Fill
+contributes no raw sync, regardless of the initial enable level. -/
+theorem periodic_sync (policy : ResetPolicy) (c : Resolved) (coefficients : Coefficients)
+    (x : History) (hs : ∀ j, (x j).sync = decide (j % PfbFirTaps.depth (tapsConfig c) = 0))
+    (he : ∀ j, (x j).en = true) (t : Nat) :
+    (execute policy c coefficients x
+      (coefficientLatency c + t + tapLatency c + c.convLatency)).syncOut =
+    some (decide (PfbFirTaps.syncLength (tapsConfig c) ≤ t ∧
+      t % PfbFirTaps.depth (tapsConfig c) = 0)) := by
+  simp only [execute, outputStage, PfbFirTaps.registers_clock, Nat.le_add_left,
+    ↓reduceIte, Nat.add_sub_cancel_right, child_history_correct]
+  apply PfbFirTaps.periodic_sync_after_fill
+  · intro j hj; simp [referenceHistory, hj]
+  · intro j
+    rw [Nat.add_comm, (child_input_alignment policy c coefficients x j).2.1]
+    exact hs j
+  · intro j
+    rw [Nat.add_comm]
+    simp [PfbFirTaps.enabled, (child_input_alignment policy c coefficients x j).2.2, he]
+
+/-- With the hardware reset-first policy the coefficient address and the
+delayed tap phase agree after a reset, independently of all stall gaps.
+The alternate enable-first policy need not accept an idle reset. -/
+theorem phase_alignment_after_reset (c : Resolved) (coefficients : Coefficients)
+    (x : History) (n t : Nat) (hs : (x n).sync = true) (hnt : n < t) :
+    PfbFirTaps.phaseExec (tapsConfig c) (referenceHistory .resetFirst c coefficients x)
+      (coefficientLatency c + t) =
+    PfbFirCoeffGen.counter .resetFirst (coefficientConfig c)
+      (fun j => (x j).sync) (fun j => (x j).en) t := by
+  have hd : PfbFirTaps.depth (tapsConfig c) = (coefficientConfig c).depth := by
+    simp [PfbFirTaps.depth, tapsConfig, coefficientConfig,
+      PfbFirCoeffGen.Config.depth, PfbFirCoeffGen.Config.phaseBits, Int.toNat_sub]
+  induction t with
+  | zero => omega
+  | succ t ih =>
+    have hr : (referenceHistory .resetFirst c coefficients x
+        (coefficientLatency c + t)).sync = (x t).sync := by
+      rw [Nat.add_comm]; exact (child_input_alignment _ _ _ _ _).2.1
+    have hen : PfbFirTaps.enabled (tapsConfig c) (referenceHistory .resetFirst c coefficients x)
+        (coefficientLatency c + t) = PfbFirCoeffGen.enabled (coefficientConfig c)
+          (fun j => (x j).en) t := by
+      rw [Nat.add_comm]
+      cases ha : c.asyncMode <;> simp [PfbFirTaps.enabled, tapsConfig, referenceHistory,
+        PfbFirCoeffGen.enabled, coefficientConfig, ha]
+    rw [← Nat.add_assoc, PfbFirTaps.phaseExec, PfbFirCoeffGen.counter, hr, hen, hd]
+    have hrst : PfbFirCoeffGen.resets .resetFirst (coefficientConfig c)
+        (fun j => (x j).sync) (fun j => (x j).en) t = (x t).sync := by
+      simp [PfbFirCoeffGen.resets]
+    rw [hrst]
+    by_cases h : n = t
+    · subst t; simp [hs]
+    · rw [ih (by omega)]
+
+/-- Count external enable beats before the given wall clock. -/
+def enabledBeats (x : History) : Nat → Nat
+  | 0 => 0
+  | t + 1 => enabledBeats x t + if (x t).en then 1 else 0
+
+theorem service_after_fill (policy : ResetPolicy) (c : Resolved) (coefficients : Coefficients)
+    (x : History) (ha : c.asyncMode = true) (t : Nat) :
+    let h := referenceHistory policy c coefficients x
+    PfbFirTaps.serviceCount (tapsConfig c) h (coefficientLatency c + t) =
+    PfbFirTaps.serviceCount (tapsConfig c) h (coefficientLatency c) + enabledBeats x t := by
+  dsimp only
+  induction t with
+  | zero => simp [enabledBeats]
+  | succ t ih =>
+    rw [← Nat.add_assoc, PfbFirTaps.serviceCount, ih, enabledBeats, Nat.add_assoc]
+    simp [PfbFirTaps.enabled, tapsConfig, ha, referenceHistory]
+
+/-- An idle marker fires at the end of the last phase on the completing
+enabled beat, with arbitrary stalls and no intervening phase reset. The
+sync and valid wires do not depend on the coefficient reset policy. -/
+theorem idle_sync_fires_in_phase (policy : ResetPolicy) (c : Resolved)
+    (coefficients : Coefficients) (x : History) (n t : Nat)
+    (ha : c.asyncMode = true) (ht : 1 < c.taps)
+    (hidle : (x n).sync = true ∧ (x n).en = false)
+    (hn : n < t) (hq : ∀ j, n < j → j < t → (x j).sync = false)
+    (he : (x t).en = true)
+    (hc : enabledBeats x t + 1 = enabledBeats x (n + 1) + PfbFirTaps.syncLength (tapsConfig c)) :
+    let h := referenceHistory policy c coefficients x
+    let u := coefficientLatency c + t
+    (execute policy c coefficients x (u + tapLatency c + c.convLatency)).syncOut = some true ∧
+    (execute policy c coefficients x (u + tapLatency c + c.convLatency)).valid = some true ∧
+    PfbFirTaps.phaseExec (tapsConfig c) h u = PfbFirTaps.depth (tapsConfig c) - 1 ∧
+    PfbFirTaps.phaseExec (tapsConfig c) h (u + 1) = 0 := by
+  have h := PfbFirTaps.idle_sync_fires_in_phase (tapsConfig c)
+    (referenceHistory policy c coefficients x) (coefficientLatency c + n)
+    (coefficientLatency c + t) ha ht
+    (by simp [referenceHistory, ha, hidle]) (by omega)
+    (by
+      intro j hj hjt
+      have hf : ¬j < coefficientLatency c := by omega
+      simp only [referenceHistory, hf, ↓reduceIte]
+      exact hq _ (by omega) (by omega))
+    (by simp [referenceHistory, ha, he])
+    (by
+      rw [Nat.add_assoc (coefficientLatency c) n 1, service_after_fill policy c coefficients x ha,
+        service_after_fill policy c coefficients x ha]
+      omega)
+  simp only [execute, outputStage, PfbFirTaps.registers_clock, Nat.le_add_left,
+    ↓reduceIte, Nat.add_sub_cancel_right, child_history_correct]
+  exact h.2.2.2
+
 def idleSyncInput : History := fun t =>
   ⟨fun _ _ => 1, decide (t = 0), decide (0 < t)⟩
 
 theorem idle_sync_productive_family (policy : ResetPolicy) (c : Resolved)
     (coefficients : Coefficients) (hv : c.Valid) (ha : c.asyncMode = true) :
-    let L := Casper.PfbFirTaps.syncLength (tapsConfig c)
+    let L := PfbFirTaps.syncLength (tapsConfig c)
     (execute policy c coefficients idleSyncInput
       (coefficientLatency c + L + tapLatency c + c.convLatency)).syncOut = some true := by
-  dsimp only
   have ht : 4 ≤ c.taps := hv.2.2.1
-  have htap := Casper.PfbFirTaps.idle_sync_fires_in_phase (tapsConfig c)
-    (referenceHistory policy c coefficients idleSyncInput) (coefficientLatency c)
-    ha (by simp [tapsConfig]; omega)
-    (by simp [referenceHistory, idleSyncInput, ha])
-    (by
-      intro k _
-      have hfill : ¬ coefficientLatency c + 1 + k < coefficientLatency c := by omega
-      have hpos : 0 < coefficientLatency c + 1 + k - coefficientLatency c := by omega
-      have hne : coefficientLatency c + 1 + k - coefficientLatency c ≠ 0 := by omega
-      simp [referenceHistory, idleSyncInput, ha, hfill, hpos, hne])
-  simp only [execute, outputStage, Casper.PfbFirTaps.registers_clock,
-    Nat.le_add_left, ↓reduceIte, Nat.add_sub_cancel_right, child_history_correct]
-  exact htap.2.2.2.2.1
-
+  have hp : 0 < PfbFirTaps.syncLength (tapsConfig c) :=
+    Nat.mul_pos (PfbFirTaps.depth_pos _) (by change 0 < c.taps - 1; omega)
+  have hb : ∀ t, enabledBeats idleSyncInput t = t - 1 := by
+    intro t
+    induction t with
+    | zero => rfl
+    | succ t ih =>
+      rw [enabledBeats, ih]
+      cases t <;> simp [idleSyncInput]
+  exact (idle_sync_fires_in_phase policy c coefficients idleSyncInput 0 _ ha (by omega)
+    (by decide) hp (by intro j hj _; simp [idleSyncInput, Nat.ne_of_gt hj])
+    (by simp [idleSyncInput, hp]) (by rw [hb, hb]; omega)).1
 
 def productiveInput : History := fun _ => ⟨fun _ _ => 1, false, true⟩
 
@@ -279,10 +377,13 @@ theorem rounding_and_sign_witness :
     scalarBits (smallWitness false false .nearestAway) (-20) = 13 ∧
     scalarBits (smallWitness false false .nearestEven) (-20) = 14 := by decide
 
-/-- Excess magnitude wraps; the source never requests saturation. -/
-theorem wrap_not_saturate_witness :
-    scalarBits (smallWitness false false .truncate) 64 = 8 ∧
-    scalarBits (smallWitness false false .truncate) 128 = 0 := by decide
+/-- At an output scale of 1/8, 60/64 rounds to the unrepresentable
+positive endpoint under both nearest modes. -/
+theorem positive_full_scale_saturation_witness :
+    scalarBits (smallWitness false false .nearestAway) 60 = 7 ∧
+    scalarBits (smallWitness false false .nearestEven) 60 = 7 ∧
+    scalarBits (smallWitness false false .truncate) 128 = 7 ∧
+    scalarBits (smallWitness false false .truncate) (-128) = 8 := by decide
 
 def routingWitness : Resolved :=
   { smallWitness false false .truncate with streams := 2, inputExp := 1 }

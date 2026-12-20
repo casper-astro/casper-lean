@@ -90,18 +90,23 @@ structure Input where
 
 structure PulseState where
   previous : Bool
+  armed : Bool
   count : Nat
   deriving DecidableEq, Repr
 
-def pulseInitial : PulseState := ⟨false, 0⟩
+def pulseInitial : PulseState := ⟨false, false, 0⟩
 
-def pulseValid (c : Config) (s : PulseState) : Bool := s.count != c.length
+def extenderValid (length : Nat) (s : PulseState) : Bool :=
+  s.armed && s.count != length
+
+def pulseValid (c : Config) (s : PulseState) : Bool := extenderValid c.length s
 
 /-- The internal extender can be considered separately at the RST example length. -/
 def extenderStep (length : Nat) (s : PulseState) (newAcc : Bool) : PulseState :=
+  let edge := newAcc && !s.previous
   { previous := newAcc
-    count := if newAcc && !s.previous then 0
-      else if s.count != length then s.count + 1 else s.count }
+    armed := if edge then true else s.armed
+    count := if edge then 0 else if extenderValid length s then s.count + 1 else s.count }
 
 def pulseStep (c : Config) (s : PulseState) (newAcc : Bool) : PulseState :=
   extenderStep c.length s newAcc
@@ -180,10 +185,7 @@ theorem feedback_latency (c : Config) : c.ramPeriod + 4 = c.length := by
   simp only [Config.ramPeriod]
   omega
 
-theorem pulse_initial_valid (c : Config) : pulseValid c pulseInitial = true := by
-  have := c.length_ge
-  simp [pulseValid, pulseInitial]
-  omega
+theorem pulse_initial_quiet (c : Config) : pulseValid c pulseInitial = false := rfl
 
 theorem opmode_cases : opmode true = 12 ∧ opmode false = 15 := by decide
 

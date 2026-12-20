@@ -313,7 +313,7 @@ def reorderDefaultsCell : List MatlabValue :=
 
 def reorderStateArgs (varargin : List MatlabValue) : List MatlabValue :=
   [ matlabChar "defaults", .cell [1, reorderDefaultsCell.length] reorderDefaultsCell,
-    matlabChar "draw_version", matlabReal .double 4 ] ++ varargin
+    matlabChar "draw_version", matlabReal .double 5 ] ++ varargin
 
 theorem strcmp_and_get_var_contracts :
     -- Scalar-cell strcmp matches {'on'}, rejects {}, non-row char, nested cells, and non-char
@@ -667,6 +667,20 @@ def forwardMuxWires (readLat : Nat) : List (String × String) :=
 
 /-- Ordered list of `(blockName, refBlock)` emitted by `reorder_init.m` for a
 resolved configuration `c`. -/
+def addressSyncNodes : List (String × String) :=
+  [ ("sync_seen", "xbsIndex_r4/Register"),
+    ("sync_seen_or", "xbsIndex_r4/Logical"),
+    ("sync_first", "xbsIndex_r4/Inverter"),
+    ("sync_address", "xbsIndex_r4/Slice"),
+    ("sync_first_addr", "xbsIndex_r4/Constant"),
+    ("sync_last_addr", "xbsIndex_r4/Constant"),
+    ("sync_off_first", "xbsIndex_r4/Relational"),
+    ("sync_moved_en", "xbsIndex_r4/Relational"),
+    ("sync_moved_gap", "xbsIndex_r4/Logical"),
+    ("sync_moved", "xbsIndex_r4/Mux"),
+    ("sync_reset_needed", "xbsIndex_r4/Logical"),
+    ("address_sync", "xbsIndex_r4/Logical") ]
+
 def generatedNodes (c : Resolved) : List (String × String) :=
   let common : List (String × String) :=
     [ ("en", "built-in/inport"),
@@ -690,6 +704,7 @@ def generatedNodes (c : Resolved) : List (String × String) :=
   let sharedAddr : List (String × String) :=
     if c.mode == .identity then []
     else
+      addressSyncNodes ++
       (if c.order == 2 then
         [ ("Counter", "xbsIndex_r4/Counter"),
           ("Slice2", "xbsIndex_r4/Slice"),
@@ -749,6 +764,26 @@ def generatedNodes (c : Resolved) : List (String × String) :=
 
 /-- Ordered list of `(srcPort, dstPort)` wires emitted by `reorder_init.m` for a
 resolved configuration `c`. -/
+def addressSyncWires : List (String × String) :=
+  [ ("sync/1", "sync_seen_or/1"),
+    ("sync_seen/1", "sync_seen_or/2"),
+    ("sync_seen_or/1", "sync_seen/1"),
+    ("sync_seen/1", "sync_first/1"),
+    ("sync_address/1", "sync_off_first/1"),
+    ("sync_first_addr/1", "sync_off_first/2"),
+    ("sync_address/1", "sync_moved_en/1"),
+    ("sync_last_addr/1", "sync_moved_en/2"),
+    ("sync_off_first/1", "sync_moved_gap/1"),
+    ("sync_moved_en/1", "sync_moved_gap/2"),
+    ("en/1", "sync_moved/1"),
+    ("sync_moved_gap/1", "sync_moved/2"),
+    ("sync_moved_en/1", "sync_moved/3"),
+    ("sync_first/1", "sync_reset_needed/1"),
+    ("sync_moved/1", "sync_reset_needed/2"),
+    ("sync_reset_needed/1", "address_sync/1"),
+    ("sync/1", "address_sync/2"),
+    ("Counter/1", "sync_address/1") ]
+
 def generatedWires (c : Resolved) : List (String × String) :=
   let common : List (String × String) :=
     [ ("en/1", "delay_we0/1"),
@@ -769,8 +804,9 @@ def generatedWires (c : Resolved) : List (String × String) :=
   let sharedAddr : List (String × String) :=
     if c.mode == .identity then []
     else
+      addressSyncWires ++
       (if c.order == 2 then
-        [ ("sync/1", "Counter/1"),
+        [ ("address_sync/1", "Counter/1"),
           ("en/1", "Counter/2"),
           ("Counter/1", "Slice2/1"),
           ("Slice2/1", "delay_d0/1") ]
@@ -803,9 +839,9 @@ def generatedWires (c : Resolved) : List (String × String) :=
           ("addr_expand/" ++ toString (i + 1), "buf" ++ toString i ++ "/1"),
           ("delay_din" ++ toString i ++ "/1", "buf" ++ toString i ++ "/2"),
           ("buf" ++ toString i ++ "/1", "dout" ++ toString i ++ "/1") ]) ++
-      [ ("sync/1", "Counter/1"),
+      [ ("address_sync/1", "Counter/1"),
         ("en/1", "Counter/2"),
-        ("sync/1", "dsync/1"),
+        ("address_sync/1", "dsync/1"),
         ("Counter/1", "msb/1"),
         ("msb/1", "edge_detect/1"),
         ("edge_detect/1", "map_src/1"),
@@ -893,6 +929,10 @@ theorem generated_topology_and_routing_exact :
     (generatedNodes idCfg).contains ("delay_din_bram0", "casper_library_delays/delay_bram_en_plus") = true ∧
     (generatedWires idCfg).contains ("delay_din_bram0/1", "dout0/1") = true ∧
     (generatedWires idCfg).contains ("we_expand/1", "delay_din_bram0/2") = true ∧
+    (generatedNodes idCfg).contains ("sync_seen", "xbsIndex_r4/Register") = false ∧
+    (generatedWires twoCfg).contains ("address_sync/1", "Counter/1") = true ∧
+    (generatedWires genCfg).contains ("address_sync/1", "dsync/1") = true ∧
+    (generatedWires swCfg).contains ("address_sync/1", "Counter/1") = true ∧
     -- Order-2 branch topology & routing
     (generatedNodes twoCfg).contains ("Mux", "xbsIndex_r4/Mux") = true ∧
     (generatedNodes twoCfg).contains ("buf1", "xbsIndex_r4/Single Port RAM") = true ∧

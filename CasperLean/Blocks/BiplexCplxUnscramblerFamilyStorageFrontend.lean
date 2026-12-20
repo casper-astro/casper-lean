@@ -243,7 +243,7 @@ def withDefaults (defs args : Args) : Args :=
   ("defaults",packed defs)::args
 
 def parentKey (args : Args) : Args :=
-  withDefaults parentDefaults ([("draw_version",num 1),("vmc_parameter_version",num 1)] ++ args)
+  withDefaults parentDefaults ([("draw_version",num 2),("vmc_parameter_version",num 1)] ++ args)
 
 def barrelDefaults : Args :=
   [("n_inputs",num 1),("async",text "off"),("reg_retiming",text "on"),("draw_version",num 3)]
@@ -482,7 +482,7 @@ def defaults (h : Helper) : Args :=
   | .expand => expandDefaults
 
 def helperKey (h : Helper) (args : Args) : Args :=
-  withDefaults (defaults h) (if h = .reorder then ("draw_version",num 4)::args else args)
+  withDefaults (defaults h) (if h = .reorder then ("draw_version",num 5)::args else args)
 
 def isNumeric (v : Value) : Bool :=
   match v with
@@ -704,7 +704,7 @@ theorem withDefaults_eq (defs args : Args) :
 
 theorem parentKey_eq (args : Args) :
     parentKey args = (
-      withDefaults parentDefaults ([("draw_version",num 1),("vmc_parameter_version",num 1)] ++ args)) := rfl
+      withDefaults parentDefaults ([("draw_version",num 2),("vmc_parameter_version",num 1)] ++ args)) := rfl
 
 theorem barrelDefaults_eq :
     barrelDefaults = (
@@ -826,7 +826,7 @@ theorem defaults_eq (h : Helper) :
 
 theorem helperKey_eq (h : Helper) (args : Args) :
     helperKey h args = (
-      withDefaults (defaults h) (if h = .reorder then ("draw_version",num 4)::args else args)) := rfl
+      withDefaults (defaults h) (if h = .reorder then ("draw_version",num 5)::args else args)) := rfl
 
 theorem isNumeric_eq (v : Value) :
     isNumeric v = (
@@ -1126,8 +1126,10 @@ def parentNodes (p : BiplexCplxUnscramblerP) (bram : Bool) : List Node :=
   [port "even" true 1,port "odd" true 2,port "sync" true 3] ++
   (if p.async then [port "en" true 4] else []) ++
   [counter "Counter" p,threshold "Constant1" p] ++ selectNodes "" p.async ++
-  [reorderNode p bram false,reorderNode p bram true,("T0","built-in/Terminator",[]),
-   threshold "Constant2" p,counter "Counter1" p] ++ selectNodes "1" p.async ++
+  [reorderNode p bram false,reorderNode p bram true,("T0","built-in/Terminator",[])] ++
+    (if p.async then [("l0","xbsIndex_r4/Logical",
+      [("logical_function","AND"),("inputs","2"),("latency","0")])] else []) ++
+    [threshold "Constant2" p,counter "Counter1" p] ++ selectNodes "1" p.async ++
   [port "pol1" false 1,port "pol2" false 2,port "sync_out" false 3] ++
   if p.async then [port "dvalid" false 4] else
    [("T1","built-in/Terminator",[]),("T2","built-in/Terminator",[]),
@@ -1140,8 +1142,11 @@ def parentWires (async : Bool) : List Edge :=
    ("sync",1,"barrel_switcher",2),("Convert",1,"barrel_switcher",1)] ++
   (if async then [("en",1,"Counter",2),("en",1,"barrel_switcher",5)] else []) ++
   [("reorder1",1,"T0",1),("barrel_switcher",1,"reorder",1),("barrel_switcher",1,"reorder1",1),
-   ("barrel_switcher",2,"reorder",3),("barrel_switcher",3,"reorder1",3),
-   ("reorder",1,"Counter1",1),("reorder",1,"barrel_switcher1",2),("reorder",3,"barrel_switcher1",3),
+   ("barrel_switcher",2,"reorder",3),("barrel_switcher",3,"reorder1",3)] ++
+   (if async then [("reorder",1,"l0",1),("reorder",2,"l0",2),
+     ("l0",1,"Counter1",1),("l0",1,"barrel_switcher1",2)]
+    else [("reorder",1,"Counter1",1),("reorder",1,"barrel_switcher1",2)]) ++
+   [("reorder",3,"barrel_switcher1",3),
    ("reorder1",3,"barrel_switcher1",4),("Constant2",1,"Relational1",1),("Counter1",1,"Relational1",2),
    ("Relational1",1,"Convert1",1),("Convert1",1,"barrel_switcher1",1),
    ("barrel_switcher1",2,"pol1",1),("barrel_switcher1",3,"pol2",1),("barrel_switcher1",1,"sync_out",1)] ++
@@ -1171,10 +1176,16 @@ def barrelName (v : BiplexBarrelV) : String :=
 def edges {α : Type} (name : α → String) (ws : List (Wire α)) : List Edge :=
   ws.map fun w => (name w.src,w.sp,name w.dst,w.dp)
 
+/-- Relative to the original primitive netlist, insert l0 after T0 and
+reroute both uses of reorder's raw sync in the asynchronous drawing. -/
 theorem parent_topology (p : BiplexCplxUnscramblerP) (bram : Bool) :
+    let names := (biplexCplxUnscramblerRaw p).blocks.map (fun n => biplexCplxUnscramblerName n.1)
+    let ws := edges biplexCplxUnscramblerName (biplexCplxUnscramblerRaw p).wires
     (parentNodes p bram).map Prod.fst =
-      (biplexCplxUnscramblerRaw p).blocks.map (fun n => biplexCplxUnscramblerName n.1) ∧
-    parentWires p.async = edges biplexCplxUnscramblerName (biplexCplxUnscramblerRaw p).wires := by
+      (if p.async then names.take 12 ++ ["l0"] ++ names.drop 12 else names) ∧
+    parentWires p.async = (if p.async then ws.take 15 ++
+      [("reorder",1,"l0",1),("reorder",2,"l0",2),("l0",1,"Counter1",1),
+       ("l0",1,"barrel_switcher1",2)] ++ ws.drop 17 else ws) := by
   obtain ⟨_,_,_,a,_⟩ := p
   cases a <;> exact ⟨rfl,rfl⟩
 
@@ -1200,8 +1211,8 @@ theorem storage_parameters (p : BiplexCplxUnscramblerP) (bram second : Bool) :
         (Netlist.sem 64 (reorder (Storage.params p bram second))) := rfl
 
 theorem sizes (p : BiplexCplxUnscramblerP) (bram : Bool) :
-    (parentNodes p bram).length = (if p.async then 21 else 22) ∧
-    (parentWires p.async).length = (if p.async then 31 else 28) := by
+    (parentNodes p bram).length = 22 ∧
+    (parentWires p.async).length = (if p.async then 33 else 28) := by
   obtain ⟨_,_,_,a,_⟩ := p
   cases a <;> exact ⟨rfl,rfl⟩
 
@@ -1422,8 +1433,10 @@ theorem parentNodes_eq (p : BiplexCplxUnscramblerP) (bram : Bool) :
       [port "even" true 1,port "odd" true 2,port "sync" true 3] ++
       (if p.async then [port "en" true 4] else []) ++
       [counter "Counter" p,threshold "Constant1" p] ++ selectNodes "" p.async ++
-      [reorderNode p bram false,reorderNode p bram true,("T0","built-in/Terminator",[]),
-       threshold "Constant2" p,counter "Counter1" p] ++ selectNodes "1" p.async ++
+      [reorderNode p bram false,reorderNode p bram true,("T0","built-in/Terminator",[])] ++
+    (if p.async then [("l0","xbsIndex_r4/Logical",
+      [("logical_function","AND"),("inputs","2"),("latency","0")])] else []) ++
+    [threshold "Constant2" p,counter "Counter1" p] ++ selectNodes "1" p.async ++
       [port "pol1" false 1,port "pol2" false 2,port "sync_out" false 3] ++
       if p.async then [port "dvalid" false 4] else
        [("T1","built-in/Terminator",[]),("T2","built-in/Terminator",[]),
@@ -1437,8 +1450,11 @@ theorem parentWires_eq (async : Bool) :
        ("sync",1,"barrel_switcher",2),("Convert",1,"barrel_switcher",1)] ++
       (if async then [("en",1,"Counter",2),("en",1,"barrel_switcher",5)] else []) ++
       [("reorder1",1,"T0",1),("barrel_switcher",1,"reorder",1),("barrel_switcher",1,"reorder1",1),
-       ("barrel_switcher",2,"reorder",3),("barrel_switcher",3,"reorder1",3),
-       ("reorder",1,"Counter1",1),("reorder",1,"barrel_switcher1",2),("reorder",3,"barrel_switcher1",3),
+       ("barrel_switcher",2,"reorder",3),("barrel_switcher",3,"reorder1",3)] ++
+       (if async then [("reorder",1,"l0",1),("reorder",2,"l0",2),
+     ("l0",1,"Counter1",1),("l0",1,"barrel_switcher1",2)]
+    else [("reorder",1,"Counter1",1),("reorder",1,"barrel_switcher1",2)]) ++
+   [("reorder",3,"barrel_switcher1",3),
        ("reorder1",3,"barrel_switcher1",4),("Constant2",1,"Relational1",1),("Counter1",1,"Relational1",2),
        ("Relational1",1,"Convert1",1),("Convert1",1,"barrel_switcher1",1),
        ("barrel_switcher1",2,"pol1",1),("barrel_switcher1",3,"pol2",1),("barrel_switcher1",1,"sync_out",1)] ++

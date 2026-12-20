@@ -29,4 +29,20 @@ theorem clock_delivery (latency event : Nat) (input : Nat → Token) :
     clockDelay latency input zeroToken (event + latency) = input event :=
   registered_delivery latency event input
 
+example (sync en : Nat → Bool) (t : Nat) (hs : sync t = true) :
+    syncCounter 8 sync en (t + 1) = 8 := sync_load_priority _ _ _ _ hs
+
+#check asyncDue_eq_saved_syncDelayEn
+#check stalled_due_holds
+#check stalled_external_gate_suppresses
+
+-- Load while disabled, decrement once, hold at one for two clocks, release.
+example :
+    let rst := fun t : Nat => t == 0
+    let en := fun t : Nat => t == 1 || t == 4
+    let count := syncCounter 2 rst en
+    (List.range 6).map (fun t => (count t, asyncDue count rst en t && en t)) =
+      [(0, false), (2, false), (1, false), (1, false), (1, true), (0, false)] := by
+  decide +kernel
+
 end Casper.Blocks.FftStageNFamily.Client

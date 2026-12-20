@@ -309,17 +309,17 @@ theorem converter_input_lane_ready (c : Resolved) (hv : c.Valid) (index : Nat)
     if_neg hexcess] <;> rfl
 
 /-- bus_scale preserves the bits. Admitted requests pass converter_input_lane_ready
-before using this signed wrap operation. -/
+before using this signed saturating conversion. -/
 def scalarBits (c : Resolved) (value : Int) : Nat :=
-  (Casper.BusConvertFamily.conversion (quantizer c) .wrap c.outputWidth
+  (Casper.BusConvertFamily.conversion (quantizer c) .saturate c.outputWidth
     (scaledBinaryPoint c) (outputBinaryPoint c) value).getD 0
 
 theorem scalar_conversion_present (c : Resolved) (value : Int) :
-    Casper.BusConvertFamily.conversion (quantizer c) .wrap c.outputWidth
+    Casper.BusConvertFamily.conversion (quantizer c) .saturate c.outputWidth
       (scaledBinaryPoint c) (outputBinaryPoint c) value = some (scalarBits c value) := rfl
 
 theorem scalar_conversion_contract (c : Resolved) (value : Int) (hw : 0 < c.outputWidth) :
-    Casper.BusConvertFamily.ConversionContract (quantizer c) .wrap c.outputWidth
+    Casper.BusConvertFamily.ConversionContract (quantizer c) .saturate c.outputWidth
       (scaledBinaryPoint c) (outputBinaryPoint c) value (some (scalarBits c value)) := by
   rw [← scalar_conversion_present]
   exact Casper.BusConvertFamily.conversion_contract _ _ _ hw _ _ _
@@ -328,6 +328,27 @@ theorem scalar_bits_fit (c : Resolved) (value : Int) :
     scalarBits c value < 2 ^ c.outputWidth :=
   Casper.BusConvertFamily.conversion_some_bound _ _ _ _ _ _ _
     (scalar_conversion_present c value)
+
+open Casper.ComplexConvert in
+theorem scalar_saturation_bounds (c : Resolved) (value : Int) (hw : 0 < c.outputWidth) :
+    let y := signedDecode c.outputWidth (scalarBits c value)
+    (-(2 : Int) ^ (c.outputWidth - 1)) ≤ y ∧ y ≤ (2 : Int) ^ (c.outputWidth - 1) - 1 := by
+  have h := signedDecode_range c.outputWidth hw _ (scalar_bits_fit c value)
+  simp only [InSignedRange, pow2, Int.natCast_pow, show ((2 : Nat) : Int) = 2 by rfl] at h
+  dsimp only
+  omega
+
+open Casper.ComplexConvert in
+theorem scalar_positive_full_scale_saturates (c : Resolved) (value : Int) (hw : 0 < c.outputWidth)
+    (hover : (2 : Int) ^ (c.outputWidth - 1) ≤
+      requantize (quantizer c) value (scaledBinaryPoint c) (outputBinaryPoint c)) :
+    signedDecode c.outputWidth (scalarBits c value) = (2 : Int) ^ (c.outputWidth - 1) - 1 := by
+  change signedDecode c.outputWidth (convertBits (quantizer c) .saturate c.outputWidth
+    (scaledBinaryPoint c) (outputBinaryPoint c) value) = _
+  rw [convertBits_decode _ _ _ hw]
+  have hp : 0 < (2 : Int) ^ (c.outputWidth - 1) := Int.pow_pos (by decide)
+  simp only [fit, pow2, Int.natCast_pow, show ((2 : Nat) : Int) = 2 by rfl]
+  split <;> omega
 
 def convertBus (c : Resolved) (word : Nat) : Nat :=
   Casper.PfbFirTaps.packWords c.outputWidth
@@ -374,7 +395,7 @@ theorem converted_scalar_roundtrip (c : Resolved) (h : Casper.PfbFirTaps.History
 theorem executable_scalar_conversion_contract (c : Resolved) (h : Casper.PfbFirTaps.History)
     (t lane : Nat) (hl : lane < Casper.PfbFirTaps.components (tapsConfig c))
     (hd : 0 < c.dataWidth) (hc : 0 < c.coeffWidth) (hw : 0 < c.outputWidth) :
-    Casper.BusConvertFamily.ConversionContract (quantizer c) .wrap c.outputWidth
+    Casper.BusConvertFamily.ConversionContract (quantizer c) .saturate c.outputWidth
       (scaledBinaryPoint c) (outputBinaryPoint c)
       (Casper.PfbFirTaps.laneSumSpec (tapsConfig c) h t lane)
       (some (Casper.PfbFirTaps.fieldBits c.outputWidth

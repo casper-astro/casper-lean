@@ -1,3 +1,4 @@
+import CasperLean.Blocks.XengDescrambleGate
 import CasperLean.Core.Ports
 import CasperLean.Blocks.XengDescramble4AntConfig
 import CasperLean.Blocks.XengDescramble4AntControl
@@ -265,8 +266,8 @@ theorem read_terminated (c : Config) (t : Nat)
       rw [he'] at hs
       simp [readFire, hs]
 
-/-- Exact event set for unbounded autonomous operation. This also describes
-startup: the controller begins active and needs no start signal to ship. -/
+/-- Exact event set for the internal read controller. It begins active, but
+ReadArmed masks these requests at valid_out until a sync-qualified start. -/
 theorem read_schedule_complete (c : Config) (t : Nat) :
     readFire (familyReadConfig c) (autonomousReadState c t) = true ↔
       ∃ j, j < readWordCount c ∧ t = j * readPeriod c + c.shipDelay := by
@@ -549,7 +550,7 @@ end Casper.Blocks.XengDescramble4Ant
 
 namespace Casper.Blocks.XengDescramble4Ant
 namespace Simulink
-open Casper.Simulink
+open Casper.Simulink Casper.XengDescrambleGate
 
 def inputs (c : Config) : Ports :=
   join (single (packed c.inputBits)) (join (single flagTy) (single flagTy))
@@ -567,7 +568,8 @@ def starts (c : Config) (x : Stream (inputs c)) (t : Nat) : Bool :=
 supplies the RAM word and sync latch, with valid checked against the reader. -/
 class Machine where
   run : (c : Config) → Stream (inputs c) → Nat → BitVec c.readBits × Bool × Bool
-  valid : ∀ c x t, (run c x (t + 2)).2.1 = readEnable (familyReadConfig c) (starts c x) t
+  valid : ∀ c x t, (run c x (t + 2)).2.1 =
+    (readEnable (familyReadConfig c) (starts c x) t && armed (starts c x) (fun k => (x k).sync) t)
 
 def frame (c : Config) (y : BitVec c.readBits × Bool × Bool) : PortFrame (outputs c) :=
   ⟨Casper.Simulink.sumCase (fun _ => y.1) (fun _ => BitVec.ofBool y.2.1), y.2.2⟩
@@ -575,9 +577,10 @@ def frame (c : Config) (y : BitVec c.readBits × Bool × Bool) : PortFrame (outp
 def block [Machine] (c : Config) : SimulinkBlock (inputs c) (outputs c) :=
   ⟨fun x t => frame c (Machine.run c x t)⟩
 
-/-- Exact valid-pin schedule for autonomous startup and arbitrary restarts. -/
+/-- Exact gated valid-pin schedule for cold startup and arbitrary restarts. -/
 theorem spec [Machine] (c : Config) (x : Stream (inputs c)) (t : Nat) :
     (((block c).run x (t + 2)).data (.inr ())).getLsbD 0 = true ↔
+      armed (starts c x) (fun k => (x k).sync) t = true ∧
       ∃ j, j < readWordCount c ∧
         (((∀ k, k < t → starts c x k = false) ∧ t = j * readPeriod c + c.shipDelay) ∨
           ∃ k, k < t ∧ starts c x k = true ∧
@@ -585,7 +588,8 @@ theorem spec [Machine] (c : Config) (x : Stream (inputs c)) (t : Nat) :
             t = k + 1 + (j * readPeriod c + c.shipDelay)) := by
   change (BitVec.ofBool (Machine.run c x (t + 2)).2.1).getLsbD 0 = true ↔ _
   rw [Machine.valid, ← read_history_schedule]
-  cases readEnable (familyReadConfig c) (starts c x) t <;> decide
+  cases readEnable (familyReadConfig c) (starts c x) t <;>
+    cases armed (starts c x) (fun k => (x k).sync) t <;> decide
 
 end Simulink
 end Casper.Blocks.XengDescramble4Ant

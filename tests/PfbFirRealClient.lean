@@ -73,4 +73,19 @@ example (c : Config) :
         (runCircuit c coeff width x t).data p lane ≠ 0 :=
   every_configuration_has_nonzero_input c
 
+example (c : Config) (coeff : Coefficients c) (width : Pol c → Lane c → Nat)
+    (x : Input c width) (p : Pol c) (lane : Lane c) (t : Nat) :
+    -(2 : Int) ^ (c.outputBits - 1) ≤ ((runCircuit c coeff width x t).data p lane).toInt ∧
+    ((runCircuit c coeff width x t).data p lane).toInt ≤ (2 : Int) ^ (c.outputBits - 1) - 1 :=
+  outputData_saturation_bounds c coeff width x p lane t
+
+example (c : Config) (p lane : Nat) :
+    ("overflow", "Saturate") ∈ (Source.convertBlockNode c p lane).params :=
+  Source.convert_block_saturate c p lane
+
+example : (Numeric.component 12 2 0 0 8 .nearestAway 2
+    (fun i _ => if i = 0 then 511 else 0) 0).toInt = 127 := by
+  rw [Numeric.component_combinational 12 2 8 (by decide)]
+  decide
+
 end Casper.PfbFirReal.Client

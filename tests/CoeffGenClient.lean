@@ -26,17 +26,20 @@ example : periodCounterImplementationProperty = "implementation" :=
   period_counter_implementation_spelling
 
 example (c : StaticConfig) (sample : Rat) (hf : c.format = .fixed) :
-    staticScaled c sample = sample * powTwo ((c.width : Int) - 2) ∧
-    staticPositiveRail c.width = 1 - 1 / ((2 ^ (c.width - 1) : Nat) : Rat) :=
+    staticScaled c sample = sample * powTwo ((c.width : Int) - 1) ∧
+    staticPositiveRail c.width = 1 - 1 / ((2 ^ (c.width - 1) : Nat) : Rat) ∧
+    |staticRequestedValue c sample - sample| ≤ powTwo (-(c.width : Int)) :=
   let h := static_rounding_contract c sample hf
-  ⟨h.2.2.1, h.2.2.2.2⟩
+  ⟨h.2.2.1, h.2.2.2.2.1, (static_half_lsb_accuracy c sample hf).1⟩
 
-example : staticNumericProbe 4 (9 / 64) = some ([7 / 8, 9 / 16, 1 / 4, 7 / 8, 1 / 4], 1) ∧
-    staticNumericProbe 18 (5 / 524288) =
-      some ([131071 / 131072, 5 / 8, 1 / 65536, 131071 / 131072, 1 / 65536], 1) :=
+example : staticNumericProbe 4 (9 / 64) = some ([7 / 8, 9 / 8, 1 / 8, 7 / 8, 1 / 8], 1) ∧
+    staticNumericProbe 18 (5 / 1048576) =
+      some ([131071 / 131072, 5 / 8, 1 / 131072, 131071 / 131072, 1 / 131072], 1) :=
   let h := static_rail_and_grid_numeric_witnesses
   ⟨h.2.2.1, h.2.2.2.2.2.2.1⟩
 
+example : staticNumericProbe 4 (3 / 8) = some ([7 / 8, 3, 3 / 8, 7 / 8, 3 / 8], 3) := by
+  decide +kernel
 
 example (c : Config) :
     (∀ w ∈ generatedWires c,

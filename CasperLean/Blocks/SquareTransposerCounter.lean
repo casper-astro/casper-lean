@@ -2,16 +2,14 @@ import CasperLean.Blocks.SquareTransposerArithmetic
 import CasperLean.Blocks.SquareTransposerHistory
 
 /-!
-The represented down counter uses the repository's explicit reset-before-enable
-primitive convention. The source does not prove vendor priority; that bridge is
-separate. Its contract counts input service clocks after the last reset.
+Only accepted syncs reset the counter. The reset clock is excluded from the service count.
 -/
 
 namespace Casper.Blocks.SquareTransposer
 
 /-- Input-side clock history after the last reset; the reset clock is excluded. -/
 def epochClocks (enable reset : Nat → Bool) (t : Nat) : List Nat :=
-  (((List.range t).reverse).takeWhile (fun s => !(reset s))).filter enable
+  (((List.range t).reverse).takeWhile (fun s => !(reset s && enable s))).filter enable
 
 def epochCount (enable reset : Nat → Bool) (t : Nat) : Nat :=
   (epochClocks enable reset t).length
@@ -20,20 +18,20 @@ def epochCount (enable reset : Nat → Bool) (t : Nat) : Nat :=
 def counterRun (N : Nat) (enable reset : Nat → Bool) : Nat → Nat
   | 0 => 0
   | t + 1 =>
-      if reset t then 0
+      if reset t && enable t then 0
       else if enable t then (counterRun N enable reset t + N - 1) % N
       else counterRun N enable reset t
 
 theorem epochClocks_succ (enable reset : Nat → Bool) (t : Nat) :
     epochClocks enable reset (t + 1) =
-      if reset t then [] else
+      if reset t && enable t then [] else
         if enable t then t :: epochClocks enable reset t else epochClocks enable reset t := by
   cases hr : reset t <;> cases he : enable t <;>
     simp [epochClocks, List.range_succ, hr, he]
 
 theorem epochCount_succ (enable reset : Nat → Bool) (t : Nat) :
     epochCount enable reset (t + 1) =
-      if reset t then 0 else
+      if reset t && enable t then 0 else
         if enable t then epochCount enable reset t + 1 else epochCount enable reset t := by
   unfold epochCount
   rw [epochClocks_succ]
@@ -56,13 +54,13 @@ theorem counterRun_bounded {N : Nat} (hN : 0 < N)
   exact negResidue_lt hN
 
 theorem counter_reset_priority (N : Nat) (enable reset : Nat → Bool)
-    (t : Nat) (hr : reset t = true) : counterRun N enable reset (t + 1) = 0 := by
-  simp [counterRun, hr]
+    (t : Nat) (hr : reset t = true) (he : enable t = true) : counterRun N enable reset (t + 1) = 0 := by
+  simp [counterRun, hr, he]
 
 theorem counter_stall (N : Nat) (enable reset : Nat → Bool)
-    (t : Nat) (hr : reset t = false) (he : enable t = false) :
+    (t : Nat) (he : enable t = false) :
     counterRun N enable reset (t + 1) = counterRun N enable reset t := by
-  simp [counterRun, hr, he]
+  simp [counterRun, he]
 
 theorem epochCount_no_reset (enable : Nat → Bool) (t : Nat) :
     epochCount enable (fun _ => false) t = (acceptedBefore enable t).length := by
@@ -87,11 +85,9 @@ theorem counter_continuous {N : Nat} (hN : 0 < N) (t : Nat) :
     | succ s ih => simp [acceptedBefore_succ, ih]
   rw [hcount]
 
-/-- Reset while stalled changes phase: this distinguishes reset priority from
-an enable-first counter and is not a never-enabled witness. -/
 theorem reset_while_stalled_witness :
     counterRun 4 (fun t => decide (t = 0)) (fun t => decide (t = 1)) 1 = 3 ∧
-    counterRun 4 (fun t => decide (t = 0)) (fun t => decide (t = 1)) 2 = 0 := by
+    counterRun 4 (fun t => decide (t = 0)) (fun t => decide (t = 1)) 2 = 3 := by
   decide
 
 end Casper.Blocks.SquareTransposer

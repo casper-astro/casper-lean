@@ -1,11 +1,13 @@
 /-
-  The pinned sync_gen drawing with delivered software-register words.
+  The sync_gen drawing (SID 284) with delivered software-register words.
 
-  The source's two edge_detect children are expanded into their Delay,
-  Inverter and NOR primitives. The three software-register delivery boundaries
-  are external inputs; their simulation-only driving Constants are omitted.
-  This interpreter observes old cells and advances them synchronously. It is
-  deliberately named separately from Netlist.eval and Netlist.run.
+  The edge detectors are expanded into Delay, Inverter and NOR primitives.
+  The three register inputs are delivered software words. Simulation-only
+  driving Constants are omitted.
+
+  Relational compares Counter3 >= Mux, then CompReg supplies the original
+  one clock of latency. During reset, suppress only a strict overshoot.
+  An exact match still propagates, preserving coincident manual resets.
 -/
 import CasperLean.Blocks.SyncGenSpec
 import CasperLean.Core.Netlist
@@ -30,14 +32,14 @@ def bit (b : Bool) : TV := ⟨boolTy, if b then 1 else 0⟩
 
 inductive Node
   | sync | selector | variable | constant | selectorSlice | mux
-  | counter | comparison | manualDelay | manualInvert | manualNor
+  | counter | comparison | overshoot | inhibit | compReg | manualDelay | manualInvert | manualNor
   | manualSlice | resetOr | outputOr | outputDelay | outputInvert
   | outputNor | out
   deriving DecidableEq, Repr
 
 def nodes : List Node :=
   [.sync, .selector, .variable, .constant, .selectorSlice, .mux,
-   .counter, .comparison, .manualDelay, .manualInvert, .manualNor,
+   .counter, .comparison, .overshoot, .inhibit, .compReg, .manualDelay, .manualInvert, .manualNor,
    .manualSlice, .resetOr, .outputOr, .outputDelay, .outputInvert,
    .outputNor, .out]
 
@@ -50,6 +52,9 @@ def nodeName : Node → String
   | .mux => "Mux"
   | .counter => "Counter3"
   | .comparison => "Relational"
+  | .overshoot => "Overshoot"
+  | .inhibit => "Inhibit"
+  | .compReg => "CompReg"
   | .manualDelay => "posedge3/Delay"
   | .manualInvert => "posedge3/Inverter"
   | .manualNor => "posedge3/edge_op"
@@ -80,7 +85,10 @@ def primitive (c : CoreConfig) : Node → Prim
   | .selectorSlice | .manualSlice => .sliceL 1 0 true false
   | .mux => .mux 2 0
   | .counter => .counter counterConfig
-  | .comparison => .relational "a=b" 1
+  | .comparison => .relational "a>=b" 0
+  | .overshoot => .relational "a>b" 0
+  | .inhibit => .logical .and 2 0
+  | .compReg => .regRE true false 0
   | .manualDelay | .outputDelay => .delay 1 false
   | .manualInvert | .outputInvert => .inverter 0
   | .manualNor | .outputNor => .logical .nor 2 0
@@ -98,15 +106,21 @@ def wires : List (Wire Node) :=
    wire .manualNor .manualSlice 1,
    wire .manualSlice .resetOr 2,
    wire .manualSlice .outputOr 2,
-   wire .comparison .resetOr 1,
-   wire .comparison .outputOr 1,
+   wire .comparison .compReg 1,
+   wire .counter .overshoot 1,
+   wire .mux .overshoot 2,
+   wire .resetOr .inhibit 1,
+   wire .overshoot .inhibit 2,
+   wire .inhibit .compReg 2,
+   wire .compReg .resetOr 1,
+   wire .compReg .outputOr 1,
    wire .resetOr .counter 1,
-   wire .counter .comparison 2,
+   wire .counter .comparison 1,
    wire .selector .selectorSlice 1,
    wire .selectorSlice .mux 1,
    wire .constant .mux 2,
    wire .variable .mux 3,
-   wire .mux .comparison 1,
+   wire .mux .comparison 2,
    wire .outputOr .outputDelay 1,
    wire .outputOr .outputInvert 1,
    wire .outputInvert .outputNor 1,
@@ -123,13 +137,13 @@ inductive Cell | counter | comparison | manualDelay | outputDelay
 
 def cellNode : Cell → Node
   | .counter => .counter
-  | .comparison => .comparison
+  | .comparison => .compReg
   | .manualDelay => .manualDelay
   | .outputDelay => .outputDelay
 
 def cellAt : Node → Option Cell
   | .counter => some .counter
-  | .comparison => some .comparison
+  | .compReg => some .comparison
   | .manualDelay => some .manualDelay
   | .outputDelay => some .outputDelay
   | _ => none
@@ -193,8 +207,9 @@ def execute (c : CoreConfig) (xs : Nat → Inputs) (t : Nat) : Option TV :=
 def run (c : CoreConfig) (xs : Nat → Inputs) (T : Nat) : Array (Array (Option TV)) :=
   #[(List.range (T + 1)).toArray.map (execute c xs)]
 
-theorem drawing_node_count (c : CoreConfig) : (drawing c).blocks.length = 18 := rfl
-theorem drawing_wire_count (c : CoreConfig) : (drawing c).wires.length = 21 := rfl
+theorem drawing_node_count (c : CoreConfig) : (drawing c).blocks.length = 21 := rfl
+theorem drawing_wire_count (c : CoreConfig) : (drawing c).wires.length = 27 := rfl
+
 /-- Expanded, initialized inventory. The literal list also binds parameters
 that do not affect combinational evaluation, including the register tags. -/
 theorem drawing_blocks_exact (c : CoreConfig) :
@@ -204,7 +219,9 @@ theorem drawing_blocks_exact (c : CoreConfig) :
       (.variable, .ext 3 { w := 32 } "xps_library/Memory/software_register" softwareRegisterParams),
       (.constant, .constant { w := 32 } c.rawConstant (toString c.rawConstant) (some "Unsigned")),
       (.selectorSlice, .sliceL 1 0 true false), (.mux, .mux 2 0),
-      (.counter, .counter { w := 32, rst := true }), (.comparison, .relational "a=b" 1),
+      (.counter, .counter { w := 32, rst := true }), (.comparison, .relational "a>=b" 0),
+      (.overshoot, .relational "a>b" 0), (.inhibit, .logical .and 2 0),
+      (.compReg, .regRE true false 0),
       (.manualDelay, .delay 1 false), (.manualInvert, .inverter 0),
       (.manualNor, .logical .nor 2 0), (.manualSlice, .sliceL 1 0 true false),
       (.resetOr, .logical .or 2 0), (.outputOr, .logical .or 2 0),
@@ -221,7 +238,7 @@ theorem register_settings :
 theorem drawing_names_exact (c : CoreConfig) :
     (drawing c).blocks.map (fun b => (drawing c).name b.1) =
       ["sync", "sync_period_sel", "sync_period_var", "sync_period_const",
-       "Slice1", "Mux", "Counter3", "Relational", "posedge3/Delay",
+       "Slice1", "Mux", "Counter3", "Relational", "Overshoot", "Inhibit", "CompReg", "posedge3/Delay",
        "posedge3/Inverter", "posedge3/edge_op", "Slice2", "Logical1", "Logical",
        "posedge1/Delay", "posedge1/Inverter", "posedge1/edge_op", "sync_out"] := rfl
 
@@ -231,13 +248,15 @@ theorem drawing_wires_exact (c : CoreConfig) :
       ⟨.sync, 1, .manualDelay, 1⟩, ⟨.sync, 1, .manualInvert, 1⟩,
       ⟨.manualInvert, 1, .manualNor, 1⟩, ⟨.manualDelay, 1, .manualNor, 2⟩,
       ⟨.manualNor, 1, .manualSlice, 1⟩, ⟨.manualSlice, 1, .resetOr, 2⟩,
-      ⟨.manualSlice, 1, .outputOr, 2⟩, ⟨.comparison, 1, .resetOr, 1⟩,
-      ⟨.comparison, 1, .outputOr, 1⟩, ⟨.resetOr, 1, .counter, 1⟩,
-      ⟨.counter, 1, .comparison, 2⟩, ⟨.selector, 1, .selectorSlice, 1⟩,
+      ⟨.manualSlice, 1, .outputOr, 2⟩, ⟨.comparison, 1, .compReg, 1⟩,
+      ⟨.counter, 1, .overshoot, 1⟩, ⟨.mux, 1, .overshoot, 2⟩,
+      ⟨.resetOr, 1, .inhibit, 1⟩, ⟨.overshoot, 1, .inhibit, 2⟩,
+      ⟨.inhibit, 1, .compReg, 2⟩, ⟨.compReg, 1, .resetOr, 1⟩,
+      ⟨.compReg, 1, .outputOr, 1⟩, ⟨.resetOr, 1, .counter, 1⟩,
+      ⟨.counter, 1, .comparison, 1⟩, ⟨.selector, 1, .selectorSlice, 1⟩,
       ⟨.selectorSlice, 1, .mux, 1⟩, ⟨.constant, 1, .mux, 2⟩, ⟨.variable, 1, .mux, 3⟩,
-      ⟨.mux, 1, .comparison, 1⟩, ⟨.outputOr, 1, .outputDelay, 1⟩,
+      ⟨.mux, 1, .comparison, 2⟩, ⟨.outputOr, 1, .outputDelay, 1⟩,
       ⟨.outputOr, 1, .outputInvert, 1⟩, ⟨.outputInvert, 1, .outputNor, 1⟩,
       ⟨.outputDelay, 1, .outputNor, 2⟩, ⟨.outputNor, 1, .out, 1⟩] := rfl
-
 
 end Casper.Blocks.SyncGen

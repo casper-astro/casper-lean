@@ -348,10 +348,11 @@ theorem resolved_rounding_flag (c : Config) (cv : BusConvertFamily.Configuration
       ¬ ComplexConvert.InSignedRange l.nOut
         (ComplexConvert.requantize l.quantization
           (ComplexConvert.signedDecode l.nIn
-            (sliceComponent input (pre.map (·.nIn)).sum l.nIn)) l.bpIn l.bpOut) :=
-  signed_flag_after_rounding cv (config_converter_valid c cv hc)
-    (config_converter_metadata c cv hc).2.2.2.1 input pre l post layout
-    ((final_converter_lanes c cv hc).2 l (by simp [layout])).2.1
+            (sliceComponent input (pre.map (·.nIn)).sum l.nIn)) l.bpIn l.bpOut) := by
+  have hl := (final_converter_lanes c cv hc).2 l (by simp [layout])
+  simpa only [hl.1, BusConvertFamily.inputInteger] using
+    signed_flag_after_rounding cv (config_converter_valid c cv hc)
+      (config_converter_metadata c cv hc).2.2.2.1 input pre l post layout hl.2.1
 
 theorem fixed_converter_exists (c : Config) (hf : c.source.floating = false) :
     ∃ cv, c.converter = some cv := by

@@ -210,7 +210,7 @@ theorem public_event_delivery (span : Nat) (positive : 0 < span)
 /-- `nextpow2(N)` for positive integral N, with explicit zero/one extension. -/
 def addressWidth (span : Nat) : Nat := nextPowerWidth span
 
-def addressPeriod (span : Nat) : Nat := nextPowerPeriod span
+def addressPeriod (span : Nat) : Nat := span
 
 structure PublicOutput where
   addr : Nat
@@ -314,18 +314,77 @@ theorem public_metadata (c : Configuration) (inputPoint : Int)
     (publicSample c inputPoint data newAcc t).arithmetic = c.arithmetic := by
   exact ⟨rfl, rfl, rfl⟩
 
-theorem public_address_range (c : Configuration) (inputPoint : Int)
+/-- Unconditional in-bounds addressing: every emitted address is strictly below `c.span`. -/
+theorem public_address_in_bounds (c : Configuration) (legal : Legal c) (inputPoint : Int)
+    (data : Nat → Int) (newAcc : Nat → Bool) (t : Nat) :
+    (publicSample c inputPoint data newAcc t).addr < c.span := by
+  exact controlAddress_bounded c.span (addressPeriod c.span)
+    (by unfold addressPeriod; have := legal.1; omega) newAcc t
+
+theorem public_address_range (c : Configuration) (legal : Legal c) (inputPoint : Int)
     (data : Nat → Int) (newAcc : Nat → Bool) (t : Nat) :
     (publicSample c inputPoint data newAcc t).addr < 2 ^ addressWidth c.span := by
-  exact controlAddress_bounded c.span (addressPeriod c.span)
-    (nextPowerPeriod_positive _) newAcc t
+  have hb := public_address_in_bounds c legal inputPoint data newAcc t
+  have hp := nextPowerPeriod_ge c.span
+  unfold addressWidth
+  unfold nextPowerPeriod at hp
+  omega
+
+/-- Cold-start quietness: before the first `new_acc` assertion, `we` stays `false`. -/
+theorem public_cold_start_quiet (c : Configuration) (inputPoint : Int)
+    (data : Nat → Int) (newAcc : Nat → Bool) (t : Nat)
+    (quiet : ∀ s, s < t → newAcc s = false) :
+    (publicSample c inputPoint data newAcc t).we = false :=
+  (control_cold_start_quiet c.span (addressPeriod c.span) newAcc t quiet).2
+
+theorem public_write_iff_recent_edge (c : Configuration) (inputPoint : Int)
+    (data : Nat → Int) (newAcc : Nat → Bool) (t : Nat) :
+    (publicSample c inputPoint data newAcc t).we = true ↔
+      ∃ r, r + 2 ≤ t ∧ risingInput newAcc r = true ∧ t ≤ r + 1 + c.span := by
+  cases t with
+  | zero => simp [publicSample, controlRun, controlInitial]
+  | succ t =>
+    simp only [publicSample, controlWe_delay, pulse_iff_recent_edge]
+    apply exists_congr
+    intro r
+    constructor <;> rintro ⟨hl, he, hu⟩ <;> exact ⟨by omega, he, by omega⟩
 
 theorem public_regular_write_window (c : Configuration) (inputPoint : Int)
     (data : Nat → Int) (i : Nat) (hi : i < c.span) :
     (publicSample c inputPoint data isolatedNewAcc (i + 2)).we = true ∧
     (publicSample c inputPoint data isolatedNewAcc (i + 2)).addr = i := by
   exact control_isolated_useful c.span (addressPeriod c.span)
-    (nextPowerPeriod_ge _) i hi
+    (by unfold addressPeriod; exact Nat.le_refl _) i hi
+
+/-- Held-high `new_acc` sweeps every vector bin `0..c.span-1` in order without bin-0 overwrite. -/
+theorem public_held_high_window (c : Configuration) (inputPoint : Int)
+    (data : Nat → Int) (newAcc : Nat → Bool) (t k : Nat)
+    (before : t = 0 ∨ newAcc (t - 1) = false)
+    (high : ∀ j, t ≤ j → j ≤ t + k → newAcc j = true)
+    (hk : k < c.span) :
+    (publicSample c inputPoint data newAcc (t + 2 + k)).we = true ∧
+    (publicSample c inputPoint data newAcc (t + 2 + k)).addr = k := by
+  have hw := control_held_window c.span (addressPeriod c.span) newAcc t k before high
+  simp only [publicSample]
+  refine ⟨by simpa [hk] using hw.2.1, ?_⟩
+  simpa [addressPeriod, Nat.mod_eq_of_lt hk] using hw.2.2
+
+theorem public_held_high_no_overwrite (c : Configuration) (inputPoint : Int)
+    (data : Nat → Int) (newAcc : Nat → Bool) (t i j : Nat)
+    (before : t = 0 ∨ newAcc (t - 1) = false)
+    (high : ∀ m, t ≤ m → m ≤ t + max i j → newAcc m = true)
+    (hi : i < c.span) (hj : j < c.span) (hne : i ≠ j) :
+    (publicSample c inputPoint data newAcc (t + 2 + i)).we = true ∧
+    (publicSample c inputPoint data newAcc (t + 2 + j)).we = true ∧
+    (publicSample c inputPoint data newAcc (t + 2 + i)).addr ≠
+      (publicSample c inputPoint data newAcc (t + 2 + j)).addr := by
+  have hwi := public_held_high_window c inputPoint data newAcc t i before
+    (fun m hlo hhi => high m hlo (by omega)) hi
+  have hwj := public_held_high_window c inputPoint data newAcc t j before
+    (fun m hlo hhi => high m hlo (by omega)) hj
+  refine ⟨hwi.1, hwj.1, ?_⟩
+  rw [hwi.2, hwj.2]
+  exact hne
 
 theorem public_code_range (c : Configuration) (legal : Legal c) (inputPoint : Int)
     (data : Nat → Int) (newAcc : Nat → Bool) (t : Nat) :
@@ -357,6 +416,7 @@ theorem source_execution_parameters (c : Configuration) (legal : Legal c) :
     (resolveSourceParameters (sourceConfiguration c)).binaryPoint = c.binaryPoint ∧
     (resolveSourceParameters (sourceConfiguration c)).activeRing = c.span - 6 ∧
     (resolveSourceParameters (sourceConfiguration c)).bramDelay = c.span - 4 ∧
+    (resolveSourceParameters (sourceConfiguration c)).addressCounterMaximum = c.span - 1 ∧
     (resolveSourceParameters (sourceConfiguration c)).addressWidth = addressWidth c.span ∧
     (resolveSourceParameters (sourceConfiguration c)).pulseWidth = nextPowerWidth (c.span + 1) ∧
     (resolveSourceParameters (sourceConfiguration c)).ramAddressWidth = physicalRamWidth c.span := by
@@ -375,7 +435,13 @@ theorem control_source_counter_storage_exact (c : Configuration)
       (controlRun c.span (addressPeriod c.span) newAcc t).count := by
   change (controlRun c.span (addressPeriod c.span) newAcc t).count %
       nextPowerPeriod (c.span + 1) = _
-  exact pulseCounter_storage_exact _ _ (controlCount_bounded _ _ _ _)
+  cases t with
+  | zero => simp [controlRun, controlInitial]
+  | succ t =>
+    exact pulseCounter_next_storage_exact _ _ (newAcc t &&
+      !(controlRun c.span (addressPeriod c.span) newAcc t).previous)
+      (controlRun c.span (addressPeriod c.span) newAcc t).armed
+      (controlCount_bounded _ _ _ _)
 
 theorem eventSum_zero (events : List Nat) : eventSum (fun _ => 0) events = 0 := by
   induction events with
@@ -388,9 +454,13 @@ theorem zero_input_is_useful (span width : Nat) (hs : 7 ≤ span) (pulse : Nat �
   simp [feedbackSpec, eventSum_zero]
 
 theorem address_nonpower_witness :
-    addressWidth 9 = 4 ∧ addressPeriod 9 = 16 ∧
-    (controlRun 9 (addressPeriod 9) (fun _ => false) 9).address = 9 ∧
-    (controlRun 9 (addressPeriod 9) (fun _ => false) 9).we = true := by decide
+    addressWidth 9 = 4 ∧ addressPeriod 9 = 9 ∧
+    (controlRun 9 (addressPeriod 9) (fun _ => false) 9).address = 0 ∧
+    (controlRun 9 (addressPeriod 9) (fun _ => false) 9).we = false ∧
+    (controlRun 9 (addressPeriod 9) (fun _ => true) 10).address = 8 ∧
+    (controlRun 9 (addressPeriod 9) (fun _ => true) 10).we = true ∧
+    (controlRun 9 (addressPeriod 9) (fun _ => true) 11).address = 0 ∧
+    (controlRun 9 (addressPeriod 9) (fun _ => true) 11).we = false := by decide
 
 /-- No spacing premise. The address/write response and the cleared input
 contribution travel through distinct paths to the public outputs. -/
@@ -402,9 +472,11 @@ theorem public_restart_clears (c : Configuration) (legal : Legal c) (bi : Int)
     (publicSample c bi din x (t + c.span + 2)).dout =
       quantize bi c.binaryPoint (din (t + 1)) % (2 ^ c.width : Int) := by
   have pos : 0 < c.span := by have := legal.1; omega
+  have hr : risingInput x t = true := by
+    cases t <;> simp [risingInput, previousInput] at rise ⊢ <;> exact rise
   have hw := control_restart_window c.span (addressPeriod c.span) x t 0 rise (by intros; omega)
   simp only [Nat.add_zero, pos, decide_true] at hw
-  refine ⟨control_reset_priority _ _ x t rise.1, hw.2, ?_⟩
+  refine ⟨control_reset_priority _ _ x t hr, hw.2.1, ?_⟩
   simp only [publicSample]
   rw [show t + c.span + 2 = (t + 1) + c.span + 1 by omega,
     dataOut_recurrence _ _ _ _ _ legal.ring, hw.1]

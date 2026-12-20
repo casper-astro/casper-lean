@@ -83,14 +83,17 @@ theorem productive_address (c : RuntimeConfig) (data : Nat → Nat → α)
       if c.singlePort then (c.bramLatency + 1) % depth c else 0 := by
   have hn : 0 < lanes c := Nat.pow_pos (by decide)
   simp only [addressSpec, quotientSpec, productive_effective, productive_carry]
-  cases c.singlePort <;>
-    simp [offset, hn]
+  cases hm : c.singlePort <;>
+    simp [offset, hn, addressDepth, addressBits, depth, hm]
 
 theorem productive_selector (c : RuntimeConfig) (zero : α) (data : Nat → Nat → α)
     (sync enable : Nat → Bool) (t : Nat) :
     (barrelInputSpec c zero (productiveSeed c) (productiveInputs data sync enable) t).sel = 0 := by
-  simp only [barrelInputSpec, productiveSeed, delayed, productive_remainder]
-  simp [productiveControl]
+  simp only [barrelInputSpec, productiveSeed]
+  generalize selectorLatency c - 1 = i
+  induction t generalizing i with
+  | zero => rfl
+  | succ t ih => simp [enabledHistory, ih, productive_remainder]
 
 theorem productive_selected_lane (c : RuntimeConfig) (zero : α) (data : Nat → Nat → α)
     (sync enable : Nat → Bool) (t lane : Nat) (hl : lane < lanes c) :
@@ -122,9 +125,10 @@ theorem productive_sp_command (c : RuntimeConfig) (hc : SourceLegal c)
   rfl
 
 /-- Constructive productive operation for every source-shaped configuration,
-every data stream and arbitrary enable/sync histories. -/
+every data stream with continuous service and arbitrary sync. -/
 theorem productive_bank (c : RuntimeConfig) (hc : SourceLegal c) (zero : α)
-    (data : Nat → Nat → α) (sync enable : Nat → Bool) (t lane : Nat) :
+    (data : Nat → Nat → α) (sync enable : Nat → Bool) (t lane : Nat)
+    (ha : Continuous c (productiveInputs data sync enable)) :
     bankSpec c zero (productiveSeed c) (productiveInputs data sync enable)
       (t + 1 + c.bramLatency) lane =
       some (inputSample (productiveInputs data sync enable) t lane) := by
@@ -140,7 +144,7 @@ theorem productive_bank (c : RuntimeConfig) (hc : SourceLegal c) (zero : α)
         (dpConfig c).depth = 0 := by
       simp [dpInputSpec, productiveSeed, productive_address, hm]
     have h := CasperLean.DelayBramProgDp.zero_delay_delivery (dpConfig c) (initialSample zero)
-      (dpInputSpec c (productiveSeed c) (productiveInputs data sync enable) lane) t hd
+      (dpInputSpec c (productiveSeed c) (productiveInputs data sync enable) lane) t hd ha
     have hmapped := congrArg (fun x => x.map CasperLean.DelayBramProgDp.Cell.data) h
     change CasperLean.DelayBramProgDp.dout (dpConfig c) (initialSample zero)
       (dpInputSpec c (productiveSeed c) (productiveInputs data sync enable) lane)
@@ -149,10 +153,10 @@ theorem productive_bank (c : RuntimeConfig) (hc : SourceLegal c) (zero : α)
     simpa [bankSpec, hm] using hmapped
 
 /-- Every input event is delivered at its own lane exactly 1+L+n clocks later in
-the stable zero-command class, for all parameter sizes in SourceLegal. Low enable
-clocks are retained, exposing that the source is not a data-stalling FIFO. -/
+the stable zero-command class, for all parameter sizes in SourceLegal. Physical latency assumes continuous service. -/
 theorem productive_public (c : RuntimeConfig) (hc : SourceLegal c) (zero : α)
-    (data : Nat → Nat → α) (sync enable : Nat → Bool) (t lane : Nat) (hl : lane < lanes c) :
+    (data : Nat → Nat → α) (sync enable : Nat → Bool) (t lane : Nat) (hl : lane < lanes c)
+    (ha : Continuous c (productiveInputs data sync enable)) :
     let y := outputAt c zero (productiveSeed c) (productiveInputs data sync enable)
       (t + 1 + c.bramLatency + c.n)
     y.data lane = some (inputSample (productiveInputs data sync enable) t lane) ∧
@@ -166,11 +170,11 @@ theorem productive_public (c : RuntimeConfig) (hc : SourceLegal c) (zero : α)
         (selectedLane c zero (productiveSeed c) (productiveInputs data sync enable)
           (t + 1 + c.bramLatency) lane) = _
     rw [productive_selected_lane c zero data sync enable _ lane hl]
-    exact productive_bank c hc zero data sync enable t lane
+    exact productive_bank c hc zero data sync enable t lane ha
   · rw [sync_after_fill _ _ _ _ _ (by unfold syncLatency; omega),
         show t + 1 + c.bramLatency + c.n - (syncLatency c + c.n) = t by unfold syncLatency; omega]
     rfl
-  · rw [validity_after_fill _ _ _ _ _ (by unfold syncLatency; omega),
+  · rw [validity_after_fill _ _ _ _ _ (by unfold syncLatency; omega) ha,
         show t + 1 + c.bramLatency + c.n - (syncLatency c + c.n) = t by unfold syncLatency; omega]
     rfl
 
@@ -210,15 +214,17 @@ theorem bank_origin_startup (c : RuntimeConfig) (zero : α) (seed : Seed α)
         Casper.DelayBramProg.origin, Casper.DelayBramProg.lastVisit,
         Casper.DelayBramProg.valueOf, initialSample]
   | false =>
-    by_cases hb : t < c.bramLatency
-    · simp [bankSpec, hm, CasperLean.DelayBramProgDp.publicContract,
-        CasperLean.DelayBramProgDp.contract, dpConfig, hb]
-    · have he : t = c.bramLatency := by omega
-      simp [bankSpec, hm, CasperLean.DelayBramProgDp.publicContract,
-        CasperLean.DelayBramProgDp.contract, dpConfig, he,
-        CasperLean.DelayBramProgDp.readSpec, CasperLean.DelayBramProgDp.historyCell,
-        CasperLean.DelayBramProgDp.latestWriter, CasperLean.DelayBramProgDp.initialCell,
-        initialSample]
+    simp only [bankSpec, hm, Bool.false_eq_true, ↓reduceIte,
+      CasperLean.DelayBramProgDp.publicContract, CasperLean.DelayBramProgDp.contract]
+    cases h : CasperLean.DelayBramProgDp.sampleClock (dpConfig c) (dpInputSpec c seed xs lane)
+        t (dpConfig c).latency with
+    | none => rfl
+    | some r =>
+      have hb := CasperLean.DelayBramProgDp.sampleClock_bound _ _ _ _ _ h
+      change r + c.bramLatency ≤ t at hb
+      have : r = 0 := by omega
+      subst r
+      rfl
 
 theorem productive_origin_startup (c : RuntimeConfig) (_hc : SourceLegal c) (zero : α)
     (data : Nat → Nat → α) (sync enable : Nat → Bool) (clock lane : Nat)
@@ -238,14 +244,15 @@ theorem productive_origin_startup (c : RuntimeConfig) (_hc : SourceLegal c) (zer
 /-- Closed event identity for the entire productive trace, including startup. -/
 theorem productive_origin_exact (c : RuntimeConfig) (hc : SourceLegal c) (zero : α)
     (data : Nat → Nat → α) (sync enable : Nat → Bool) (clock lane : Nat)
-    (hl : lane < lanes c) :
+    (hl : lane < lanes c)
+    (ha : Continuous c (productiveInputs data sync enable)) :
     observedOrigin c (productiveSeed c) zero (productiveInputs data sync enable) clock lane =
       if 1 + c.bramLatency + c.n ≤ clock then
         some (clock - (1 + c.bramLatency + c.n), lane) else none := by
   by_cases ht : 1 + c.bramLatency + c.n ≤ clock
   · rw [ite_eq_left ht]
     have he : (clock - (1 + c.bramLatency + c.n)) + 1 + c.bramLatency + c.n = clock := by omega
-    have hp := (productive_public c hc zero data sync enable (clock - (1 + c.bramLatency + c.n)) lane hl).1
+    have hp := (productive_public c hc zero data sync enable (clock - (1 + c.bramLatency + c.n)) lane hl ha).1
     rw [he] at hp
     unfold observedOrigin
     rw [hp]
@@ -257,11 +264,12 @@ theorem productive_origin_exact (c : RuntimeConfig) (hc : SourceLegal c) (zero :
 class. This excludes duplicates before fill as well as among steady outputs. -/
 theorem productive_unique_delivery (c : RuntimeConfig) (hc : SourceLegal c) (zero : α)
     (data : Nat → Nat → α) (sync enable : Nat → Bool) (clock lane event eventLane : Nat)
-    (hl : lane < lanes c) :
+    (hl : lane < lanes c)
+    (ha : Continuous c (productiveInputs data sync enable)) :
     observedOrigin c (productiveSeed c) zero (productiveInputs data sync enable) clock lane =
         some (event, eventLane) ↔
       clock = event + 1 + c.bramLatency + c.n ∧ eventLane = lane := by
-  rw [productive_origin_exact c hc zero data sync enable clock lane hl]
+  rw [productive_origin_exact c hc zero data sync enable clock lane hl ha]
   by_cases ht : 1 + c.bramLatency + c.n ≤ clock
   · rw [ite_eq_left ht]
     simp only [Option.some.injEq, Prod.mk.injEq]
@@ -278,10 +286,11 @@ theorem productive_unique_delivery (c : RuntimeConfig) (hc : SourceLegal c) (zer
 /-- Payloads, including their chosen signed/complex/bit-vector representation,
 are copied exactly; the quantified theorem performs no numeric coercion. -/
 theorem productive_payload_exact (c : RuntimeConfig) (hc : SourceLegal c) (zero : α)
-    (data : Nat → Nat → α) (sync enable : Nat → Bool) (t lane : Nat) (hl : lane < lanes c) :
+    (data : Nat → Nat → α) (sync enable : Nat → Bool) (t lane : Nat) (hl : lane < lanes c)
+    (ha : Continuous c (productiveInputs data sync enable)) :
     ((outputAt c zero (productiveSeed c) (productiveInputs data sync enable)
       (t + 1 + c.bramLatency + c.n)).data lane).map Sample.value = some (data t lane) := by
-  rw [(productive_public c hc zero data sync enable t lane hl).1]
+  rw [(productive_public c hc zero data sync enable t lane hl ha).1]
   rfl
 
 theorem sync_and_data_latency_witness :

@@ -282,19 +282,25 @@ theorem valid_frame_progress (c : Config) (xs : Nat → Input) (frameStart j : N
   have hl := c.length_ge
   constructor
   · apply (valid_exact_window c xs (frameStart + c.length + j)).2
-    right
     exact ⟨frameStart + c.length - 1, by omega, hr, by omega⟩
   · have hd := event_delivery c (fun s => (xs s).newAcc) (frameStart + j)
     have ht : frameStart + j + c.length = frameStart + c.length + j := by omega
     simpa only [ht] using hd
 
-/-- Startup clears feedback for every first-vector input, regardless of the
-new_acc history.  The first vector therefore has singleton event histories. -/
+/-- Empty initial history gives a singleton on first delivery even without a request. -/
 theorem first_vector_identity (c : Config) (ns : Nat → Bool) (j : Nat)
     (hj : j < c.length) : histories c ns (c.length + j) 0 = [j] := by
-  have hv : specValid c ns j = true := (pulse_window c ns j).2 (Or.inl hj)
-  have hh := reset_keeps_current_event c ns j hv
-  simpa only [Nat.add_comm] using hh
+  rw [Nat.add_comm, histories_feedback, histories_startup c ns j 0 (by omega)]
+  simp
+
+theorem cold_start_quiet (c : Config) (xs : Nat → Input) (t : Nat)
+    (quiet : ∀ s < t, (xs s).newAcc = false) :
+    (observe c (run c xs t)).valid = false := by
+  change outputValid c (run c xs t) = false
+  apply Bool.eq_false_iff.mpr
+  intro hv
+  obtain ⟨s, hs, hr, _⟩ := (valid_exact_window c xs t).mp hv
+  simp [rising, quiet s hs] at hr
 
 def firstVectorInput (c : Config) (t : Nat) : Input :=
   ⟨singlePulse (c.length - 1) t, Int.ofNat (t + 1)⟩
@@ -313,7 +319,6 @@ theorem useful_operation (c : Config) (j : Nat) (hj : j < c.length) :
   · rw [valid_contract]
     change specValid c (singlePulse (c.length - 1)) (c.length + j) = true
     apply (single_pulse_window c (c.length - 1) (c.length + j)).2
-    right
     constructor <;> omega
   · constructor
     · rw [output_bits_contract]
@@ -351,7 +356,7 @@ theorem request_exact (xs : Nat → Input) (s : Nat) :
 /-- CASPER-354. The physical output and the registered DSP selector follow the
 same union of input windows. The current input cannot start a window at t. -/
 theorem embedded_windows (c : Config) (xs : Nat → Input) (t : Nat) :
-    let active := t < c.length ∨ ∃ s, s < t ∧ (xs s).newAcc = true ∧
+    let active := ∃ s, s < t ∧ (xs s).newAcc = true ∧
       (s = 0 ∨ (xs (s - 1)).newAcc = false) ∧ t ≤ s + c.length
     ((observe c (run c xs t)).valid = true ↔ active) ∧
     ((run c xs (t + 1)).dsp.op = 12 ↔ active) ∧
@@ -380,8 +385,9 @@ theorem restart_window (c : Config) (xs : Nat → Input) (s t : Nat)
         intro h'
         exact last u h' hut ((request_exact xs u).1 hu)
       omega
-  rw [run_pulse, pulseRun_count, valid_contract, specValid, he, decide_eq_true_eq]
-  exact ⟨rfl, by omega⟩
+  rw [run_pulse, pulseRun_count, countSpec, valid_contract, specValid, he, decide_eq_true_eq]
+  simp
+  omega
 
 /-- Held input can start at any clock after any history. This includes the
 first low output while the request is still asserted, and all later clocks. -/
@@ -415,8 +421,8 @@ theorem active_restart (c : Config) (xs : Nat → Input) (a b : Nat)
   · intro t ht he
     apply (valid_exact_window c xs t).2
     by_cases h : b < t
-    · exact .inr ⟨b, h, (request_exact xs b).2 hb, he⟩
-    · exact .inr ⟨a, ht, (request_exact xs a).2 ha, by omega⟩
+    · exact ⟨b, h, (request_exact xs b).2 hb, he⟩
+    · exact ⟨a, ht, (request_exact xs a).2 ha, by omega⟩
   · intro h
     have hv := (restart_window c xs b (b + c.length + 1) hb (by omega)
       (fun u hu ht => h u hu (by omega))).2
@@ -425,7 +431,7 @@ theorem active_restart (c : Config) (xs : Nat → Input) (a b : Nat)
 /-- The selected window clears feedback only. The input word is consumed on
 every clock and reappears in its lane exactly one vector later. -/
 theorem window_feedback (c : Config) (xs : Nat → Input) (t : Nat) :
-    let active := t < c.length ∨ ∃ s, s < t ∧ requestAt xs s ∧ t ≤ s + c.length
+    let active := ∃ s, s < t ∧ requestAt xs s ∧ t ≤ s + c.length
     let input := ((xs t).numerator % (2 ^ 48 : Int)).toNat
     let later := outputBits c (run c xs (t + c.length))
     (active → later = input % 2 ^ c.width) ∧
@@ -456,11 +462,10 @@ theorem overlap_delivery (c : Config) (s : Nat) (late : c.length ≤ s) :
   refine ⟨?_, reset, service, stop ?_⟩
   · apply Bool.eq_false_iff.mpr
     intro hv
-    rcases (valid_exact_window c xs s).1 hv with h | ⟨u, hu, hr, _⟩
-    · omega
-    · have high := ((request_exact xs u).1 hr).1
-      simp only [xs, pairedRequests, decide_eq_true_eq] at high
-      omega
+    obtain ⟨u, hu, hr, _⟩ := (valid_exact_window c xs s).mp hv
+    have high := ((request_exact xs u).1 hr).1
+    simp only [xs, pairedRequests, decide_eq_true_eq] at high
+    omega
   · intro u hu _ hr
     have high := hr.1
     simp only [xs, pairedRequests, decide_eq_true_eq] at high

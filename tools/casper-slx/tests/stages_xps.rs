@@ -125,6 +125,47 @@ fn every_xps_mask_has_a_native_default_stage_or_platform() {
 }
 
 #[test]
+fn mts_requires_the_enabled_master_of_the_same_converter() {
+    for master in [224, 228] {
+        let enable = format!("Tile{master}_enable");
+        let mts = format!("t{master}_enable_mts");
+        let only_mts = translate("rfdc", &[(&mts, "on")]);
+        assert!(!only_mts.diagnostics.is_empty());
+        for tile in master + 1..master + 4 {
+            let active = format!("Tile{tile}_enable");
+            let sync = format!("t{tile}_enable_mts");
+            resolved("rfdc", &[(&active, "off"), (&sync, "on")]);
+            let mut edits = vec![
+                (active.as_str(), "on"),
+                (sync.as_str(), "on"),
+                (&enable, "1"),
+            ];
+            let bad = translate("rfdc", &edits);
+            assert!(
+                bad.diagnostics
+                    .iter()
+                    .any(|d| d.contains(&format!("Tile {master}")))
+            );
+            assert!(!bad.lean.contains("def platform0 "));
+            edits.push((&mts, "1"));
+            resolved("rfdc", &edits);
+        }
+    }
+}
+
+#[test]
+fn ddr4_burst_address_width() {
+    for width in ["1", "30-3"] {
+        resolved("ddr4", &[("user_addr_width", width)]);
+    }
+    for width in ["0", "28", "missing_width"] {
+        let bad = translate("ddr4", &[("user_addr_width", width)]);
+        assert!(!bad.diagnostics.is_empty());
+        assert!(!bad.lean.contains("def stage0 "));
+    }
+}
+
+#[test]
 fn adc_masks_resolve_layout_width_and_sync_preconditions() {
     let adc = resolved("adc_sim", &[("nStreams", "2"), ("bit_width", "6+4")]);
     assert!(adc.contains(".block 10 1 w bp (.allElements lanes) fill"));

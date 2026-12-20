@@ -23,17 +23,16 @@ theorem depth_positive (c : Config) : 0 < c.depth := by
     | succ bits ih =>
       simp only [Nat.pow_succ]
       omega
-  exact h c.ramBits
+  exact h (c.ramBits + 1)
 
-theorem runtime_depth_at_least_two (c : Config) (hc : RuntimeConfig c) :
-    2 ≤ c.depth := by
-  cases hb : c.ramBits with
-  | zero => simp [RuntimeConfig, hb] at hc
-  | succ bits =>
-    rw [Config.depth, hb, Nat.pow_succ]
-    have hp := depth_positive ({ ramBits := bits, latency := 0, async := false } : Config)
-    simp only [Config.depth] at hp
-    omega
+theorem depth_gt_one (c : Config) : 1 < c.depth := by
+  unfold Config.depth
+  rw [Nat.pow_succ]
+  have hp : 0 < 2 ^ c.ramBits := Nat.pow_pos (by decide)
+  omega
+
+theorem runtime_depth_at_least_two (c : Config) (_hc : RuntimeConfig c) :
+    2 ≤ c.depth := depth_gt_one c
 
 theorem wrapSub_bounded (depth address delay : Nat) (hd : 0 < depth) :
     wrapSub depth address delay < depth := by
@@ -62,14 +61,19 @@ theorem writeAddress_bounded (c : Config) (xs : Nat → Input α) (t : Nat) :
 
 theorem readAddress_bounded (c : Config) (xs : Nat → Input α) (t : Nat) :
     readAddress c xs t < c.depth := by
-  cases t with
+  induction t with
   | zero => exact depth_positive c
-  | succ t => exact wrapSub_bounded _ _ _ (depth_positive c)
+  | succ t ih =>
+    rw [readAddress]
+    split
+    · exact wrapSub_bounded _ _ _ (depth_positive c)
+    · exact ih
 
-theorem registered_address_arithmetic (c : Config) (xs : Nat → Input α) (t : Nat) :
+theorem registered_address_arithmetic (c : Config) (xs : Nat → Input α) (t : Nat)
+    (ha : advances c (xs t) = true) :
     (readAddress c xs (t + 1) + (xs t).delay % c.depth) % c.depth =
       writeAddress c xs t := by
-  simpa [readAddress, writeAddress] using
+  simpa [readAddress, ha, writeAddress] using
     wrapSub_arithmetic c.depth (writeAddress c xs t) (xs t).delay (depth_positive c)
 
 theorem latestWriter_some_iff (c : Config) (xs : Nat → Input α)
@@ -79,7 +83,7 @@ theorem latestWriter_some_iff (c : Config) (xs : Nat → Input α)
   induction time with
   | zero => simp [latestWriter, LatestAt]
   | succ time ih =>
-    by_cases ha : address = writeAddress c xs time
+    by_cases ha : advances c (xs time) = true ∧ address = writeAddress c xs time
     · simp only [latestWriter, ite_eq_left ha, Option.some.injEq]
       constructor
       · intro he
@@ -118,11 +122,11 @@ theorem latestWriter_some_iff (c : Config) (xs : Nat → Input α)
 theorem latestWriter_none_iff (c : Config) (xs : Nat → Input α)
     (time address : Nat) :
     latestWriter c xs time address = none ↔
-      ∀ event, event < time → address ≠ writeAddress c xs event := by
+      ∀ event, event < time → ¬(advances c (xs event) = true ∧ address = writeAddress c xs event) := by
   induction time with
   | zero => simp [latestWriter]
   | succ time ih =>
-    by_cases ha : address = writeAddress c xs time
+    by_cases ha : advances c (xs time) = true ∧ address = writeAddress c xs time
     · simp only [latestWriter, ite_eq_left ha, reduceCtorEq]
       constructor
       · intro h
@@ -142,9 +146,9 @@ theorem latestWriter_none_iff (c : Config) (xs : Nat → Input α)
 theorem historyCell_succ (c : Config) (zero : α) (xs : Nat → Input α)
     (time address : Nat) :
     historyCell c zero xs (time + 1) address =
-      if address = writeAddress c xs time then eventCell xs time
+      if advances c (xs time) = true ∧ address = writeAddress c xs time then eventCell xs time
       else historyCell c zero xs time address := by
-  by_cases h : address = writeAddress c xs time
+  by_cases h : advances c (xs time) = true ∧ address = writeAddress c xs time
   · simp [historyCell, latestWriter, h]
   · simp [historyCell, latestWriter, h]
 
@@ -182,16 +186,17 @@ theorem run_clock (c : Config) (zero : α) (xs : Nat → Input α) (t : Nat) :
 theorem run_writeAddress (c : Config) (zero : α) (xs : Nat → Input α) (t : Nat) :
     (run c zero xs t).wrAddr = writeAddress c xs t := by
   induction t with
-  | zero => simp [run, initialState, writeAddress, advanceCount]
+  | zero => simp [run, initialState, writeAddress, advanceCount, Nat.mod_eq_of_lt (depth_gt_one c)]
   | succ t ih =>
-    simp only [run, step, ih, writeAddress, advanceCount]
-    simp [Nat.add_mod]
+    cases ha : advances c (xs t) <;>
+      simp [run, step, ih, writeAddress, advanceCount, tickIncrement, ha, ← Nat.add_assoc,
+        Nat.mod_add_mod]
 
 theorem run_readAddress (c : Config) (zero : α) (xs : Nat → Input α) (t : Nat) :
     (run c zero xs t).rdAddr = readAddress c xs t := by
-  cases t with
+  induction t with
   | zero => rfl
-  | succ t => simp [run, step, readAddress, run_writeAddress]
+  | succ t ih => simp [run, step, readAddress, run_writeAddress, ih]
 
 theorem run_memory (c : Config) (zero : α) (xs : Nat → Input α)
     (t address : Nat) :
@@ -217,7 +222,7 @@ theorem memory_outside_depth (c : Config) (zero : α) (xs : Nat → Input α)
   rw [run_memory]
   have hw : latestWriter c xs time address = none := by
     apply (latestWriter_none_iff c xs time address).mpr
-    intro event _ he
+    intro event _ ⟨_, he⟩
     have hb := writeAddress_bounded c xs event
     omega
   simp [historyCell, hw]
@@ -228,47 +233,30 @@ theorem run_registers (c : Config) (zero : α) (xs : Nat → Input α) (t : Nat)
   induction t with
   | zero =>
     intro i
-    simp [run, initialState, registerSpec]
+    simp [run, initialState, registerSpec, sampleClock]
   | succ t ih =>
     intro i
-    change shiftRegisters (run c zero xs t).registers
-      ((run c zero xs t).memory (run c zero xs t).rdAddr) i = _
-    rw [run_read]
-    unfold shiftRegisters
+    simp only [run, step, run_read, registerSpec, sampleClock]
     split
-    · rename_i hi
-      simp [registerSpec, hi]
-    · rename_i hi
-      rw [ih]
-      unfold registerSpec
-      dsimp only
-      by_cases ht : i.val < t + 1
-      · have hp : i.val - 1 < t := by omega
-        simp only [ite_eq_left hp, ite_eq_left ht]
-        congr 2
-        omega
-      · have hp : ¬i.val - 1 < t := by omega
-        simp only [ite_eq_right hp, ite_eq_right ht]
+    · unfold shiftRegisters
+      split
+      · rename_i hi
+        simp [hi, sampleClock]
+      · rename_i hi
+        rw [ih]
+        simp [registerSpec, Nat.sub_add_cancel (Nat.one_le_iff_ne_zero.mpr hi)]
+    · exact ih i
 
-/-- Main interpreter-to-independent-history refinement, for every finite prefix. -/
 theorem observe_eq_contract (c : Config) (zero : α) (xs : Nat → Input α) (t : Nat) :
     observe c zero xs t = contract c zero xs t := by
   unfold observe output
   split
   · rename_i hzero
     rw [run_read]
-    simp [contract, hzero]
+    simp [contract, hzero, sampleClock]
   · rename_i hpos
     rw [run_registers]
-    unfold registerSpec contract
-    dsimp only
-    by_cases ht : t < c.latency
-    · have hr : ¬c.latency - 1 < t := by omega
-      simp only [ite_eq_right hr, ite_eq_left ht]
-    · have hr : c.latency - 1 < t := by omega
-      simp only [ite_eq_left hr, ite_eq_right ht]
-      congr 2
-      omega
+    simp [registerSpec, contract, Nat.sub_add_cancel (Nat.one_le_iff_ne_zero.mpr hpos)]
 
 theorem dout_eq_publicContract (c : Config) (zero : α) (xs : Nat → Input α) (t : Nat) :
     dout c zero xs t = publicContract c zero xs t := by
@@ -295,89 +283,95 @@ theorem family_contract (c : Config) (_hc : RuntimeConfig c)
   · rw [run_readAddress]
     exact readAddress_bounded c xs t
 
-/-- Every RAM read is delivered exactly `latency` physical clocks later. -/
-theorem exact_read_latency (c : Config) (zero : α) (xs : Nat → Input α) (t : Nat) :
-    observe c zero xs (t + c.latency) = some (readSpec c zero xs t) := by
-  rw [observe_eq_contract]
-  have ht : ¬t + c.latency < c.latency := by omega
-  simp [contract, ht]
-
-theorem startup_iff (c : Config) (zero : α) (xs : Nat → Input α) (t : Nat) :
-    observe c zero xs t = none ↔ t < c.latency := by
-  rw [observe_eq_contract]
-  unfold contract
-  split <;> simp_all
-
-theorem initial_read_delivery (c : Config) (zero : α) (xs : Nat → Input α) :
-    observe c zero xs c.latency = some (initialCell zero) := by
-  simpa [readSpec, readAddress, historyCell, latestWriter] using
-    exact_read_latency c zero xs 0
-
-/-- No fairness hypothesis is needed for register delivery once physical clocks
-are supplied. Initial zero cells remain real outputs in this resolved model. -/
-theorem clock_progress (c : Config) (zero : α) (xs : Nat → Input α) (t : Nat) :
-    ∃ cell : Cell α, observe c zero xs (t + c.latency) = some cell := by
-  exact ⟨readSpec c zero xs t, exact_read_latency c zero xs t⟩
-
-/-- Necessary and sufficient contributing-event identity, independent of payload. -/
-theorem delivered_event_iff (c : Config) (zero : α) (xs : Nat → Input α)
-    (time event : Nat) :
-    observe c zero xs time = some (eventCell xs event) ↔
-      c.latency ≤ time ∧
-      LatestAt c xs (time - c.latency)
-        (readAddress c xs (time - c.latency)) event := by
-  rw [observe_eq_contract]
-  unfold contract
-  by_cases ht : time < c.latency
-  · have hn : ¬c.latency ≤ time := by omega
-    simp [ht, hn]
-  · have hl : c.latency ≤ time := by omega
-    simp only [ite_eq_right ht, Option.some.injEq, hl, true_and]
-    exact historyCell_event_iff c zero xs (time - c.latency)
-      (readAddress c xs (time - c.latency)) event
-
-/-- Input-side address service suffices for delivery; no output behavior is assumed. -/
-theorem selected_event_delivery (c : Config) (zero : α) (xs : Nat → Input α)
-    (time event : Nat)
-    (h : LatestAt c xs time (readAddress c xs time) event) :
-    observe c zero xs (time + c.latency) = some (eventCell xs event) := by
-  rw [exact_read_latency]
-  congr 1
-  exact (historyCell_event_iff c zero xs time (readAddress c xs time) event).mpr h
-
-/-- The data path copies the selected payload exactly: this is polymorphic in
-all payload metadata, bit widths, signed encodings, and real/complex packing. -/
-theorem selected_payload_preserved (c : Config) (zero : α) (xs : Nat → Input α)
-    (time event : Nat)
-    (h : LatestAt c xs time (readAddress c xs time) event) :
-    dout c zero xs (time + c.latency) = some (xs event).data := by
-  unfold dout
-  rw [selected_event_delivery c zero xs time event h]
-  rfl
-
-theorem write_occurs_on_every_clock (c : Config) (s : State c α) (x : Input α) :
-    (step c s x).memory s.wrAddr = (⟨some s.clock, x.data⟩ : Cell α) := by
-  simp [step]
+theorem async_stall_preserves (c : Config) (s : State c α) (x : Input α)
+    (mode : c.async = true) (stall : x.en = false) :
+    step c s x = {s with clock := s.clock + 1} ∧
+    output c (step c s x) = output c s := by
+  simp [step, advances, mode, stall, output]
 
 theorem async_counter_holds (c : Config) (s : State c α) (x : Input α)
-    (hc : c.async = true) (hx : x.en = false) (hw : s.wrAddr < c.depth) :
+    (hc : c.async = true) (hx : x.en = false) (_hw : s.wrAddr < c.depth) :
     (step c s x).wrAddr = s.wrAddr := by
-  simp [step, tickIncrement, advances, hc, hx, Nat.mod_eq_of_lt hw]
+  rw [(async_stall_preserves c s x hc hx).1]
 
 theorem synchronous_counter_advances (c : Config) (s : State c α) (x : Input α)
     (hc : c.async = false) :
     (step c s x).wrAddr = (s.wrAddr + 1) % c.depth := by
-  simp [step, tickIncrement, advances, hc]
+  simp [step, advances, hc]
 
-/-- Changing enable alone never gates writes, reads, or either pipeline. -/
-theorem enable_only_changes_counter (c : Config) (s : State c α)
-    (left right : Input α) (hd : left.data = right.data) (hdelay : left.delay = right.delay) :
-    (step c s left).memory = (step c s right).memory ∧
-    (step c s left).rdAddr = (step c s right).rdAddr ∧
-    (step c s left).registers = (step c s right).registers := by
-  simp [step, hd, hdelay]
+theorem sampleClock_none (c : Config) (xs : Nat → Input α) (t k : Nat) :
+    sampleClock c xs t k = none ↔ advanceCount c xs t < k := by
+  induction t generalizing k with
+  | zero => cases k <;> simp [sampleClock, advanceCount]
+  | succ t ih =>
+    cases k with
+    | zero => simp [sampleClock]
+    | succ k =>
+      cases ha : advances c (xs t) <;> simp [sampleClock, advanceCount, tickIncrement, ha, ih]
 
-/-- Finite-prefix consistency makes the statements cover unbounded operation. -/
+theorem startup_iff (c : Config) (zero : α) (xs : Nat → Input α) (t : Nat) :
+    observe c zero xs t = none ↔ advanceCount c xs t < c.latency := by
+  simp [observe_eq_contract, contract, sampleClock_none]
+
+theorem clock_progress (c : Config) (zero : α) (xs : Nat → Input α) (t : Nat)
+    (h : c.latency ≤ advanceCount c xs t) :
+    ∃ cell : Cell α, observe c zero xs t = some cell := by
+  cases ho : observe c zero xs t with
+  | none => exact False.elim (Nat.not_lt.mpr h ((startup_iff c zero xs t).mp ho))
+  | some v => exact ⟨v, rfl⟩
+
+theorem sampleClock_bound (c : Config) (xs : Nat → Input α) (t k r : Nat)
+    (h : sampleClock c xs t k = some r) : r + k ≤ t := by
+  induction t generalizing k with
+  | zero => cases k <;> simp [sampleClock] at h <;> omega
+  | succ t ih =>
+    cases k with
+    | zero => simp [sampleClock] at h; omega
+    | succ k =>
+      rw [sampleClock] at h
+      split at h <;> have := ih _ h <;> omega
+
+theorem sampleClock_continuous (c : Config) (xs : Nat → Input α)
+    (ha : ∀ t, advances c (xs t) = true) (t k : Nat) :
+    sampleClock c xs t k = if k ≤ t then some (t-k) else none := by
+  induction t generalizing k with
+  | zero => cases k <;> simp [sampleClock]
+  | succ t ih => cases k <;> simp [sampleClock, ha, ih]
+
+theorem exact_read_latency (c : Config) (zero : α) (xs : Nat → Input α) (t : Nat)
+    (ha : ∀ u, advances c (xs u) = true) :
+    observe c zero xs (t + c.latency) = some (readSpec c zero xs t) := by
+  simp [observe_eq_contract, contract, sampleClock_continuous c xs ha]
+
+theorem initial_read_delivery (c : Config) (zero : α) (xs : Nat → Input α)
+    (ha : ∀ u, advances c (xs u) = true) :
+    observe c zero xs c.latency = some (initialCell zero) := by
+  simpa [readSpec, readAddress, historyCell, latestWriter] using
+    exact_read_latency c zero xs 0 ha
+
+theorem delivered_event_iff (c : Config) (zero : α) (xs : Nat → Input α)
+    (time event : Nat) :
+    observe c zero xs time = some (eventCell xs event) ↔
+      ∃ r, sampleClock c xs time c.latency = some r ∧
+        LatestAt c xs r (readAddress c xs r) event := by
+  rw [observe_eq_contract]
+  simp [contract, Option.map_eq_some_iff, readSpec, historyCell_event_iff]
+
+theorem selected_event_delivery (c : Config) (zero : α) (xs : Nat → Input α)
+    (time event : Nat) (ha : ∀ u, advances c (xs u) = true)
+    (h : LatestAt c xs time (readAddress c xs time) event) :
+    observe c zero xs (time + c.latency) = some (eventCell xs event) := by
+  rw [exact_read_latency _ _ _ _ ha]
+  exact congrArg some ((historyCell_event_iff _ _ _ _ _ _).mpr h)
+
+theorem selected_payload_preserved (c : Config) (zero : α) (xs : Nat → Input α)
+    (time event : Nat) (ha : ∀ u, advances c (xs u) = true)
+    (h : LatestAt c xs time (readAddress c xs time) event) :
+    dout c zero xs (time + c.latency) = some (xs event).data := by
+  unfold dout
+  rw [selected_event_delivery c zero xs time event ha h]
+  rfl
+
 theorem run_prefix_consistent (c : Config) (zero : α)
     (left right : Nat → Input α) (time : Nat) :
     (∀ event, event < time → left event = right event) →
@@ -400,63 +394,8 @@ theorem output_prefix_consistent (c : Config) (zero : α)
   rw [run_prefix_consistent c zero left right time h]
 
 /-- A zero resolved delay selects the preceding physical write even during stalls. -/
-theorem zero_delay_latest (c : Config) (xs : Nat → Input α) (time : Nat)
-    (hd : (xs time).delay % c.depth = 0) :
-    LatestAt c xs (time + 1) (readAddress c xs (time + 1)) time := by
-  refine ⟨by omega, ?_, ?_⟩
-  · simp [readAddress, wrapSub, hd, writeAddress]
-  · intro later hafter hbefore
-    omega
-
-/-- Useful operation for all widths, all latency choices, both async modes and
-arbitrary enable histories. The extra address-register clock is indispensable. -/
-theorem zero_delay_delivery (c : Config) (zero : α) (xs : Nat → Input α) (time : Nat)
-    (hd : (xs time).delay % c.depth = 0) :
-    observe c zero xs (time + 1 + c.latency) = some (eventCell xs time) := by
-  exact selected_event_delivery c zero xs (time + 1) time
-    (zero_delay_latest c xs time hd)
-
 def zeroDelayInputs (data : Nat → α) (enable : Nat → Bool) (time : Nat) : Input α :=
   ⟨data time, 0, enable time⟩
-
-theorem zero_delay_stream_contract (c : Config) (zero : α)
-    (data : Nat → α) (enable : Nat → Bool) (time : Nat) :
-    observe c zero (zeroDelayInputs data enable) (time + 1 + c.latency) =
-      some (⟨some time, data time⟩ : Cell α) := by
-  simpa [zeroDelayInputs, eventCell] using
-    zero_delay_delivery c zero (zeroDelayInputs data enable) time (by simp [zeroDelayInputs])
-
-/-- Event stamps rule out loss, duplication, and reordering on the productive
-zero-delay subclass; the unrestricted dynamic-delay contract makes no FIFO claim. -/
-theorem zero_delay_unique_delivery (c : Config) (zero : α)
-    (data : Nat → α) (enable : Nat → Bool) (left right : Nat) :
-    observe c zero (zeroDelayInputs data enable) (left + 1 + c.latency) =
-      observe c zero (zeroDelayInputs data enable) (right + 1 + c.latency) ↔
-      left = right := by
-  rw [zero_delay_stream_contract, zero_delay_stream_contract]
-  constructor
-  · intro h
-    have hc := Option.some.inj h
-    have ho := congrArg (fun cell : Cell α => cell.origin) hc
-    exact Option.some.inj ho
-  · intro h
-    subst right
-    rfl
-
-theorem zero_delay_delivery_order (c : Config) (left right : Nat) :
-    left + 1 + c.latency < right + 1 + c.latency ↔ left < right := by
-  omega
-
-/-- A productive witness exists for every supported runtime parameter choice,
-including async mode with its enable constantly false. -/
-theorem productive_runtime_witness (c : Config) (_hc : RuntimeConfig c) :
-    ∃ xs : Nat → Input Nat, ∀ time,
-      observe c 0 xs (time + 1 + c.latency) = some (⟨some time, time + 1⟩ : Cell Nat) := by
-  refine ⟨zeroDelayInputs (fun time => time + 1) (fun _ => false), ?_⟩
-  intro time
-  exact zero_delay_stream_contract c 0 (fun time => time + 1) (fun _ => false) time
-
-/-! ## Every fixed resolved delay, including the wrap/collision boundary -/
 
 /-- Strictly fewer than one ring's worth of advancing clocks cannot revisit an
 address. Only the elementary quotient/remainder identity is used. -/
@@ -512,44 +451,173 @@ theorem advanceCount_every_clock (c : Config) (xs : Nat → Input α)
 
 theorem writeAddress_every_clock (c : Config) (xs : Nat → Input α)
     (h : ∀ time, advances c (xs time) = true) (time : Nat) :
-    writeAddress c xs time = time % c.depth := by
+    writeAddress c xs time = (1 + time) % c.depth := by
   rw [writeAddress, advanceCount_every_clock c xs h]
 
-theorem fixed_delay_read_address (c : Config) (xs : Nat → Input α)
-    (delay : Nat) (hd : delay < c.depth)
-    (ha : ∀ time, advances c (xs time) = true)
-    (hdelay : ∀ time, (xs time).delay % c.depth = delay) (event : Nat) :
-    readAddress c xs (event + delay + 1) = event % c.depth := by
-  rw [readAddress, writeAddress_every_clock c xs ha]
-  simpa only [wrapSub, hdelay (event + delay), Nat.mod_eq_of_lt hd] using
-    wrapSub_after_add c.depth event delay (depth_positive c) hd
+/-- Even before the first enabled subtraction, the addresses are distinct.
+Covers arbitrary retuning and stalls, with no memory collision convention. -/
+theorem addresses_distinct (c : Config) (zero : α) (xs : Nat → Input α)
+    (margin : ∀ t, (xs t).delay + 1 < c.depth) (t : Nat) :
+    (run c zero xs t).wrAddr ≠ (run c zero xs t).rdAddr := by
+  induction t with
+  | zero => simp [run, initialState]
+  | succ t ih =>
+    simp only [run, step]
+    split
+    · let a := (run c zero xs t).wrAddr
+      let d := (xs t).delay
+      have hd : d + 1 < c.depth := margin t
+      intro he
+      have ar := wrapSub_arithmetic c.depth a d (depth_positive c)
+      change (a + 1) % c.depth = wrapSub c.depth a d at he
+      rw [← he, Nat.mod_eq_of_lt (show d < c.depth by omega), Nat.mod_add_mod] at ar
+      exact residue_ne_inside_period c.depth a (a + 1 + d) (by omega) (by omega) ar
+    · exact ih
 
-/-- The selected write has not been overwritten before its read, even when
-`delay = depth - 1`: in that case the next overwrite is simultaneous with the
-read and the explicitly resolved old-memory priority selects the old event. -/
+theorem advertised_collision_free (c : Config) (zero : α) (xs : Nat → Input α)
+    (within : ∀ t, (xs t).delay ≤ c.maxDelay) (t : Nat) :
+    (run c zero xs t).wrAddr ≠ (run c zero xs t).rdAddr := by
+  apply addresses_distinct
+  intro u
+  have h := within u
+  unfold Config.maxDelay at h
+  unfold Config.depth
+  rw [Nat.pow_succ]
+  have hp : 0 < 2 ^ c.ramBits := Nat.pow_pos (by decide)
+  omega
+
+/-- Only the command sampled at the request clock matters. -/
+theorem requested_delay_latest (c : Config) (xs : Nat → Input α)
+    (delay : Nat) (hd : delay < c.depth)
+    (ha : ∀ time, advances c (xs time) = true) (event : Nat)
+    (cmd : (xs (event + delay)).delay % c.depth = delay) :
+    LatestAt c xs (event + delay + 1)
+      (readAddress c xs (event + delay + 1)) event := by
+  have hr : readAddress c xs (event + delay + 1) = (1 + event) % c.depth := by
+    rw [readAddress, ite_eq_left (ha _), writeAddress_every_clock c xs ha, ← Nat.add_assoc]
+    simpa only [wrapSub, cmd, Nat.mod_eq_of_lt hd] using
+      wrapSub_after_add c.depth (1 + event) delay (depth_positive c) hd
+  rw [hr]
+  unfold LatestAt
+  rw [writeAddress_every_clock c xs ha]
+  refine ⟨by omega, ⟨ha _, rfl⟩, ?_⟩
+  intro later hafter hbefore heq
+  have h := heq.2
+  rw [writeAddress_every_clock c xs ha] at h
+  exact residue_ne_inside_period c.depth (1 + event) (1 + later) (by omega) (by omega) h.symm
+
 theorem fixed_delay_latest (c : Config) (xs : Nat → Input α)
     (delay : Nat) (hd : delay < c.depth)
     (ha : ∀ time, advances c (xs time) = true)
     (hdelay : ∀ time, (xs time).delay % c.depth = delay) (event : Nat) :
     LatestAt c xs (event + delay + 1)
-      (readAddress c xs (event + delay + 1)) event := by
-  refine ⟨by omega, ?_, ?_⟩
-  · rw [fixed_delay_read_address c xs delay hd ha hdelay,
-      writeAddress_every_clock c xs ha]
-  · intro later hafter hbefore heq
-    rw [fixed_delay_read_address c xs delay hd ha hdelay,
-      writeAddress_every_clock c xs ha] at heq
-    exact residue_ne_inside_period c.depth event later hafter (by omega) heq.symm
+      (readAddress c xs (event + delay + 1)) event :=
+  requested_delay_latest c xs delay hd ha event (hdelay _)
 
-/-- Exact useful-operation latency for every resolved delay word, not just zero.
-The hypotheses constrain only the input-side counter service and delay signal. -/
+theorem fixed_delay_read_address (c : Config) (xs : Nat → Input α)
+    (delay : Nat) (hd : delay < c.depth)
+    (ha : ∀ time, advances c (xs time) = true)
+    (hdelay : ∀ time, (xs time).delay % c.depth = delay) (event : Nat) :
+    readAddress c xs (event + delay + 1) = (1 + event) % c.depth := by
+  rw [← writeAddress_every_clock c xs ha]
+  exact (fixed_delay_latest c xs delay hd ha hdelay event).2.1.2
+
+theorem zero_delay_latest (c : Config) (xs : Nat → Input α) (time : Nat)
+    (hd : (xs time).delay % c.depth = 0) (ha : advances c (xs time) = true) :
+    LatestAt c xs (time + 1) (readAddress c xs (time + 1)) time := by
+  refine ⟨by omega, ⟨ha, ?_⟩, ?_⟩
+  · simp [readAddress, ha, wrapSub, hd, writeAddress]
+  · intro later hafter hbefore
+    omega
+
+theorem zero_delay_delivery (c : Config) (zero : α) (xs : Nat → Input α) (time : Nat)
+    (hd : (xs time).delay % c.depth = 0) (ha : ∀ t, advances c (xs t) = true) :
+    observe c zero xs (time + 1 + c.latency) = some (eventCell xs time) :=
+  selected_event_delivery c zero xs _ _ ha (requested_delay_latest c xs 0 (depth_positive c) ha time hd)
+
+theorem advances_mono (c : Config) (xs : Nat → Input α) {i j : Nat} (h : i ≤ j) :
+    advanceCount c xs i ≤ advanceCount c xs j := by
+  induction h with
+  | refl => exact Nat.le_refl _
+  | step _ ih => rw [advanceCount]; omega
+
+/-- Address selection depends on the number of accepted samples between the
+writer and the command, irrespective of intervening disabled clocks. -/
+theorem enabled_command_read (c : Config) (zero : α) (xs : Nat → Input α)
+    (event request : Nat) (he : advances c (xs event) = true)
+    (hr : advances c (xs request) = true)
+    (rank : advanceCount c xs request = advanceCount c xs event + (xs request).delay)
+    (bound : (xs request).delay < c.depth) :
+    readSpec c zero xs (request + 1) = eventCell xs event := by
+  have earlier : event ≤ request := by
+    apply Classical.byContradiction
+    intro h
+    have hle := advances_mono c xs (show request + 1 ≤ event by omega)
+    rw [advanceCount, tickIncrement, ite_eq_left hr] at hle
+    omega
+  unfold readSpec
+  rw [readAddress, ite_eq_left hr, writeAddress, rank, ← Nat.add_assoc,
+    wrapSub_after_add _ _ _ (depth_positive c) bound, historyCell_event_iff]
+  refine ⟨by omega, ⟨he, rfl⟩, ?_⟩
+  intro later hafter hbefore collision
+  have hlo := advances_mono c xs (show event + 1 ≤ later by omega)
+  rw [advanceCount, tickIncrement, ite_eq_left he] at hlo
+  have hhi := advances_mono c xs (show later ≤ request by omega)
+  exact residue_ne_inside_period c.depth (1 + advanceCount c xs event)
+    (1 + advanceCount c xs later) (by omega) (by omega) collision.2.symm
+
+theorem sampleClock_enabled (c : Config) (xs : Nat → Input α) (t k r : Nat)
+    (h : sampleClock c xs t (k+1) = some r) : advances c (xs r) = true := by
+  induction t generalizing k with
+  | zero => simp [sampleClock] at h
+  | succ t ih =>
+    rw [sampleClock] at h
+    split at h
+    · rename_i ht
+      cases k with
+      | zero => simp [sampleClock] at h; exact h ▸ ht
+      | succ k => exact ih k h
+    · exact ih _ h
+
+theorem read_stall (c : Config) (zero : α) (xs : Nat → Input α) (t : Nat)
+    (h : advances c (xs t) ≠ true) :
+    readSpec c zero xs (t+1) = readSpec c zero xs t := by
+  simp [readSpec, readAddress, historyCell_succ, h]
+
+theorem accepted_read_pipeline (c : Config) (zero : α) (xs : Nat → Input α) (t k r : Nat)
+    (h : sampleClock c xs t (k+1) = some r) :
+    (sampleClock c xs t k).map (readSpec c zero xs) = some (readSpec c zero xs (r+1)) := by
+  induction t generalizing k with
+  | zero => simp [sampleClock] at h
+  | succ t ih =>
+    rw [sampleClock] at h
+    split at h
+    · rename_i ht
+      cases k with
+      | zero => simp [sampleClock] at h; subst r; rfl
+      | succ k => rw [sampleClock, ite_eq_left ht]; exact ih _ h
+    · rename_i ht
+      cases k with
+      | zero => simpa only [sampleClock, Option.map_some, read_stall c zero xs t ht] using ih 0 h
+      | succ k => rw [sampleClock, ite_eq_right ht]; exact ih _ h
+
+/-- Exact delivery over arbitrary stalls, in enabled clocks. -/
+theorem enabled_delay_delivery (c : Config) (zero : α) (xs : Nat → Input α)
+    (event request t : Nat) (he : advances c (xs event) = true)
+    (sample : sampleClock c xs t (c.latency+1) = some request)
+    (rank : advanceCount c xs request = advanceCount c xs event + (xs request).delay)
+    (bound : (xs request).delay < c.depth) :
+    observe c zero xs t = some (eventCell xs event) := by
+  rw [observe_eq_contract, contract, accepted_read_pipeline c zero xs _ _ _ sample,
+    enabled_command_read c zero xs event request he (sampleClock_enabled _ _ _ _ _ sample) rank bound]
+
 theorem fixed_delay_delivery (c : Config) (zero : α) (xs : Nat → Input α)
     (delay : Nat) (hd : delay < c.depth)
     (ha : ∀ time, advances c (xs time) = true)
     (hdelay : ∀ time, (xs time).delay % c.depth = delay) (event : Nat) :
     observe c zero xs (event + delay + 1 + c.latency) = some (eventCell xs event) := by
-  exact selected_event_delivery c zero xs (event + delay + 1) event
-    (fixed_delay_latest c xs delay hd ha hdelay event)
+  exact selected_event_delivery c zero xs (event + delay + 1) event ha
+    (requested_delay_latest c xs delay hd ha event (hdelay _))
 
 def fixedDelayInputs (data : Nat → α) (delay : Nat) (time : Nat) : Input α :=
   ⟨data time, delay, true⟩
@@ -593,6 +661,32 @@ theorem every_delay_productive_witness (c : Config) (_hc : RuntimeConfig c)
   refine ⟨fixedDelayInputs (fun event => event + 1) delay, ?_⟩
   intro event
   exact fixed_delay_stream_contract c 0 (fun event => event + 1) delay hd event
+
+theorem zero_delay_stream_contract (c : Config) (zero : α)
+    (data : Nat → α) (enable : Nat → Bool) (time : Nat)
+    (ha : ∀ u, advances c (zeroDelayInputs data enable u) = true) :
+    observe c zero (zeroDelayInputs data enable) (time + 1 + c.latency) =
+      some (⟨some time, data time⟩ : Cell α) :=
+  zero_delay_delivery c zero _ time (by simp [zeroDelayInputs]) ha
+
+theorem zero_delay_unique_delivery (c : Config) (zero : α)
+    (data : Nat → α) (enable : Nat → Bool) (left right : Nat)
+    (ha : ∀ u, advances c (zeroDelayInputs data enable u) = true) :
+    observe c zero (zeroDelayInputs data enable) (left + 1 + c.latency) =
+      observe c zero (zeroDelayInputs data enable) (right + 1 + c.latency) ↔ left = right := by
+  rw [zero_delay_stream_contract _ _ _ _ _ ha, zero_delay_stream_contract _ _ _ _ _ ha]
+  constructor
+  · intro h
+    exact Option.some.inj (congrArg Cell.origin (Option.some.inj h))
+  · rintro rfl; rfl
+
+theorem zero_delay_delivery_order (c : Config) (left right : Nat) :
+    left + 1 + c.latency < right + 1 + c.latency ↔ left < right := by omega
+
+theorem productive_runtime_witness (c : Config) (hc : RuntimeConfig c) :
+    ∃ xs : Nat → Input Nat, ∀ time,
+      observe c 0 xs (time + 1 + c.latency) = some (⟨some time, time + 1⟩ : Cell Nat) :=
+  every_delay_productive_witness c hc 0 (depth_positive c)
 
 end CasperLean.DelayBramProgDp
 

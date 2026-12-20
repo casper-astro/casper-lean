@@ -201,32 +201,31 @@ theorem cast_latency_mismatch_witness :
     (toGateway ⟨0, 0, true⟩ (fun _ => [witnessLane 8]) 0).map Event.origin = some 0 ∧
     (toSimulation ⟨0, 0, true⟩ (fun _ => [witnessLane 8]) 0).map Event.origin = none := by decide
 
-theorem initial_value_is_not_reset (delay : Nat) (fields : List Format)
-    (converted : Nat → List Lane) :
-    fromSimulation delay false fields converted = fromGateway delay fields (fun _ => 0) := by
-  simp [fromSimulation, simulation_disabled]
+theorem initial_word_supplies_disabled_simulation (delay : Nat) (fields : List Format)
+    (converted : Nat → List Lane) (initWord : Nat) :
+    fromSimulation delay false fields converted initWord =
+      fromGateway delay fields (fun _ => cast32 initWord) := rfl
 
 def fromSimulationSpec (delay : Nat) (enabled : Bool) (fields : List Format)
-    (converted : Nat → List Lane) (time : Nat) : Option (Event (List Dyadic)) :=
+    (converted : Nat → List Lane) (initWord time : Nat) : Option (Event (List Dyadic)) :=
   if delay ≤ time then
     some ⟨time - delay, decodeSpec
-      (if enabled then packedSpec (converted (time - delay)) % modulus 32 else 0) fields⟩
+      ((if enabled then packedSpec (converted (time - delay)) else initWord) % modulus 32) fields⟩
   else none
 
 theorem from_simulation_contract (delay : Nat) (enabled : Bool) (fields : List Format)
-    (converted : Nat → List Lane) (time : Nat) :
-    fromSimulation delay enabled fields converted time =
-      fromSimulationSpec delay enabled fields converted time := by
+    (converted : Nat → List Lane) (initWord time : Nat) :
+    fromSimulation delay enabled fields converted initWord time =
+      fromSimulationSpec delay enabled fields converted initWord time := by
   unfold fromSimulation
   rw [from_contract]
-  cases enabled <;>
-    simp [fromSpec, fromSimulationSpec, simulationWord, gain_add_correct, packed_zero, cast32]
+  simp [fromSpec, fromSimulationSpec, simulationWord, gain_add_correct, cast32]
 
 theorem from_simulation_roundtrip (delay : Nat) (converted : Nat → List Lane)
     (fields : List Format) (origin : Nat)
     (legal : legalFrame (converted origin))
     (fixedFormats : (converted origin).map Lane.format = fields) :
-    fromSimulation delay true fields converted (origin + delay) =
+    fromSimulation delay true fields converted 0 (origin + delay) =
       some ⟨origin, (converted origin).map (fun lane => interpret lane.format lane.bits)⟩ := by
   rw [from_simulation_contract]
   simp only [fromSimulationSpec, Nat.le_add_left, ↓reduceIte, Nat.add_sub_cancel,

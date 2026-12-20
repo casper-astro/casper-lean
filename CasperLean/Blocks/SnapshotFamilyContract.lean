@@ -16,6 +16,8 @@ def sourceArm (c : CircuitConfig) (i : Inputs) : Bool :=
   (controlBit i 0 != 0) || (c.raw.extArm && i.arm)
 def sourceCirc (c : CircuitConfig) (i : Inputs) : Bool :=
   (controlBit i 3 != 0) || (c.raw.extCirc && i.circular)
+def sourceStopCirc (c : CircuitConfig) (i : Inputs) (b : Bank) : Signal :=
+  if c.raw.offset then b .offsetCirc5 else flag (sourceCirc c i)
 def sourceInit (b : Bank) : Bool := truth (b .armD1) && !truth (b .armD2)
 def sourceWrite (b : Bank) (i : Inputs) : Bool := if truth (b .validMode) then true else i.write
 def sourceTrigger (b : Bank) (i : Inputs) : Bool := if truth (b .triggerMode) then true else i.trigger
@@ -104,7 +106,7 @@ def equationNext (c : CircuitConfig) (t : Nat) (i : Inputs) (b : Bank) (r : Regi
     (flag ((b .offsetCountD1).bits > (b .offsetParamD1).bits))  -- .offsetCompare
     (if truth (b .offsetInit4) then scalar 0  -- .offsetGo
       else if truth (b .offsetCompare) then scalar 1 else b .offsetGo)
-    (flag (sourceCirc c i))  -- .stopModeD1
+    (sourceStopCirc c i b)  -- .stopModeD1
     (if truth (sourceOffset c t i b).init then b .stopModeD1 else b .stopMode)  -- .stopMode
     (if truth (sourceOffset c t i b).init then scalar 0  -- .stopSeen
       else if truth (sourceOffset c t i b).go && truth (sourceOffset c t i b).stop
@@ -163,6 +165,11 @@ def equationNext (c : CircuitConfig) (t : Nat) (i : Inputs) (b : Bank) (r : Regi
     (b .offsetInit2)  -- .offsetInit3
     (b .offsetInit3)  -- .offsetInit4
     (b .offsetInit4)  -- .offsetInit5
+    (flag (sourceCirc c i))  -- .offsetCirc1
+    (b .offsetCirc1)  -- .offsetCirc2
+    (b .offsetCirc2)  -- .offsetCirc3
+    (b .offsetCirc3)  -- .offsetCirc4
+    (b .offsetCirc4)  -- .offsetCirc5
     ((sourceOffset c t i b).data)  -- .stopData1
     (b .stopData1)  -- .stopData2
     ((sourceOffset c t i b).value)  -- .stopValue1
@@ -214,6 +221,13 @@ theorem address_input_refinement (c : CircuitConfig) (t : Nat) (i : Inputs) (b :
   · simpa [addressFrame,sourceAddressInput,hc] using offset_refinement c t i b
   · simp [addressFrame,sourceAddressInput,hc,evalFrame,eval]
 
+theorem stopCircular_refinement (c : CircuitConfig) (t : Nat) (i : Inputs) (b : Bank) :
+    eval b (inputSignal t i) (stopCircularInput c) = sourceStopCirc c i b := by
+  cases ho : c.raw.offset <;> cases hc : c.raw.extCirc <;>
+    simp [stopCircularInput, sourceStopCirc, circularSignal, sourceCirc, controlBit,
+      eval, inputSignal, truth_flag, flag_false, flag_true, truth, flag, scalar, ho, hc]
+
+set_option maxHeartbeats 800000 in
 /-- Interpreting the source-wired expression circuit gives the independent scalar equations. -/
 theorem expr_refinement (c : CircuitConfig) (t : Nat) (i : Inputs) (b : Bank) (r : Register) :
     eval b (inputSignal t i) (nextExpr c r) = equationNext c t i b r := by
@@ -245,7 +259,7 @@ theorem expr_refinement (c : CircuitConfig) (t : Nat) (i : Inputs) (b : Bank) (r
     cases hv : truth (b .validMode) <;> cases ht : truth (b .triggerMode) <;>
       cases hx : c.raw.value <;>
     dsimp only [nextExpr,equationNext,registerRE,eval] <;>
-    simp [armSignal,circularSignal,initSignal,selectedWrite,selectedTrigger,castInput,controllerInput,controllerDataBits,extraInput,
+    simp [armSignal,circularSignal,stopCircular_refinement,initSignal,selectedWrite,selectedTrigger,castInput,controllerInput,controllerDataBits,extraInput,
       writeRequest,wrapEdge,addressSignal,statusSignal,dramBurst,eval,inputSignal,
       sourceArm,sourceCirc,sourceInit,sourceWrite,sourceTrigger,sourceData,sourceControllerData,sourceValue,
       sourceRequest,sourceWrap,sourceAddress,sourceStatus,controlBit,narrow,scalar,

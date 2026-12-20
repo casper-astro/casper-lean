@@ -35,22 +35,22 @@ example (cfg : Config) (zero : α) (inputs : Nat → Input α)
 
 example (cfg : Config) (zero : α) (inputs : Nat → Input α) (time event : Nat) :
     observe cfg zero inputs time = some (eventCell inputs event) ↔
-      cfg.latency ≤ time ∧
-      LatestAt cfg inputs (time - cfg.latency)
-        (readAddress cfg inputs (time - cfg.latency)) event :=
+      ∃ r, sampleClock cfg inputs time cfg.latency = some r ∧
+        LatestAt cfg inputs r (readAddress cfg inputs r) event :=
   delivered_event_iff cfg zero inputs time event
 
 example (cfg : Config) (zero : α) (inputs : Nat → Input α)
     (time event : Nat)
+    (ha : ∀ t, advances cfg (inputs t) = true)
     (service : LatestAt cfg inputs time (readAddress cfg inputs time) event) :
     dout cfg zero inputs (time + cfg.latency) = some (inputs event).data :=
-  selected_payload_preserved cfg zero inputs time event service
+  selected_payload_preserved cfg zero inputs time event ha service
 
 example (cfg : Config) (width : Nat) (data : Nat → BitVec width)
-    (enable : Nat → Bool) (time : Nat) :
-    dout cfg (0 : BitVec width) (zeroDelayInputs data enable)
+    (time : Nat) :
+    dout cfg (0 : BitVec width) (fixedDelayInputs data 0)
       (time + 1 + cfg.latency) = some (data time) :=
-  all_payload_widths_preserved cfg width data enable time
+  all_payload_widths_preserved cfg width data time
 
 example (cfg : Config) (hc : RuntimeConfig cfg) (delay : Nat) (hd : delay < cfg.depth) :
     ∃ inputs : Nat → Input Nat, ∀ event,
@@ -88,5 +88,14 @@ example :
 example (time : Nat) :
     observe retuningConfig 0 avoidingInputs time ≠ some (eventCell avoidingInputs 0) :=
   retuning_can_lose_an_event_forever time
+
+example (cfg : Config) (s : State cfg Nat) (x : Input Nat)
+    (mode : cfg.async = true) (stall : x.en = false) :
+    step cfg s x = {s with clock := s.clock + 1} :=
+  (async_stall_preserves cfg s x mode stall).1
+
+example (cfg : Config) (xs : Nat → Input Nat) (limit : ∀ t, (xs t).delay ≤ cfg.maxDelay)
+    (t : Nat) : (run cfg 0 xs t).wrAddr ≠ (run cfg 0 xs t).rdAddr :=
+  advertised_collision_free cfg 0 xs limit t
 
 end CasperLean.DelayBramProgDp.Client

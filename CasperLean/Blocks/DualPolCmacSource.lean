@@ -4,7 +4,7 @@ import Std
 # Pinned dual-polarization CMAC source structure
 
 Exact catalog: `casper_library_correlator/dual_pol_cmac`.
-Source commit: `6989d899ee09873333fdad1b6c182869bcfa027f`.
+Source commit: `e34036bdf1b0abb6ae836053ebd91ffd550894d4`.
 This module proves finite properties of the represented source graph. The
 fail-closed source checker binds these inventories to the archived XML bytes.
 The four child templates represent direct CMAC graphs after normalizing SIDs;
@@ -135,8 +135,8 @@ def derivedExpressions : List (String × String) :=
 def forwardedChildSettings : List (String × String) :=
   [("mult_latency", "mult_latency"), ("add_latency", "add_latency"),
    ("acc_len", "acc_len"), ("n_bits_a", "n_bits_in"),
-   ("n_bits_b", "n_bits_in"), ("bin_pt_a", "n_bits_in-1"),
-   ("bin_pt_b", "n_bits_in-1"),
+   ("n_bits_b", "n_bits_in"), ("bin_pt_a", "bin_pt_in"),
+   ("bin_pt_b", "bin_pt_in"),
    ("multiplier_implementation", "multiplier_implementation"),
    ("LinkStatus", "inactive")]
 
@@ -241,28 +241,38 @@ theorem lane_order :
 
 /-- Arithmetic interpretation of the mask expressions. These do not assert
 that unresolved MATLAB expressions or vendor zero-width blocks are accepted. -/
-def childInputPoint (n : Int) : Int := n - 1
+def childInputPoint (binPointIn : Int) : Int := binPointIn
 
-def childOutputPoint (n : Int) (_binPointIn : Int) : Int :=
-  childInputPoint n + childInputPoint n
+def childProductPoint (binPointIn : Int) : Int :=
+  childInputPoint binPointIn + childInputPoint binPointIn
 
+def childChainPoint (n : Int) : Int := 2 * n - 2
+
+def childOutputPoint (n binPointIn : Int) : Int :=
+  max (childProductPoint binPointIn) (childChainPoint n)
+
+/-- Accumulator and chain component width before binary-point alignment at the output adder. -/
 def childOutputWidth (n growth : Int) : Int := 2 * n + 1 + growth
 
 theorem child_output_point_exact (n b : Int) :
-    childOutputPoint n b = 2 * n - 2 := by
-  simp only [childOutputPoint, childInputPoint]
+    childOutputPoint n b = max (2 * b) (2 * n - 2) := by
+  simp only [childOutputPoint, childProductPoint, childInputPoint, childChainPoint]
   omega
 
-theorem input_binary_point_ignored (n b b' : Int) :
-    childOutputPoint n b = childOutputPoint n b' := by rfl
+theorem input_binary_point_forwarded (b : Int) :
+    childInputPoint b = b ∧ childProductPoint b = 2 * b ∧
+    ("bin_pt_a", "bin_pt_in") ∈ forwardedChildSettings ∧
+    ("bin_pt_b", "bin_pt_in") ∈ forwardedChildSettings := by
+  refine ⟨rfl, by simp [childProductPoint, childInputPoint]; omega, by decide, by decide⟩
 
-theorem accumulator_decode_point_matches (n growth b : Int) :
-    childOutputWidth n growth - growth - 3 = childOutputPoint n b := by
-  simp only [childOutputWidth, childOutputPoint, childInputPoint]
+theorem accumulator_decode_point_matches (n growth : Int) :
+    childOutputWidth n growth - growth - 3 = childOutputPoint n (n - 1) := by
+  simp only [childOutputWidth, childOutputPoint, childProductPoint, childInputPoint, childChainPoint]
   omega
 
-theorem nondefault_binary_point_distinguishes :
-    childOutputPoint 4 0 = 6 ∧ childOutputPoint 4 0 ≠ 2 * (0 : Int) := by decide
+theorem nondefault_binary_point_propagated :
+    childProductPoint 0 = 0 ∧ childProductPoint 3 = 6 ∧
+    childOutputPoint 4 4 = 8 ∧ childOutputPoint 4 3 = 6 := by decide
 
 structure NamedNode where
   name : String

@@ -286,15 +286,14 @@ theorem two_stream_growth_resolved :
     FinalWidthsAgree p ∧ FftUnscrambler.packMSB 16 [1, 0] = 65536 := by
   exact ⟨by decide +kernel, rfl, rfl, rfl⟩
 
-theorem wrapper_zero_width_precedes_core (bcuSync finalSync : Bool) :
-    let p : Parameters := { fftSize := 3, nInputs := 2, inputBitWidth := 0, binPtIn := 0 }
+theorem wrapper_zero_width_rejected (bcuSync finalSync : Bool) :
+    let p : Parameters := { fftSize := 4, nInputs := 1, inputBitWidth := 0, binPtIn := 0 }
     FreshReady p ∧ descendantResolution p bcuSync finalSync =
-      .wrapperExpand "Need non-zero output width!" ∧
-      Blocks.BiplexCoreFamily.resolve (coreParameters p) = .fftTooSmall 1 := by
-  exact ⟨by decide +kernel, rfl, rfl⟩
+      .wrapperExpand "Need non-zero output width!" := by
+  exact ⟨by decide +kernel, rfl⟩
 
 theorem wrapper_popup_precedes_zero_width (bcuSync finalSync : Bool) :
-    let p : Parameters := { fftSize := 3, nInputs := 2, inputBitWidth := 0, binPtIn := 0, overflow := "Flag as error" }
+    let p : Parameters := { fftSize := 4, nInputs := 1, inputBitWidth := 0, binPtIn := 0, overflow := "Flag as error" }
     FreshReady p ∧ descendantResolution p bcuSync finalSync = .wrapperPopup ("overflow", "Flag as error") ∧
       descendantResolution { p with quantization := "unlisted" } bcuSync finalSync =
         .wrapperPopup ("quantization", "unlisted") ∧
@@ -303,9 +302,10 @@ theorem wrapper_popup_precedes_zero_width (bcuSync finalSync : Bool) :
   exact ⟨by decide +kernel, rfl, rfl, rfl⟩
 
 private theorem rejected_scalar_request (p : Parameters) (hp : 0 < p.nInputs)
-    (hf : p.nInputs < p.fftSize) (hs : 0 < p.nStreams) (outside : scalarArithmeticExact p = false) :
+    (hgap : 2 ≤ gap p) (hunscr : badUnscrambler p = false)
+    (hs : 0 < p.nStreams) (outside : scalarArithmeticExact p = false) :
     scalarArithmeticExact p = false ∧ freshPlan p = .boundary .scalarArithmetic ∧ ¬ FreshReady p :=
-  ⟨outside, fresh_plan_scalar_boundary p hp hf hs outside, by simp [FreshReady, outside]⟩
+  ⟨outside, fresh_plan_scalar_boundary p hp hgap hunscr hs outside, by simp [FreshReady, outside]⟩
 
 theorem wrapper_offsets_bounded (p : Parameters) (size index : Nat)
     (hi : index ≤ size) (h : expanderArithmeticExact (2 * directWidth p) size = true) :
@@ -355,7 +355,7 @@ theorem oscillator_volume_underflow_witness :
     let p : Parameters := { fftSize := 8, nInputs := 1, inputBitWidth := 4, binPtIn := 0, coeffBitWidth := 3, calBits := -1078, coeffsBitLimit := -1074, coeffSharing := false, coeffDecimation := false, quantization := "Truncate", overflow := "Wrap", unscramble := false }
     scalarArithmeticExact p = false ∧ freshPlan p = .boundary .scalarArithmetic ∧ ¬ FreshReady p := by
   dsimp only
-  exact rejected_scalar_request _ (by decide : (0 : Int) < 1) (by decide : (1 : Int) < 8)
+  exact rejected_scalar_request _ (by decide : (0 : Int) < 1) (by decide : (2 : Int) ≤ 7) rfl
     (by decide : (0 : Int) < 1) rfl
 
 theorem wide_coefficient_paths_admitted :

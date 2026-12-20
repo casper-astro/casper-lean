@@ -55,11 +55,22 @@ def runReorder (p : BiplexCplxUnscramblerP) (bram : Bool)
   runBlockStreams ins T (primitive p bram second)
     [bcurAt b T 0,en,bcurAt b T (if second then 2 else 1)]
 
+/-- Logical l0 qualifies the left reorder's marker before both consumers.
+Missing samples propagate through the gate. -/
+def runMarker (p : BiplexCplxUnscramblerP) (bram : Bool)
+    (ins : Array BcuStream) (T : Nat) : BcuStream :=
+  let r := runReorder p bram ins T false
+  if p.async then Array.ofFn fun t : Fin (T+1) => do
+    let s ← (bcurAt r T 0)[t.val]?.getD none
+    let v ← (bcurAt r T 1)[t.val]?.getD none
+    return syncTV (s.bits != 0 && v.bits != 0)
+  else bcurAt r T 0
+
 def runCounter (p : BiplexCplxUnscramblerP) (bram : Bool)
     (ins : Array BcuStream) (T : Nat) : BcuOutputs :=
   let r := runReorder p bram ins T false
   runBlockStreams ins T (bcuCounter p)
-    ([bcurAt r T 0] ++ if p.async then [bcurAt r T 1] else [])
+    ([runMarker p bram ins T] ++ if p.async then [bcurAt r T 1] else [])
 
 def runBarrel (p : BiplexCplxUnscramblerP) (bram : Bool)
     (ins : Array BcuStream) (T : Nat) : BcuOutputs :=
@@ -68,7 +79,7 @@ def runBarrel (p : BiplexCplxUnscramblerP) (bram : Bool)
   runBlockStreams ins T (bcuBarrelPrim p)
     ([bcurAt (bcurConv ins T (bcurRel ins T (bcurConstant p ins T)
         (runCounter p bram ins T))) T 0,
-      bcurAt a T 0,bcurAt a T 2,bcurAt b T 2] ++
+      runMarker p bram ins T,bcurAt a T 2,bcurAt b T 2] ++
       if p.async then [bcurAt b T 1] else [])
 
 /-- Concrete optional-stream execution of the source-wired primitive/child
@@ -106,13 +117,17 @@ def childSync (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize) (bram second : Boo
   let c := cfg p hn bram second {w:=1,bool:=true} (childReset rst) (childEnable p en) (fun _ => 0)
   if second=false ∧ p.FFTSize≤2 then c.o1SyncOut t else c.o2SyncOut t
 
+def qualifiedSync (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize) (bram : Bool)
+    (rst en : Nat → Bool) (t : Nat) : Bool :=
+  childSync p hn bram false rst en t && (!p.async || childValid p bram false en t)
+
 def outputData (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize) (bram : Bool)
     (ty : Ty) (rst en : Nat → Bool) (x y : Nat → Nat) (q : Bool) : Nat → Nat :=
-  bcuBarrelBits p (childSync p hn bram false rst en) (childValid p bram false en)
+  bcuBarrelBits p (qualifiedSync p hn bram rst en) (childValid p bram false en)
     (childData p hn bram false ty rst en x y) (childData p hn bram true ty rst en x y) q
 
 def outputSync (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize) (bram : Bool)
-    (rst en : Nat → Bool) : Nat → Bool := delayed 1 false (childSync p hn bram false rst en)
+    (rst en : Nat → Bool) : Nat → Bool := delayed 1 false (qualifiedSync p hn bram rst en)
 
 def outputValid (p : BiplexCplxUnscramblerP) (bram : Bool) (en : Nat → Bool) : Nat → Bool :=
   delayed 1 false (childValid p bram true en)
@@ -259,17 +274,32 @@ theorem child_valid_contract (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize)
     (by simpa [ci] using he) t ht
   simpa only [ci,childValid] using h
 
+theorem marker_contract (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize)
+    (bram : Bool) (ins : Array BcuStream) (T : Nat) (ty : Ty)
+    (rst en : Nat → Bool) (x y : Nat → Nat)
+    (H : InputPrefix p ins T ty rst en x y) (t : Nat) (ht : t≤T) :
+    (runMarker p bram ins T)[t]?.getD none =
+      some (syncTV (qualifiedSync p hn bram rst en t)) := by
+  have hs := child_sync_contract p hn bram false ins T ty rst en x y H t ht
+  have hv := child_valid_contract p hn bram false ins T ty rst en x y H t ht
+  cases ha : p.async
+  · simpa only [runMarker, ha, Bool.false_eq_true, ↓reduceIte, qualifiedSync,
+      Bool.not_false, Bool.true_or, Bool.and_true] using hs
+  · simp only [runMarker, ha, ↓reduceIte, Array.getElem?_ofFn, show t < T + 1 by omega,
+      hs, hv, qualifiedSync]
+    cases childSync p hn bram false rst en t <;> cases childValid p bram false en t <;> rfl
+
 theorem counter_contract (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize)
     (bram : Bool) (ins : Array BcuStream) (T : Nat) (ty : Ty)
     (rst en : Nat → Bool) (x y : Nat → Nat)
     (H : InputPrefix p ins T ty rst en x y) (t : Nat) (ht : t≤T) :
     (bcurAt (runCounter p bram ins T) T 0)[t]?.getD none=
-      some ⟨{w:=p.FFTSize},bcuPhase p (childSync p hn bram false rst en)
+      some ⟨{w:=p.FFTSize},bcuPhase p (qualifiedSync p hn bram rst en)
         (childValid p bram false en) t⟩ := by
   rw [bcurAt_sample]
   exact bcuCounter_run_value p ins T _ _ {w:=1,bool:=true} {w:=1,bool:=true}
-    (childSync p hn bram false rst en) (childValid p bram false en)
-    (fun s hs => by simpa [syncTV] using child_sync_contract p hn bram false ins T ty rst en x y H s hs)
+    (qualifiedSync p hn bram rst en) (childValid p bram false en)
+    (fun s hs => by simpa [syncTV] using marker_contract p hn bram ins T ty rst en x y H s hs)
     (fun _ s hs => by simpa [syncTV] using child_valid_contract p hn bram false ins T ty rst en x y H s hs)
     t ht
 
@@ -279,10 +309,10 @@ theorem selector_contract (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize)
     (H : InputPrefix p ins T ty rst en x y) (t : Nat) (ht : t≤T) :
     (bcurAt (bcurConv ins T (bcurRel ins T (bcurConstant p ins T)
       (runCounter p bram ins T))) T 0)[t]?.getD none=
-      some ⟨{w:=1},bcuSelect p (childSync p hn bram false rst en)
+      some ⟨{w:=1},bcuSelect p (qualifiedSync p hn bram rst en)
         (childValid p bram false en) t⟩ := by
   have h := bcurConv_value ins T _
-    (fun s => decide (2^(p.FFTSize-1)≤bcuPhase p (childSync p hn bram false rst en)
+    (fun s => decide (2^(p.FFTSize-1)≤bcuPhase p (qualifiedSync p hn bram rst en)
       (childValid p bram false en) s))
     (fun s hs => bcurRel_value ins T _ _ _ _ _
       (fun u hu => bcurConstant_value p hn ins T u hu)
@@ -295,9 +325,9 @@ theorem data_contract (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize)
     (H : InputPrefix p ins T ty rst en x y) (q : Bool) (t : Nat) (ht : t≤T) :
     ((run p bram ins T)[if q then 1 else 0]?.bind (·[t]?)).getD none=
       some ⟨ty,outputData p hn bram ty rst en x y q t⟩ := by
-  have h := bcuBarrel_run_data p ins T _ (bcurAt (runReorder p bram ins T false) T 0)
+  have h := bcuBarrel_run_data p ins T _ (runMarker p bram ins T)
     _ _ (bcurAt (runReorder p bram ins T true) T 1) ty
-    (fun s => ⟨{w:=1},bcuSelect p (childSync p hn bram false rst en)
+    (fun s => ⟨{w:=1},bcuSelect p (qualifiedSync p hn bram rst en)
       (childValid p bram false en) s⟩)
     (childData p hn bram false ty rst en x y) (childData p hn bram true ty rst en x y)
     (by simp) (fun s hs => selector_contract p hn bram ins T ty rst en x y H s hs)
@@ -317,9 +347,9 @@ theorem sync_contract (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize)
       some (syncTV (outputSync p hn bram rst en t)) := by
   have h : (bcurAt (runBarrel p bram ins T) T 0)[t]?.getD none=
       some ⟨{w:=1,bool:=true},delayed 1 0
-        (fun s => if childSync p hn bram false rst en s then 1 else 0) t⟩ :=
+        (fun s => if qualifiedSync p hn bram rst en s then 1 else 0) t⟩ :=
     bcuBarrel_run_sync p ins T _ _ _ _ _ {w:=1,bool:=true} _
-      (fun s hs => by simpa [syncTV] using child_sync_contract p hn bram false ins T ty rst en x y H s hs) t ht
+      (fun s hs => by simpa [syncTV] using marker_contract p hn bram ins T ty rst en x y H s hs) t ht
   rw [word_delay] at h
   have hb : (bcurAt (runBarrel p bram ins T) T 0)[t]?.getD none=
       some (syncTV (outputSync p hn bram rst en t)) := h
@@ -440,6 +470,20 @@ theorem valid_alignment (p : BiplexCplxUnscramblerP) (bram : Bool) (en : Nat →
     childValid p bram false en = childValid p bram true en := by
   unfold childValid
   rw [latency_alignment]
+
+/-- The two reorder delays agree, so the left valid used by l0 also
+qualifies the right valid port after the one-clock output barrel. -/
+theorem outputSync_implies_valid (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize)
+    (ha : p.async = true) (bram : Bool) (rst en : Nat → Bool) (t : Nat)
+    (pulse : outputSync p hn bram rst en t = true) :
+    outputValid p bram en t = true := by
+  cases t with
+  | zero => simp [outputSync, delayed] at pulse
+  | succ t =>
+    rw [outputSync, delayed_add, qualifiedSync, ha, Bool.not_true, Bool.false_or,
+      valid_alignment] at pulse
+    rw [outputValid, delayed_add]
+    exact (Bool.and_eq_true_iff.mp pulse).2
 
 /-- Equal pre-delays and post-delays feed identical retriggerable countdowns,
 including held outputs across stalls. -/
@@ -629,7 +673,7 @@ theorem runCounter_eq (p : BiplexCplxUnscramblerP) (bram : Bool)
     runCounter p bram ins T =
       let r := runReorder p bram ins T false
       runBlockStreams ins T (bcuCounter p)
-        ([bcurAt r T 0] ++ if p.async then [bcurAt r T 1] else []) := rfl
+        ([runMarker p bram ins T] ++ if p.async then [bcurAt r T 1] else []) := rfl
 
 theorem runBarrel_eq (p : BiplexCplxUnscramblerP) (bram : Bool)
     (ins : Array BcuStream) (T : Nat) :
@@ -639,7 +683,7 @@ theorem runBarrel_eq (p : BiplexCplxUnscramblerP) (bram : Bool)
       runBlockStreams ins T (bcuBarrelPrim p)
         ([bcurAt (bcurConv ins T (bcurRel ins T (bcurConstant p ins T)
             (runCounter p bram ins T))) T 0,
-          bcurAt a T 0,bcurAt a T 2,bcurAt b T 2] ++
+          runMarker p bram ins T,bcurAt a T 2,bcurAt b T 2] ++
           if p.async then [bcurAt b T 1] else []) := rfl
 
 theorem run_eq (p : BiplexCplxUnscramblerP) (bram : Bool)
@@ -679,12 +723,12 @@ theorem childSync_eq (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize) (bram secon
 theorem outputData_eq (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize) (bram : Bool)
     (ty : Ty) (rst en : Nat → Bool) (x y : Nat → Nat) (q : Bool) :
     outputData p hn bram ty rst en x y q =
-      bcuBarrelBits p (childSync p hn bram false rst en) (childValid p bram false en)
+      bcuBarrelBits p (qualifiedSync p hn bram rst en) (childValid p bram false en)
         (childData p hn bram false ty rst en x y) (childData p hn bram true ty rst en x y) q := rfl
 
 theorem outputSync_eq (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize) (bram : Bool)
     (rst en : Nat → Bool) :
-    outputSync p hn bram rst en = delayed 1 false (childSync p hn bram false rst en) := rfl
+    outputSync p hn bram rst en = delayed 1 false (qualifiedSync p hn bram rst en) := rfl
 
 theorem outputValid_eq (p : BiplexCplxUnscramblerP) (bram : Bool) (en : Nat → Bool) :
     outputValid p bram en =

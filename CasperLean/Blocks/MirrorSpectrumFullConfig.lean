@@ -70,16 +70,16 @@ def selectDelay (r : RawConfig) : Nat :=
 
 def preDelay (r : RawConfig) : Int := directDelay r - (selectDelay r : Int)
 
-/-- Parameters actually forwarded to complex_conj: overflow is always Wrap. -/
+/-- Parameters actually forwarded to complex_conj: overflow is always Saturate. -/
 def childRaw (r : RawConfig) : ComplexConjFull.RawConfig :=
   { nInputs := r.nInputs, nBits := parentWidth r, binPt := parentPoint r,
     floatingPoint := if r.floatingPoint = 1 then 1 else 0,
     floatType := if r.floatType = 2 then 2 else 1,
     expWidth := normalizedExp r, fracWidth := normalizedFrac r,
-    latency := conjLatency r, overflow := "Wrap" }
+    latency := conjLatency r, overflow := "Saturate" }
 
 def drawnChild (r : RawConfig) : ComplexConjFull.Circuit :=
-  ComplexConjFull.activeCircuit (childRaw r) .wrap
+  ComplexConjFull.activeCircuit (childRaw r) .saturate
 
 structure Circuit where
   count : Nat
@@ -94,14 +94,14 @@ structure Circuit where
 
 def Circuit.Valid (c : Circuit) : Prop :=
   0 < c.count ∧ 0 < c.fftBits ∧ 0 < c.parentWidth ∧ c.child.Valid ∧
-  c.child.count = c.count ∧ c.child.overflow = .wrap ∧
+  c.child.count = c.count ∧ c.child.overflow = .saturate ∧
   c.parentWidth = c.child.width ∧
   c.preLatency + c.selectLatency = c.directLatency ∧
   c.selectLatency = min (ceilLog2 c.count) c.directLatency
 
 instance (c : Circuit) : Decidable c.Valid := inferInstanceAs (Decidable
   (0 < c.count ∧ 0 < c.fftBits ∧ 0 < c.parentWidth ∧ c.child.Valid ∧
-    c.child.count = c.count ∧ c.child.overflow = .wrap ∧
+    c.child.count = c.count ∧ c.child.overflow = .saturate ∧
     c.parentWidth = c.child.width ∧
     c.preLatency + c.selectLatency = c.directLatency ∧
     c.selectLatency = min (ceilLog2 c.count) c.directLatency))
@@ -325,7 +325,7 @@ restates the former defect-associated declaration with the fixed action. -/
 theorem child_parameters (r : RawConfig) :
     (childRaw r).nInputs = r.nInputs ∧ (childRaw r).nBits = parentWidth r ∧
     (childRaw r).binPt = parentPoint r ∧ (childRaw r).latency = conjLatency r ∧
-    (childRaw r).overflow = "Wrap" ∧
+    (childRaw r).overflow = "Saturate" ∧
     (childRaw r).expWidth = normalizedExp r ∧
     (childRaw r).fracWidth = normalizedFrac r ∧
     (∀ index, selectorUpgrade index true false = [selectorName index]) := by
@@ -348,7 +348,7 @@ theorem parent_width_pos (c : Circuit) (hc : c.Valid) : 0 < c.parentWidth := hc.
 
 theorem child_count (c : Circuit) (hc : c.Valid) : c.child.count = c.count := hc.2.2.2.2.1
 
-theorem child_wrap (c : Circuit) (hc : c.Valid) : c.child.overflow = .wrap := hc.2.2.2.2.2.1
+theorem child_saturate (c : Circuit) (hc : c.Valid) : c.child.overflow = .saturate := hc.2.2.2.2.2.1
 
 theorem parent_width_le_child (c : Circuit) (hc : c.Valid) :
     c.parentWidth ≤ c.child.width := le_of_eq hc.2.2.2.2.2.2.1
@@ -366,7 +366,7 @@ theorem library_empty : resolve libraryDefaults = .ok none := by decide
 
 theorem initializer_active :
     resolve initializerDefaults = .ok (some
-      ⟨1, 8, 18, ⟨1, 18, 17, .fixed, .wrap, 1, 8, 24⟩, 4, 0, 4, false⟩) := by decide
+      ⟨1, 8, 18, ⟨1, 18, 17, .fixed, .saturate, 1, 8, 24⟩, 4, 0, 4, false⟩) := by decide
 
 theorem empty_invalid_children :
     resolve { libraryDefaults with
@@ -399,7 +399,7 @@ theorem negative_direct_delay_witness :
 /-- Wide fanout now uses one replica clock and zero pre-delay. -/
 theorem wide_fanout_resolves :
     resolve { initializerDefaults with nInputs := 16, bramLatency := 0, negateLatency := 0 } =
-      .ok (some ⟨16, 8, 18, ⟨16, 18, 17, .fixed, .wrap, 0, 8, 24⟩, 1, 1, 0, false⟩) := by decide
+      .ok (some ⟨16, 8, 18, ⟨16, 18, 17, .fixed, .saturate, 0, 8, 24⟩, 1, 1, 0, false⟩) := by decide
 
 theorem child_negative_latency_witness :
     resolve { initializerDefaults with bramLatency := 2, negateLatency := -1 } =
@@ -408,44 +408,44 @@ theorem child_negative_latency_witness :
 /-- A negative BRAM parameter is legal in this resolved model if effective delays are legal. -/
 theorem negative_bram_effective_success :
     resolve { initializerDefaults with bramLatency := -1 } = .ok (some
-      ⟨1, 8, 18, ⟨1, 18, 17, .fixed, .wrap, 1, 8, 24⟩, 1, 0, 1, false⟩) := by decide
+      ⟨1, 8, 18, ⟨1, 18, 17, .fixed, .saturate, 1, 8, 24⟩, 1, 0, 1, false⟩) := by decide
 
 /-- The raw DSP negate latency is ignored consistently by parent and child. -/
 theorem dsp_negative_constituent_success :
     resolve { initializerDefaults with
       bramLatency := 3, negateLatency := -2, negateMode := "dsp48e" } = .ok (some
-      ⟨1, 8, 18, ⟨1, 18, 17, .fixed, .wrap, 3, 8, 24⟩, 7, 0, 7, false⟩) := by decide
+      ⟨1, 8, 18, ⟨1, 18, 17, .fixed, .saturate, 3, 8, 24⟩, 7, 0, 7, false⟩) := by decide
 
 theorem dsp_latency_witness :
     resolve { initializerDefaults with negateMode := "dsp48e" } = .ok (some
-      ⟨1, 8, 18, ⟨1, 18, 17, .fixed, .wrap, 3, 8, 24⟩, 6, 0, 6, false⟩) := by decide
+      ⟨1, 8, 18, ⟨1, 18, 17, .fixed, .saturate, 3, 8, 24⟩, 6, 0, 6, false⟩) := by decide
 
 theorem negative_binary_point_witness :
     resolve { initializerDefaults with inputBitwidth := 1, binPtIn := -3 } = .ok (some
-      ⟨1, 8, 1, ⟨1, 1, -3, .fixed, .wrap, 1, 8, 24⟩, 4, 0, 4, false⟩) := by decide
+      ⟨1, 8, 1, ⟨1, 1, -3, .fixed, .saturate, 1, 8, 24⟩, 4, 0, 4, false⟩) := by decide
 
 theorem fft_one_active :
     resolve { initializerDefaults with fftSize := 1 } = .ok (some
-      ⟨1, 1, 18, ⟨1, 18, 17, .fixed, .wrap, 1, 8, 24⟩, 4, 0, 4, false⟩) := by decide
+      ⟨1, 1, 18, ⟨1, 18, 17, .fixed, .saturate, 1, 8, 24⟩, 4, 0, 4, false⟩) := by decide
 
 theorem non_power_of_two_lanes_active :
     resolve { initializerDefaults with nInputs := 3 } = .ok (some
-      ⟨3, 8, 18, ⟨3, 18, 17, .fixed, .wrap, 1, 8, 24⟩, 4, 2, 2, false⟩) := by decide
+      ⟨3, 8, 18, ⟨3, 18, 17, .fixed, .saturate, 1, 8, 24⟩, 4, 2, 2, false⟩) := by decide
 
 theorem custom_float_witness :
     resolve { initializerDefaults with
       floatingPoint := 1, floatType := 2, expWidth := 5, fracWidth := 11 } = .ok (some
-      ⟨1, 8, 16, ⟨1, 16, 0, .floating, .wrap, 1, 5, 11⟩, 4, 0, 4, false⟩) := by decide
+      ⟨1, 8, 16, ⟨1, 16, 0, .floating, .saturate, 1, 5, 11⟩, 4, 0, 4, false⟩) := by decide
 
 /-- Stale narrower custom metadata cannot shrink a single-format parent. -/
 theorem stale_narrow_single_normalized :
     resolve { initializerDefaults with floatingPoint := 1, expWidth := 5, fracWidth := 11 } =
-      .ok (some ⟨1, 8, 32, ⟨1, 32, 0, .floating, .wrap, 1, 8, 24⟩, 4, 0, 4, false⟩) := by decide
+      .ok (some ⟨1, 8, 32, ⟨1, 32, 0, .floating, .saturate, 1, 8, 24⟩, 4, 0, 4, false⟩) := by decide
 
 /-- Stale wider custom metadata also normalizes to the same full-width circuit. -/
 theorem stale_wide_single_normalized :
     resolve { initializerDefaults with floatingPoint := 1, expWidth := 10, fracWidth := 30 } =
-      .ok (some ⟨1, 8, 32, ⟨1, 32, 0, .floating, .wrap, 1, 8, 24⟩, 4, 0, 4, false⟩) := by decide
+      .ok (some ⟨1, 8, 32, ⟨1, 32, 0, .floating, .saturate, 1, 8, 24⟩, 4, 0, 4, false⟩) := by decide
 
 /-- A productive family parameterization; successful lane counts obey the inherited
 munge capacity, while every positive FFT counter width remains represented. -/

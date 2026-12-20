@@ -1,7 +1,4 @@
-/- Discharged arithmetic and primitive obligations for pulse_ext.
-The runner bridge is imported first so lazily generated equation lemmas it and
-its historical dependencies already serialize are reused, not re-emitted here
-(re-emission would make their owning module depend on import order). -/
+/- Discharged arithmetic and primitive obligations for pulse_ext. -/
 import CasperLean.Blocks.PulseExtRunProofs
 import CasperLean.Blocks.PulseExtSpec
 import CasperLean.Blocks.PulseExt
@@ -68,28 +65,35 @@ theorem pulseExtConstant_value (w L : ℕ) :
   simp [pulseExtConstant,Prim.evalComb,hfit,toBits,
     Int.emod_eq_of_lt (Int.natCast_nonneg _) hk]
 
-theorem pulseExt_compare (w L c : ℕ) :
+theorem pulseExt_compare_gate (w L c : ℕ) (a : Bool) :
     (do
       let k ← (pulseExtConstant w L).evalComb []
-      (Prim.relational "a!=b" 0).evalComb [⟨{w:=w},c⟩,k]) =
-      some (edgeBit (decide (c ≠ pulseExtLimit w L))) := by
+      let r ← (Prim.relational "a!=b" 0).evalComb [⟨{w:=w},c⟩,k]
+      pulseExtGate.evalComb [edgeBit a, r]) =
+      some (edgeBit (a && decide (c ≠ pulseExtLimit w L))) := by
   rw [pulseExtConstant_value]
-  simp [Prim.evalComb,edgeBit,TV.val,ofBits]
+  by_cases hc : c = pulseExtLimit w L <;> cases a <;>
+    simp [Prim.evalComb, pulseExtGate, edgeBit, TV.val, ofBits, hc]
 
 /-- Exact finite-width primitive update. The reachable-count invariant proves
 that increment never wraps; reset wins even when the feedback enable is low. -/
-theorem pulseExtCounter_step (w K c : ℕ) (hK : K < 2^w) (hc : c ≤ K) (v : TV) :
+theorem pulseExtCounter_step (w K c : ℕ) (a : Bool) (hK : K < 2^w) (hc : c ≤ K)
+    (hunarmed : a = false → c = 0) (v : TV) :
     (pulseExtCounter w).stepState (some ⟨{w:=w},c⟩)
-      [some v,some (edgeBit (decide (c ≠ K)))] =
-      some ⟨{w:=w},if v.bits % 2 = 1 then 0 else min (c+1) K⟩ := by
+      [some v, some (edgeBit (a && decide (c ≠ K)))] =
+      some ⟨{w:=w}, if v.bits % 2 = 1 then 0 else if a then min (c+1) K else 0⟩ := by
   by_cases hr : v.bits % 2 = 1
-  · simp [pulseExtCounter,Prim.stepState,edgeBit,hr]
-  · by_cases he : c=K
-    · subst c
-      simp [pulseExtCounter,Prim.stepState,edgeBit,hr]
-    · have hm : (c+1) % 2^w = c+1 := Nat.mod_eq_of_lt (by omega)
-      have hmin : min (c+1) K = c+1 := by omega
-      simp [pulseExtCounter,Prim.stepState,edgeBit,hr,he,hm,hmin]
+  · simp [pulseExtCounter, Prim.stepState, edgeBit, hr]
+  · cases a
+    · have hc0 := hunarmed rfl
+      subst c
+      simp [pulseExtCounter, Prim.stepState, edgeBit, hr]
+    · by_cases he : c=K
+      · subst c
+        simp [pulseExtCounter, Prim.stepState, edgeBit, hr]
+      · have hm : (c+1) % 2^w = c+1 := Nat.mod_eq_of_lt (by omega)
+        have hmin : min (c+1) K = c+1 := by omega
+        simp [pulseExtCounter, Prim.stepState, edgeBit, hr, he, hm, hmin]
 
 def pulseExtDecodedEvent (edge : ℕ → Option TV) (t : ℕ) : Bool :=
   ((edge t).map fun v => decide (v.bits % 2 = 1)).getD false
@@ -107,59 +111,112 @@ theorem pulseExtHealthy_iff (edge : ℕ → Option TV) (t : ℕ) :
     pulseExtHealthy edge t = true ↔ ∀ u, u < t → (edge u).isSome = true := by
   simp [pulseExtHealthy,List.all_eq_true]
 
+@[simp] theorem pulseExtOne_eval : pulseExtOne.evalComb [] = some (edgeBit true) := by
+  decide
+
+theorem pulseExtActiveTrace_optional (t : ℕ) (edge : ℕ → Option TV) :
+    pulseExtActiveTrace edge t =
+      if pulseExtHealthy edge t then
+        some (edgeBit (pulseExtArmed (pulseExtDecodedEvent edge) t))
+      else none := by
+  induction t with
+  | zero =>
+    simp [pulseExtActiveTrace, pulseExtActive, Prim.initState, edgeBit, toBits,
+      pulseExtArmed, pulseExtHealthy]
+  | succ t ih =>
+    rw [pulseExtActiveTrace, ih, pulseExtHealthy_succ]
+    cases hh : pulseExtHealthy edge t
+    · simp [pulseExtActive, Prim.stepState]
+    · cases he : edge t with
+      | none => simp [pulseExtActive, Prim.stepState]
+      | some v =>
+        simp only [↓reduceIte, Bool.true_and, Option.isSome_some]
+        by_cases hv : v.bits % 2 = 1 <;>
+          cases ha : pulseExtArmed (pulseExtDecodedEvent edge) t <;>
+          simp [pulseExtActive, Prim.stepState, pulseExtArmed, pulseExtDecodedEvent,
+            edgeBit, he, hv, ha]
+
 /-- All optional reset streams, including arbitrary metadata and missing samples. -/
 theorem pulseExtCountTrace_optional (w L t : ℕ) (edge : ℕ → Option TV) :
     pulseExtCountTrace w L edge t =
       if pulseExtHealthy edge t then
         some ⟨{w:=w},pulseExtCount (pulseExtLimit w L) (pulseExtDecodedEvent edge) t⟩
       else none := by
+  unfold pulseExtCountTrace
   induction t with
-  | zero => simp [pulseExtCountTrace,pulseExtCounter,Prim.initState,pulseExtCount,pulseExtHealthy]
+  | zero => simp [pulseExtCountStepTrace,pulseExtCounter,Prim.initState,pulseExtCount,pulseExtHealthy]
   | succ t ih =>
-    rw [pulseExtCountTrace,ih,pulseExtHealthy_succ]
+    rw [pulseExtCountStepTrace, ih, pulseExtActiveTrace_optional t edge, pulseExtHealthy_succ]
     cases hh : pulseExtHealthy edge t
-    · simp [pulseExtCounter,Prim.stepState]
-    · simp only [↓reduceIte,Bool.true_and,Option.bind_eq_bind,Option.bind_some]
-      have hcmp := pulseExt_compare w L
+    · simp [pulseExtCounter, Prim.stepState]
+    · simp only [↓reduceIte, Bool.true_and, Option.bind_eq_bind, Option.bind_some]
+      have hcmp := pulseExt_compare_gate w L
         (pulseExtCount (pulseExtLimit w L) (pulseExtDecodedEvent edge) t)
+        (pulseExtArmed (pulseExtDecodedEvent edge) t)
       simp only [Option.bind_eq_bind] at hcmp
       rw [hcmp]
       cases he : edge t with
-      | none => simp [pulseExtCounter,Prim.stepState]
+      | none => simp [pulseExtCounter, Prim.stepState]
       | some v =>
-        rw [pulseExtCounter_step w (pulseExtLimit w L) _ (pulseExtLimit_lt w L)
-          (pulseExtCount_bound _ _ t) v]
-        simp [pulseExtCount,pulseExtDecodedEvent,he]
+        rw [pulseExtCounter_step w (pulseExtLimit w L) _ _ (pulseExtLimit_lt w L)
+          (pulseExtCount_bound _ _ t) (pulseExtCount_zero_when_unarmed _ _ t) v]
+        simp [pulseExtCount, pulseExtDecodedEvent, he]
 
 theorem pulseExtOutputTrace_optional (w L t : ℕ) (edge : ℕ → Option TV) :
     pulseExtOutputTrace w L edge t =
       if pulseExtHealthy edge t then
         some (edgeBit (pulseExtLevel (pulseExtLimit w L) (pulseExtDecodedEvent edge) t))
       else none := by
-  unfold pulseExtOutputTrace
-  rw [pulseExtCountTrace_optional]
+  unfold pulseExtOutputTrace pulseExtOutputStepTrace
+  change (do
+    let a ← pulseExtActiveTrace edge t
+    let c ← pulseExtCountTrace w L edge t
+    let k ← (pulseExtConstant w L).evalComb []
+    let r ← (Prim.relational "a!=b" 0).evalComb [c, k]
+    pulseExtGate.evalComb [a, r]) = _
+  rw [pulseExtActiveTrace_optional, pulseExtCountTrace_optional]
   cases hh : pulseExtHealthy edge t
   · simp
-  · simp only [↓reduceIte,Option.bind_eq_bind,Option.bind_some]
-    have hcmp := pulseExt_compare w L
+  · simp only [↓reduceIte, Option.bind_eq_bind, Option.bind_some]
+    have hcmp := pulseExt_compare_gate w L
       (pulseExtCount (pulseExtLimit w L) (pulseExtDecodedEvent edge) t)
+      (pulseExtArmed (pulseExtDecodedEvent edge) t)
     simp only [Option.bind_eq_bind] at hcmp
-    rw [hcmp,pulseExtCount_level]
+    rw [hcmp, pulseExtCount_level]
+
+theorem pulseExtActiveTrace_congr (t : ℕ) (a b : ℕ → Option TV)
+    (h : ∀ u, u < t → a u = b u) :
+    pulseExtActiveTrace a t = pulseExtActiveTrace b t := by
+  induction t with
+  | zero => rfl
+  | succ t ih =>
+    simp only [pulseExtActiveTrace]
+    rw [ih (fun u hu => h u (by omega)), h t (by omega)]
 
 theorem pulseExtCountTrace_congr (w L t : ℕ) (a b : ℕ → Option TV)
     (h : ∀ u, u < t → a u = b u) :
     pulseExtCountTrace w L a t = pulseExtCountTrace w L b t := by
+  unfold pulseExtCountTrace
   induction t with
   | zero => rfl
   | succ t ih =>
-    simp only [pulseExtCountTrace]
-    rw [ih (by intro u hu; exact h u (by omega)),h t (by omega)]
+    simp only [pulseExtCountStepTrace]
+    rw [ih (fun u hu => h u (by omega)),
+      pulseExtActiveTrace_congr t a b (fun u hu => h u (by omega)),
+      h t (by omega)]
 
 theorem pulseExtOutputTrace_congr (w L t : ℕ) (a b : ℕ → Option TV)
     (h : ∀ u, u < t → a u = b u) :
     pulseExtOutputTrace w L a t = pulseExtOutputTrace w L b t := by
-  unfold pulseExtOutputTrace
-  rw [pulseExtCountTrace_congr w L t a b h]
+  unfold pulseExtOutputTrace pulseExtOutputStepTrace
+  change (do
+    let act ← pulseExtActiveTrace a t
+    let c ← pulseExtCountTrace w L a t
+    let k ← (pulseExtConstant w L).evalComb []
+    let r ← (Prim.relational "a!=b" 0).evalComb [c, k]
+    pulseExtGate.evalComb [act, r]) = _
+  rw [pulseExtActiveTrace_congr t a b h, pulseExtCountTrace_congr w L t a b h]
+  rfl
 
 theorem pulseExtDecodedEvent_bool (events : ℕ → Bool) :
     pulseExtDecodedEvent (fun t => some (edgeBit (events t))) = events := by

@@ -1,3 +1,4 @@
+import CasperLean.Blocks.FrameLenCheckerValues
 import Std.Tactic
 
 /-!
@@ -406,24 +407,31 @@ def frameWordCount (width : Nat) (input : Nat → FrameInput) (t : Nat) : Nat :=
   counterRun width (fun n => frameReset (input n)) (fun n => (input n).valid) t
 
 def frameError (width length : Nat) (input : Nat → FrameInput) (t : Nat) : Bool :=
-  frameReset (input t) && decide (frameWordCount width input t ≠ length - 1)
+  frameReset (input t) && FrameLenChecker.lengthMismatch (length-1)
+    (frameWordCount width input) (fun j => (input j).valid) (fun j => frameReset (input j)) t
 
 def frameErrorSpec (width length : Nat) (input : Nat → FrameInput) (t : Nat) : Bool :=
-  ((input t).eof || (input t).bad) && (input t).valid &&
-    decide ((eventIds
-      (fun n => ((input n).eof || (input n).bad) && (input n).valid)
-      (fun n => (input n).valid) t).length % counterModulus width ≠ length - 1)
+  frameReset (input t) && decide ((eventIds (fun n => frameReset (input n))
+    (fun n => (input n).valid) t).length ≠ length - 1 ∨ counterModulus width ≤ length - 1)
 
 theorem frame_error_contract (width length : Nat) (input : Nat → FrameInput) (t : Nat) :
     frameError width length input t = frameErrorSpec width length input t := by
-  simp only [frameError, frameWordCount, counterRun_eq_eventIds, frameReset, frameErrorSpec]
+  unfold frameError frameErrorSpec
+  congr 1
+  apply FrameLenChecker.lengthMismatch_contract width _ _
+    (fun j => (eventIds (fun n => frameReset (input n)) (fun n => (input n).valid) j).length)
+  · rfl
+  · intro j
+    cases h : frameReset (input j) <;> cases hv : (input j).valid <;> simp [eventIds, h, hv]
+  · exact counterRun_eq_eventIds width _ _
 
-theorem frame_error_identity (width length : Nat) (input : Nat → FrameInput) (t : Nat) :
-    frameError width length input t = true ↔
+theorem frame_error_identity (length : Nat) (input : Nat → FrameInput) (t : Nat)
+    (h : 0 < length) :
+    frameError (sourceFrameWidth length) length input t = true ↔
       frameReset (input t) = true ∧
-      (eventIds (fun n => frameReset (input n)) (fun n => (input n).valid) t).length %
-        counterModulus width ≠ length - 1 := by
-  simp [frameError, frameWordCount, counterRun_eq_eventIds]
+      (eventIds (fun n => frameReset (input n)) (fun n => (input n).valid) t).length ≠
+        length - 1 := by
+  simp [frame_error_contract, frameErrorSpec, Nat.not_le_of_gt (frame_constant_fits length h)]
 
 theorem frame_invalid_eof_ignored (width length : Nat) (input : Nat → FrameInput) (t : Nat)
     (hv : (input t).valid = false) :
@@ -440,16 +448,7 @@ theorem frame_good_length (width length : Nat) (input : Nat → FrameInput) (t :
       length - 1)
     (hfits : length - 1 < counterModulus width) :
     frameError width length input t = false := by
-  simp [frameError, frameWordCount, counterRun_eq_eventIds, hcount, Nat.mod_eq_of_lt hfits]
-
-/-- Actual finite-width defect: overlength by one counter period aliases a good length. -/
-theorem frame_modulo_alias (width length : Nat) (input : Nat → FrameInput) (t : Nat)
-    (hcount : (eventIds (fun n => frameReset (input n)) (fun n => (input n).valid) t).length =
-      length - 1 + counterModulus width)
-    (hfits : length - 1 < counterModulus width) :
-    frameError width length input t = false := by
-  simp [frameError, frameWordCount, counterRun_eq_eventIds, hcount,
-    Nat.mod_eq_of_lt hfits]
+  simp [frame_error_contract, frameErrorSpec, hcount, Nat.not_le_of_gt hfits]
 
 theorem frame_single_word_good :
     frameError 1 1 (fun _ => ⟨true, true, false⟩) 0 = false := by decide
@@ -457,14 +456,14 @@ theorem frame_single_word_good :
 theorem frame_single_word_error (width length : Nat) (h : 1 < length) :
     frameError width length (fun _ => ⟨true, true, false⟩) 0 = true := by
   have hne : 0 ≠ length - 1 := by omega
-  simp [frameError, frameReset, frameWordCount, counterRun, hne]
+  simp [frame_error_contract, frameErrorSpec, frameReset, eventIds, hne]
 
-/-- Six actual valid words alias expected length two in the source's two-bit payload counter. -/
-theorem six_word_frame_alias_witness :
+/-- The counter wraps, but the sticky register rejects the oversized frame. -/
+theorem six_word_frame_rejected :
     let input : Nat → FrameInput := fun n => ⟨true, decide (n = 5), false⟩
     (eventIds (fun n => frameReset (input n)) (fun n => (input n).valid) 5).length = 5 ∧
       frameWordCount (sourceFrameWidth 2) input 5 = 1 ∧
-      frameError (sourceFrameWidth 2) 2 input 5 = false := by decide
+      frameError (sourceFrameWidth 2) 2 input 5 = true := by decide
 
 theorem one_word_length_two_word_error_witness :
     let input : Nat → FrameInput := fun n => ⟨true, decide (n = 1), false⟩
@@ -648,7 +647,7 @@ theorem debug_each_counter_productive (width convertLatency : Nat) (kind : Count
   cases kind <;>
     simp [debugServiceWitnessConfig, counterEnable, counterReset, delayedBool,
       counterRun, counterTick, debugServiceWitnessInput, packetEnable, packetGate,
-      rxPacketEnable, frameError, frameWordCount, frameReset, txFrameInput, rxFrameInput,
+      rxPacketEnable, frameError, FrameLenChecker.lengthMismatch, FrameLenChecker.overLimit, frameWordCount, frameReset, txFrameInput, rxFrameInput,
       hmod]
 
 theorem debugReset_does_not_reset_payload_witness :

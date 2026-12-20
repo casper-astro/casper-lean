@@ -128,14 +128,105 @@ private theorem block_terminal (ins : Array (Array (Option TV))) (T : Nat) :
       #[stream T (terminalTrace (readInput ins))] := by
   exact block_gate .and (markerTrace (readInput ins)) (readInput ins 1) ins T
 
+private theorem block_equal (w : Nat) (threshold : Int)
+    (ins : Array (Array (Option TV))) (T : Nat) :
+    runBlockStreams ins T (.relational "a=b" 0)
+      [stream T (countTrace w (readInput ins)),
+       stream T (fun _ => (constant w threshold).evalComb [])] =
+      #[stream T (equalTrace w threshold (readInput ins))] := by
+  simp only [runBlockStreams, Prim.stateful, Bool.false_eq_true, ↓reduceIte,
+    Prim.latency, List.map_cons, List.map_nil]
+  apply congrArg (fun s : Array (Option TV) => #[s])
+  apply Array.ext
+  · simp [stream]
+  · intro t ht ht'
+    have hlt : t < T+1 := by simpa [stream] using ht'
+    simp only [stream, Array.getElem_map, List.getElem_toArray, List.getElem_range]
+    simp only [List.getElem?_toArray, Array.getElem?_map, List.getElem?_range hlt,
+      Option.map_some, Option.getD_some]
+    cases hq : countTrace w (readInput ins) t <;>
+      cases hk : (constant w threshold).evalComb [] <;>
+        simp [equalTrace, hq, hk, Option.bind_eq_bind]
+
+private def stickyHistory (xs : Nat → List (Option TV)) : Nat → Option TV
+  | 0 => sticky.initState (xs 0)
+  | t+1 => sticky.stepState (stickyHistory xs t) (xs t)
+
+private theorem sticky_fold (xs : Nat → List (Option TV)) (n : Nat) :
+    (List.range n).foldl (fun acc t =>
+      (sticky.stepState acc.1 (xs t), acc.2.push acc.1))
+      (sticky.initState (xs 0), (#[] : Array (Option TV))) =
+    (stickyHistory xs n, (List.range n).toArray.map (stickyHistory xs)) := by
+  induction n with
+  | zero => simp [stickyHistory]
+  | succ n ih =>
+    simp only [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil, ih,
+      stickyHistory, List.map_toArray, List.map_append, List.map_cons, List.map_nil,
+      List.push_toArray]
+
+private theorem sticky_streams (ins : Array (Array (Option TV)))
+    (T : Nat) (srcs : List (Array (Option TV))) :
+    runBlockStreams ins T sticky srcs =
+      #[stream T (stickyHistory (fun t => srcs.map fun x => x[t]?.getD none))] := by
+  unfold runBlockStreams sticky
+  simp only [Prim.stateful, ite_true, List.forIn_pure_yield_eq_foldl]
+  exact congrArg (fun a => #[a.2])
+    (sticky_fold (fun t => srcs.map fun x => x[t]?.getD none) (T+1))
+
+private theorem stickyHistory_eq (w : Nat) (k : Int) (inp : Nat → Nat → Option TV)
+    (xs : Nat → List (Option TV)) (t : Nat)
+    (h : ∀ u ≤ t, xs u = [equalTrace w k inp u, terminalTrace inp u, enableTrace w k inp u]) :
+    stickyHistory xs t = stickyTrace w k inp t := by
+  induction t with
+  | zero => rw [stickyHistory, h 0 le_rfl]; rfl
+  | succ t ih =>
+    rw [stickyHistory, stickyTrace, ih (fun u hu => h u (by omega)), h t (by omega)]
+
+private theorem block_sticky (w : Nat) (k : Int) (ins : Array (Array (Option TV))) (T : Nat) :
+    runBlockStreams ins T sticky
+      [stream T (equalTrace w k (readInput ins)), stream T (terminalTrace (readInput ins)),
+        stream T (enableTrace w k (readInput ins))] =
+      #[stream T (stickyTrace w k (readInput ins))] := by
+  rw [sticky_streams]
+  apply congrArg (fun s : Array (Option TV) => #[s])
+  apply Array.ext
+  · simp
+  · intro t ht ht'
+    have hlt : t < T+1 := by simpa using ht'
+    simp only [stream, Array.getElem_map, List.getElem_toArray, List.getElem_range]
+    apply stickyHistory_eq
+    intro u hu
+    simp [show u < T+1 by omega]
+
+private theorem block_hit (w : Nat) (threshold : Int)
+    (ins : Array (Array (Option TV))) (T : Nat) :
+    runBlockStreams ins T (.logical .and 2 0)
+      [stream T (readInput ins 1), stream T (equalTrace w threshold (readInput ins))] =
+      #[stream T (hitTrace w threshold (readInput ins))] := by
+  exact block_gate .and (readInput ins 1) (equalTrace w threshold (readInput ins)) ins T
+
+private theorem block_enable (w : Nat) (threshold : Int)
+    (ins : Array (Array (Option TV))) (T : Nat) :
+    runBlockStreams ins T (.logical .or 2 0)
+      [stream T (hitTrace w threshold (readInput ins)), stream T (terminalTrace (readInput ins))] =
+      #[stream T (enableTrace w threshold (readInput ins))] := by
+  exact block_gate .or (hitTrace w threshold (readInput ins)) (terminalTrace (readInput ins)) ins T
+
+private theorem block_reject (w : Nat) (threshold : Int)
+    (ins : Array (Array (Option TV))) (T : Nat) :
+    runBlockStreams ins T (.logical .or 2 0)
+      [stream T (mismatchTrace w threshold (readInput ins)), stream T (stickyTrace w threshold (readInput ins))] =
+      #[stream T (rejectTrace w threshold (readInput ins))] := by
+  exact block_gate .or (mismatchTrace w threshold (readInput ins)) (stickyTrace w threshold (readInput ins)) ins T
+
 private theorem block_error (w : Nat) (threshold : Int)
     (ins : Array (Array (Option TV))) (T : Nat) :
     runBlockStreams ins T (.logical .and 2 0)
       [stream T (terminalTrace (readInput ins)),
-       stream T (mismatchTrace w threshold (readInput ins))] =
+       stream T (rejectTrace w threshold (readInput ins))] =
       #[stream T (outputTrace w threshold (readInput ins))] := by
   exact block_gate .and (terminalTrace (readInput ins))
-    (mismatchTrace w threshold (readInput ins)) ins T
+    (rejectTrace w threshold (readInput ins)) ins T
 
 private def table (w : Nat) (threshold : Int) (ins : Array (Array (Option TV))) (T : Nat) : RunState :=
   #[some #[stream T (readInput ins 1)], some #[stream T (readInput ins 2)],
@@ -145,30 +236,38 @@ private def table (w : Nat) (threshold : Int) (ins : Array (Array (Option TV))) 
     some #[stream T (terminalTrace (readInput ins))],
     some #[stream T (countTrace w (readInput ins))],
     some #[stream T (mismatchTrace w threshold (readInput ins))],
+    some #[stream T (equalTrace w threshold (readInput ins))],
+    some #[stream T (hitTrace w threshold (readInput ins))],
+    some #[stream T (enableTrace w threshold (readInput ins))],
+    some #[stream T (stickyTrace w threshold (readInput ins))],
+    some #[stream T (rejectTrace w threshold (readInput ins))],
     some #[stream T (outputTrace w threshold (readInput ins))],
     some #[stream T (outputTrace w threshold (readInput ins))]]
 
 private theorem scan (w : Nat) (threshold : Int)
     (ins : Array (Array (Option TV))) (T : Nat) :
-    runScan (drawing w threshold) ins T (Array.replicate 10 none) =
+    runScan (drawing w threshold) ins T (Array.replicate 15 none) =
       (table w threshold ins T, true) := by
   rw [runScan_eq_foldl]
   have hc := block_constant w threshold ins T
   have hq := block_counter w ins T
   have hm := block_mismatch w threshold ins T
-  dsimp only [constant, counter] at hc hq hm
+  have he := block_equal w threshold ins T
+  have hs := block_sticky w threshold ins T
+  unfold sticky at hs
+  dsimp only [constant, counter] at hc hq hm he
   simp [drawing, runStep, runInputs, runPrim, runDrivers, Netlist.driver,
-    Prim.arity, counter, constant, List.findIdx?_cons, List.range_succ,
-    block_inport, block_outport, hc, hq, hm, block_marker, block_terminal, block_error, table,
-    show (Array.replicate 10 none : RunState) =
-      #[none,none,none,none,none,none,none,none,none,none] from rfl]
+    Prim.arity, counter, constant, sticky, List.findIdx?_cons, List.range_succ,
+    block_inport, block_outport, hc, hq, hm, he, block_hit, block_enable, hs, block_reject, block_marker, block_terminal, block_error, table,
+    show (Array.replicate 15 none : RunState) =
+      #[none,none,none,none,none,none,none,none,none,none,none,none,none,none,none] from rfl]
 
 /-- The original optimized scheduler finishes the source graph in one scan.
 No schedule hypothesis, assumed child contract or feedback oracle is required. -/
 theorem schedule (w : Nat) (threshold : Int)
     (ins : Array (Array (Option TV))) (T : Nat) :
     runSchedule (drawing w threshold) ins T = table w threshold ins T := by
-  let states := fun k => if k = 0 then Array.replicate 10 none else table w threshold ins T
+  let states := fun k => if k = 0 then Array.replicate 15 none else table w threshold ins T
   have h := runSchedule_of_scans (drawing w threshold) ins T 1 states
     (by simp [drawing]) (by simp [states, drawing]) (by
       intro i hi
@@ -177,7 +276,7 @@ theorem schedule (w : Nat) (threshold : Int)
       simpa [states] using scan w threshold ins T)
     (by simp [states, table, drawing]) (by
       intro i hi
-      change i < 10 at hi
+      change i < 15 at hi
       interval_cases i <;> simp [states, table])
   simpa [states] using h
 
@@ -188,7 +287,7 @@ theorem run_trace (w : Nat) (threshold : Int)
     (ins : Array (Array (Option TV))) (T : Nat) :
     (drawing w threshold).run ins T = #[stream T (outputTrace w threshold (readInput ins))] := by
   rw [run_eq_schedule, schedule]
-  simp [runCollect, drawing, counter, constant, table, List.findIdx?_cons, List.range_succ]
+  simp [runCollect, drawing, sticky, counter, constant, table, List.findIdx?_cons, List.range_succ]
 
 theorem run_sample (w : Nat) (threshold : Int)
     (ins : Array (Array (Option TV))) (T t : Nat) (ht : t ≤ T) :

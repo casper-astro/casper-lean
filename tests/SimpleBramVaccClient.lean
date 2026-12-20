@@ -296,7 +296,7 @@ open Casper.SimpleBramVacc
 
 #check (embedded_pulse_timing : ∀ (c : Config) (x : Nat → Sample) (u : Nat → Bool) (t : Nat),
     ((physicalOutput c x u t).valid = true ↔
-      t < c.length ∨ ∃ s, s < t ∧ u s = true ∧ (s = 0 ∨ u (s - 1) = false) ∧
+      ∃ s, s < t ∧ u s = true ∧ (s = 0 ∨ u (s - 1) = false) ∧
         t ≤ s + c.length) ∧
     (output c x u t).valid = (physicalOutput c x u t).valid ∧
     wordValid c.length (wordControlRun c.length u t) = (physicalOutput c x u t).valid)
@@ -370,18 +370,31 @@ variable (i : Nat) (hi : i < c.memorySize)
 #check (physical_address_schedule c (fun _ => 0) input newAcc t :
   (physicalRun c (fun _ => 0) input newAcc t).data.address = t % c.memorySize)
 
+#check pulse_wiring
+#check gate_settings
+
 #check (output_valid c input newAcc t :
   (output c input newAcc t).valid = validSpec c.length newAcc t)
 
 #check (control_refinement c.length newAcc t :
   (controlRun c.length newAcc t).previous = previousInput newAcc t ∧
+  (controlRun c.length newAcc t).armed = decide (0 < lastStart newAcc t) ∧
   (controlRun c.length newAcc t).count = min c.length (age newAcc t) ∧
   (controlRun c.length newAcc t).count ≤ c.length ∧
   valid c.length (controlRun c.length newAcc t) = validSpec c.length newAcc t)
 
 #check (valid_iff_recent_edge c.length newAcc t :
   valid c.length (controlRun c.length newAcc t) = true ↔
-    t < c.length ∨ ∃ s, s < t ∧ risingEdge newAcc s = true ∧ t ≤ s + c.length)
+    ∃ s, s < t ∧ risingEdge newAcc s = true ∧ t ≤ s + c.length)
+
+example (quiet : ∀ j < t, newAcc j = false) :
+    (output c input newAcc t).valid = false ∧ (physicalOutput c input newAcc t).valid = false :=
+  cold_start_quiet c input newAcc t quiet
+
+example (he : risingEdge newAcc s = true)
+    (quiet : ∀ k, s < k → k ≤ s + t → risingEdge newAcc k = false) :
+    (output c input newAcc (s + 1 + t)).valid = decide (t < c.length) := by
+  simpa only [output, control_projection] using exact_edge_window c.length newAcc s t he quiet
 
 #check (addWord_bits c sample feedback :
   addWord c sample feedback = BitVec.ofInt c.width (scaledInput c sample) + feedback)

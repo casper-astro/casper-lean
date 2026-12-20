@@ -92,8 +92,8 @@ structure Config where
   tileEnabled : Nat → Bool
   adcSlice : Nat → Nat → SliceConfig
   dacSlice : Nat → Nat → SliceConfig
-  adcMts : Bool
-  dacMts : Bool
+  adcMts : Nat → Bool
+  dacMts : Nat → Bool
   realtime : Bool
   /-- Resolved observation returned by same_state_exact for the complete drawing state. -/
   sameState : Bool
@@ -199,22 +199,155 @@ theorem tile_validation_contract (p : Platform) (c : Config) :
     · simpa [validateTiles, h, missingSliceTiles] using
         first_invalid_tile_contract p c (checkedTiles p)
 
-def validateMts (c : Config) : Option Fault :=
-  if c.adcMts && !(c.tileEnabled 0) then some .adcMtsBase
-  else if c.dacMts && !(c.tileEnabled 4) then some .dacMtsBase
+def nonMasterAdcMts (c : Config) : Bool :=
+  ([1, 2, 3] : List Nat).any fun t => c.tileEnabled t && c.adcMts t
+
+def nonMasterDacMts (p : Platform) (c : Config) : Bool :=
+  ((List.range p.dacTiles).drop 1).any fun d => c.tileEnabled (4 + d) && c.dacMts d
+
+def invalidAdcMts (c : Config) : Bool :=
+  (c.adcMts 0 && !(c.tileEnabled 0)) ||
+  (nonMasterAdcMts c && !(c.tileEnabled 0 && c.adcMts 0))
+
+def invalidDacMts (p : Platform) (c : Config) : Bool :=
+  (c.dacMts 0 && !(c.tileEnabled 4)) ||
+  (nonMasterDacMts p c && !(c.tileEnabled 4 && c.dacMts 0))
+
+def validateMts (p : Platform) (c : Config) : Option Fault :=
+  if invalidAdcMts c then some .adcMtsBase
+  else if invalidDacMts p c then some .dacMtsBase
   else none
 
-def MtsContract (c : Config) (out : Option Fault) : Prop :=
-  (c.adcMts = true ∧ c.tileEnabled 0 = false ∧ out = some .adcMtsBase) ∨
-  ((c.adcMts = false ∨ c.tileEnabled 0 = true) ∧
-    ((c.dacMts = true ∧ c.tileEnabled 4 = false ∧ out = some .dacMtsBase) ∨
-     ((c.dacMts = false ∨ c.tileEnabled 4 = true) ∧ out = none)))
+def AdcMtsInvalidSpec (c : Config) : Prop :=
+  (c.adcMts 0 = true ∧ c.tileEnabled 0 = false) ∨
+  ((∃ t, 1 ≤ t ∧ t < 4 ∧ c.tileEnabled t = true ∧ c.adcMts t = true) ∧
+    (c.tileEnabled 0 = false ∨ c.adcMts 0 = false))
 
-theorem mts_validation_contract (c : Config) (out : Option Fault) :
-    validateMts c = out ↔ MtsContract c out := by
+def DacMtsInvalidSpec (p : Platform) (c : Config) : Prop :=
+  (c.dacMts 0 = true ∧ c.tileEnabled 4 = false) ∨
+  ((∃ d, 1 ≤ d ∧ d < p.dacTiles ∧ c.tileEnabled (4 + d) = true ∧ c.dacMts d = true) ∧
+    (c.tileEnabled 4 = false ∨ c.dacMts 0 = false))
+
+theorem nonMasterAdcMts_iff (c : Config) :
+    nonMasterAdcMts c = true ↔
+      ∃ t, 1 ≤ t ∧ t < 4 ∧ c.tileEnabled t = true ∧ c.adcMts t = true := by
+  simp only [nonMasterAdcMts, List.any_eq_true, Bool.and_eq_true]
+  constructor
+  · rintro ⟨t, ht, he, hm⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at ht
+    rcases ht with rfl | rfl | rfl
+    · exact ⟨1, by omega, by omega, he, hm⟩
+    · exact ⟨2, by omega, by omega, he, hm⟩
+    · exact ⟨3, by omega, by omega, he, hm⟩
+  · rintro ⟨t, h1, h4, he, hm⟩
+    have ht : t = 1 ∨ t = 2 ∨ t = 3 := by omega
+    rcases ht with rfl | rfl | rfl
+    · exact ⟨1, by simp, he, hm⟩
+    · exact ⟨2, by simp, he, hm⟩
+    · exact ⟨3, by simp, he, hm⟩
+
+theorem nonMasterDacMts_iff (p : Platform) (c : Config) :
+    nonMasterDacMts p c = true ↔
+      ∃ d, 1 ≤ d ∧ d < p.dacTiles ∧ c.tileEnabled (4 + d) = true ∧ c.dacMts d = true := by
+  simp only [nonMasterDacMts, List.any_eq_true, Bool.and_eq_true]
+  constructor
+  · rintro ⟨d, hd, he, hm⟩
+    have hmem : d ∈ List.range p.dacTiles ∧ 1 ≤ d := by
+      cases hp : p.dacTiles with
+      | zero => simp [hp] at hd
+      | succ k =>
+          rw [hp, List.range_succ_eq_map, List.drop_succ_cons, List.drop_zero, List.mem_map] at hd
+          rcases hd with ⟨j, hj, rfl⟩
+          rw [List.mem_range] at hj ⊢
+          omega
+    rw [List.mem_range] at hmem
+    exact ⟨d, hmem.2, hmem.1, he, hm⟩
+  · rintro ⟨d, h1, hd, he, hm⟩
+    refine ⟨d, ?_, he, hm⟩
+    cases hp : p.dacTiles with
+    | zero => omega
+    | succ k =>
+        rw [List.range_succ_eq_map, List.drop_succ_cons, List.drop_zero, List.mem_map]
+        refine ⟨d - 1, ?_, by omega⟩
+        rw [List.mem_range]
+        omega
+
+theorem invalidAdcMts_iff (c : Config) :
+    invalidAdcMts c = true ↔ AdcMtsInvalidSpec c := by
+  unfold invalidAdcMts AdcMtsInvalidSpec
+  rw [Bool.or_eq_true, Bool.and_eq_true, Bool.and_eq_true, nonMasterAdcMts_iff]
+  cases c.adcMts 0 <;> cases c.tileEnabled 0 <;> simp
+
+theorem invalidDacMts_iff (p : Platform) (c : Config) :
+    invalidDacMts p c = true ↔ DacMtsInvalidSpec p c := by
+  unfold invalidDacMts DacMtsInvalidSpec
+  rw [Bool.or_eq_true, Bool.and_eq_true, Bool.and_eq_true, nonMasterDacMts_iff]
+  cases c.dacMts 0 <;> cases c.tileEnabled 4 <;> simp
+
+def MtsContract (p : Platform) (c : Config) (out : Option Fault) : Prop :=
+  (AdcMtsInvalidSpec c ∧ out = some .adcMtsBase) ∨
+  (¬ AdcMtsInvalidSpec c ∧
+    ((DacMtsInvalidSpec p c ∧ out = some .dacMtsBase) ∨
+     (¬ DacMtsInvalidSpec p c ∧ out = none)))
+
+theorem mts_validation_contract (p : Platform) (c : Config) (out : Option Fault) :
+    validateMts p c = out ↔ MtsContract p c out := by
   unfold validateMts MtsContract
-  cases c.adcMts <;> cases c.tileEnabled 0 <;>
-    cases c.dacMts <;> cases c.tileEnabled 4 <;> simp [eq_comm]
+  by_cases ha : invalidAdcMts c = true
+  · have ha' := (invalidAdcMts_iff c).mp ha
+    simp [ha, ha', eq_comm]
+  · have ha0 : invalidAdcMts c = false := by cases h : invalidAdcMts c <;> simp_all
+    have hna : ¬ AdcMtsInvalidSpec c := fun h => ha ((invalidAdcMts_iff c).mpr h)
+    by_cases hd : invalidDacMts p c = true
+    · have hd' := (invalidDacMts_iff p c).mp hd
+      simp [ha0, hna, hd, hd', eq_comm]
+    · have hd0 : invalidDacMts p c = false := by cases h : invalidDacMts p c <;> simp_all
+      have hnd : ¬ DacMtsInvalidSpec p c := fun h => hd ((invalidDacMts_iff p c).mpr h)
+      simp [ha0, hna, hd0, hnd, eq_comm]
+
+/-- PG269 Master-Tile ADC MTS Invariant: whenever MTS validation succeeds, if ANY enabled
+ADC tile `t < 4` (Tiles 224..227) has MTS enabled, master Tile 224 (`0`) is enabled with MTS on. -/
+theorem adc_mts_master_invariant (p : Platform) (c : Config) (h : validateMts p c = none)
+    (t : Nat) (ht : t < 4) (hen : c.tileEnabled t = true) (hmts : c.adcMts t = true) :
+    c.tileEnabled 0 = true ∧ c.adcMts 0 = true := by
+  have hm := (mts_validation_contract p c none).mp h
+  have hna : ¬ AdcMtsInvalidSpec c := by
+    rcases hm with ⟨_, hbad⟩ | ⟨hna, _⟩
+    · cases hbad
+    · exact hna
+  by_cases ht0 : t = 0
+  · subst t
+    exact ⟨hen, hmts⟩
+  · have h1 : 1 ≤ t := by omega
+    cases he0 : c.tileEnabled 0 with
+    | false => exact False.elim (hna (Or.inr ⟨⟨t, h1, ht, hen, hmts⟩, Or.inl he0⟩))
+    | true =>
+      cases hm0 : c.adcMts 0 with
+      | false => exact False.elim (hna (Or.inr ⟨⟨t, h1, ht, hen, hmts⟩, Or.inr hm0⟩))
+      | true => exact ⟨rfl, rfl⟩
+
+/-- PG269 Master-Tile DAC MTS Invariant: whenever MTS validation succeeds, if ANY enabled
+DAC tile `d < p.dacTiles` (Tiles 228..lastTile, `tile = 4 + d`) has MTS enabled, master
+Tile 228 (`tile = 4, d = 0`) is enabled with MTS on. -/
+theorem dac_mts_master_invariant (p : Platform) (c : Config) (h : validateMts p c = none)
+    (d : Nat) (hd : d < p.dacTiles) (hen : c.tileEnabled (4 + d) = true) (hmts : c.dacMts d = true) :
+    c.tileEnabled 4 = true ∧ c.dacMts 0 = true := by
+  have hm := (mts_validation_contract p c none).mp h
+  have hnd : ¬ DacMtsInvalidSpec p c := by
+    rcases hm with ⟨_, hbad⟩ | ⟨_, ⟨_, hbad⟩ | ⟨hnd, _⟩⟩
+    · cases hbad
+    · cases hbad
+    · exact hnd
+  by_cases hd0 : d = 0
+  · subst d
+    exact ⟨hen, hmts⟩
+  · have h1 : 1 ≤ d := by omega
+    cases he4 : c.tileEnabled 4 with
+    | false => exact False.elim (hnd (Or.inr ⟨⟨d, h1, hd, hen, hmts⟩, Or.inl he4⟩))
+    | true =>
+      cases hm0 : c.dacMts 0 with
+      | false => exact False.elim (hnd (Or.inr ⟨⟨d, h1, hd, hen, hmts⟩, Or.inr hm0⟩))
+      | true => exact ⟨rfl, rfl⟩
 
 def shouldRebuild (c : Config) : Bool := !c.sameState || c.force
 

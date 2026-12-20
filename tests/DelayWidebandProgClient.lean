@@ -25,11 +25,11 @@ example (raw : SourceRawConfig) (outcome : SourceOutcome) :
 
 example (c : RuntimeConfig) (hc : SourceLegal c) (zero : α)
     (data : Nat → Nat → α) (sync enable : Nat → Bool) (t lane : Nat)
-    (hl : lane < lanes c) :
+    (hl : lane < lanes c) (ha : Continuous c (productiveInputs data sync enable)) :
     (outputAt c zero (productiveSeed c) (productiveInputs data sync enable)
       (t + 1 + c.bramLatency + c.n)).data lane =
         some (inputSample (productiveInputs data sync enable) t lane) :=
-  (productive_public c hc zero data sync enable t lane hl).1
+  (productive_public c hc zero data sync enable t lane hl ha).1
 
 example (r : SourceRawConfig) (h : sourceClassify r = .populated) :
     0 < (sourceRuntimeConfig r).ramBits := (positive_slice_width r h).1
@@ -45,5 +45,19 @@ example (xs : Nat → Input Nat) (s : ControlState) (c : RuntimeConfig) (t : Nat
     (controlRun c s xs (t+1)).delayReg =
       if (xs t).load then (xs t).delay else (controlRun c s xs t).delayReg :=
   load_strobe c s xs t
+
+example (r : SourceRawConfig) (h : sourceClassify r = .populated)
+    (dp : (sourceRuntimeConfig r).singlePort = false)
+    (seed : ControlState) (xs : Nat → Input Nat) (t d j : Nat)
+    (hj : j < lanes (sourceRuntimeConfig r)) (cmd : registerSpec seed xs t = d)
+    (hd : d ≤ maxRequest r) :
+    addressSpec (sourceRuntimeConfig r) seed xs t j = frameDelay (sourceRuntimeConfig r) d j :=
+  (dual_address_exact _ (source_productive_runtime_legal r h) dp seed xs t d j hj cmd
+    (advertised_domain r d hd)).1
+
+#guard (List.range 4).map (laneAddress ⟨2,4,2,false,false⟩
+  ⟨63,0,fun _ => 0,fun _ => false,fun _ => false⟩) = [15,16,16,16]
+#guard (List.range 4).map (laneAddress ⟨2,4,2,false,false⟩
+  ⟨64,0,fun _ => 0,fun _ => false,fun _ => false⟩) = [16,16,16,16]
 
 end Casper.DelayWidebandProg.PublicClient

@@ -175,12 +175,15 @@ theorem runAt_sync_serviced {n : Nat} {enable : Nat → Bool} {clock : Nat → N
     (runAt n true initial (controlledInput enable reset data)
       (clock (k + (laneCount n - 1)) + n)).sync = reset (clock k) := by
   rw [runAt_sync_history]
-  change ((previousClock (laneCount n - 1) (outputService n enable)
+  have gate : backService n true enable (clock (k + (laneCount n - 1)) + n) = true := by
+    simp [backService, outputService, service.active]
+  change (backService n true enable (clock (k + (laneCount n - 1)) + n) &&
+    ((previousClock (laneCount n - 1) (outputService n enable)
     (clock (k + (laneCount n - 1)) + n)).map
-    (fun b => if b < n then false else reset (b - n))).getD false = _
-  rw [previousClock_outputService (by omega), Nat.add_sub_cancel,
+    (fun b => if b < n then false else reset (b - n) && enable (b - n))).getD false) = _
+  rw [gate, Bool.true_and, previousClock_outputService (by omega), Nat.add_sub_cancel,
     previousClock_at_service service (by omega)]
-  simp [show ¬clock k + n < n by omega]
+  simp [show ¬clock k + n < n by omega, service.active]
 
 /-- Exact full-rate sync latency for both public control modes. -/
 theorem runAt_sync_continuous (n : Nat) (async : Bool) (reset : Nat → Bool)
@@ -191,9 +194,12 @@ theorem runAt_sync_continuous (n : Nat) (async : Bool) (reset : Nat → Bool)
   have he : inputService async (controlledInput (fun _ => true) reset data) = fun _ => true := by
     cases async <;> rfl
   rw [he]
+  have gate : backService n async (fun _ => true) (k + (laneCount n - 1) + n) = true := by
+    simp [backService, outputService]
+  rw [contractSync, gate, Bool.true_and]
   change ((previousClock (laneCount n - 1) (backService n async (fun _ => true))
     (k + (laneCount n - 1) + n)).map
-    (fun b => if b < n then false else reset (b - n))).getD false = _
+    (fun b => if b < n then false else reset (b - n) && true)).getD false = _
   rw [previousClock_back_continuous (by omega)]
   have ht : k + (laneCount n - 1) + n - (laneCount n - 1) = k + n := by omega
   rw [ht]

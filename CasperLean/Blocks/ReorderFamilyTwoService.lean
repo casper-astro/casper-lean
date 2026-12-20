@@ -29,7 +29,7 @@ theorem two_service_counter (c : Resolved) (stages : TwoServiceStages c)
   | zero => simp [stateAt, initialState]
   | succ time ih =>
     change nextCounter c (trace time) (stateAt c trace vendorInitial time) = _
-    simp [nextCounter, counterModulus, mode_beq_eq_decide, stages.mode,
+    simp [nextCounter, addressSync, counterModulus, mode_beq_eq_decide, stages.mode,
       enabled, quiet, ih, Nat.mod_add_mod]
 
 theorem two_service_input_delay (c : Resolved) (stages : TwoServiceStages c) :

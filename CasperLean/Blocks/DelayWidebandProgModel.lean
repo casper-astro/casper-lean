@@ -28,6 +28,12 @@ def lanes (c : RuntimeConfig) : Nat := 2 ^ c.n
 
 def depth (c : RuntimeConfig) : Nat := 2 ^ c.ramBits
 
+/-- The mask width is the exponent of the rounded frame count. DP needs
+one more bit for the inclusive quotient and the carry into the next frame. -/
+def addressBits (c : RuntimeConfig) : Nat := c.ramBits + (if c.singlePort then 0 else 1)
+
+def addressDepth (c : RuntimeConfig) : Nat := 2 ^ addressBits c
+
 def offset (c : RuntimeConfig) : Nat := (c.bramLatency + 1) * lanes c
 
 def cap (c : RuntimeConfig) : Nat := depth c * lanes c - offset c - 1
@@ -85,7 +91,7 @@ def effective (c : RuntimeConfig) (s : ControlState) : Nat :=
   if c.singlePort then s.adder else s.delayReg
 
 def quotient (c : RuntimeConfig) (s : ControlState) : Nat :=
-  (effective c s / lanes c) % depth c
+  (effective c s / lanes c) % addressDepth c
 
 def remainder (c : RuntimeConfig) (s : ControlState) : Nat :=
   effective c s % lanes c
@@ -96,7 +102,7 @@ def carryBit (c : RuntimeConfig) (s : ControlState) (lane : Nat) : Bool :=
 
 def laneAddress (c : RuntimeConfig) (s : ControlState) (lane : Nat) : Nat :=
   if lane = 0 then quotient c s
-  else (quotient c s + if carryBit c s lane then 1 else 0) % depth c
+  else (quotient c s + if carryBit c s lane then 1 else 0) % addressDepth c
 
 def shift {β : Type} (sample : β) (registers : Nat → β) (i : Nat) : β :=
   if i = 0 then sample else registers (i - 1)
@@ -108,9 +114,9 @@ def tap {β : Type} (latency : Nat) (registers : Nat → β) (sample : β) : β 
 def controlStep (c : RuntimeConfig) (s : ControlState) (x : Input α) : ControlState where
   delayReg := if x.load then x.delay else s.delayReg
   adder := (if s.delayReg ≤ cap c then s.delayReg else cap c) + offset c
-  selectorPipe := shift (remainder c s) s.selectorPipe
+  selectorPipe := if !c.async || x.enable then shift (remainder c s) s.selectorPipe else s.selectorPipe
   syncPipe := shift x.sync s.syncPipe
-  enablePipe := shift x.enable s.enablePipe
+  enablePipe := if !c.async || x.enable then shift x.enable s.enablePipe else s.enablePipe
 
 def controlRun (c : RuntimeConfig) (seed : ControlState)
     (xs : Nat → Input α) : Nat → ControlState
@@ -149,7 +155,7 @@ def barrelInput (c : RuntimeConfig) (zero : α) (seed : Seed α)
   sel := tap (selectorLatency c) (controlRun c seed.control xs t).selectorPipe
     (remainder c (controlRun c seed.control xs t))
   sync := tap (syncLatency c) (controlRun c seed.control xs t).syncPipe (xs t).sync
-  en := tap (syncLatency c) (controlRun c seed.control xs t).enablePipe (xs t).enable
+  en := (xs t).enable && tap (syncLatency c) (controlRun c seed.control xs t).enablePipe (xs t).enable
   data := fun lane => bankOutput c zero seed xs t (reverseLane c lane)
 
 /-- The final stage of the hierarchical executable circuit. Upstream states are
@@ -184,8 +190,9 @@ theorem control_registers_exact (c : RuntimeConfig) (s : ControlState) (x : Inpu
     controlStep c s x =
       ⟨if x.load then x.delay else s.delayReg,
        (if s.delayReg ≤ cap c then s.delayReg else cap c) + offset c,
-       shift (effective c s % lanes c) s.selectorPipe,
-       shift x.sync s.syncPipe, shift x.enable s.enablePipe⟩ := rfl
+       if !c.async || x.enable then shift (effective c s % lanes c) s.selectorPipe else s.selectorPipe,
+       shift x.sync s.syncPipe,
+       if !c.async || x.enable then shift x.enable s.enablePipe else s.enablePipe⟩ := rfl
 
 theorem control_hold (c : RuntimeConfig) (s : ControlState) (x : Input α)
     (h : x.load = false) : (controlStep c s x).delayReg = s.delayReg := by

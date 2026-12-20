@@ -873,7 +873,8 @@ fn cmac(ctx: &StageEmit) -> Result<StageSpec> {
         )
     } else {
         let w = p.positive("n_bits_in", 4)?;
-        let bp = p.int("bin_pt_in", 3)?;
+        let bp = p.nat("bin_pt_in", 3)?;
+        ensure!(bp <= w, "bin_pt_in exceeds n_bits_in");
         (
             Separate(" (initial : Casper.DualPolCmac.Startup _)", " initial"),
             format!("{w}, {bp}"),
@@ -940,6 +941,15 @@ fn check_pivot(ants: u32) -> Result<()> {
     Ok(())
 }
 
+// ship_el_del = floor(acc_len / (num_taps * demux_factor)) - 1.
+fn check_shipping(acc: u32, taps: u32, factor: u32) -> Result<()> {
+    ensure!(
+        u64::from(acc) >= u64::from(taps) * u64::from(factor),
+        "negative ship_el_del: acc_len={acc} needs at least {taps} taps × {factor}"
+    );
+    Ok(())
+}
+
 fn xeng(ctx: &StageEmit) -> Result<StageSpec> {
     let i = ctx.i;
     let p = Mask(&ctx.p);
@@ -951,7 +961,7 @@ fn xeng(ctx: &StageEmit) -> Result<StageSpec> {
     let (mult, add) = cmac_latencies(p, 1)?;
     let bram = p.int("bram_latency", 2)?;
     let ram = p.int("use_bram_delay", 1)?;
-    let (_, demux) = demux(p, 4)?;
+    let (factor, demux) = demux(p, 4)?;
     let dedicated = p.codes("use_ded_mult", 1)?;
     let codes = if p.has("mult_type") {
         p.codes("mult_type", 1)?
@@ -959,6 +969,7 @@ fn xeng(ctx: &StageEmit) -> Result<StageSpec> {
         dedicated
     };
     let count = ants / 2 + 1;
+    check_shipping(acc, count, factor)?;
     ensure!(
         ants != 5 && acc > count && u64::from(ants) * u64::from(acc) <= 1 << 53,
         "invalid X-engine antenna count or accumulation length"
@@ -997,11 +1008,12 @@ fn descramble(ctx: &StageEmit) -> Result<StageSpec> {
     let p = Mask(&ctx.p);
     let args = format!("cfg{}", ctx.i);
     if ctx.entry.family == "xeng_descramble_4ant" {
-        let (_, mode) = demux(p, 1)?;
+        let (factor, mode) = demux(p, 1)?;
         let bits = p.int("n_bits", 8)?;
         let acc = p.positive("acc_len", 256)?;
+        check_shipping(acc, 3, factor)?;
         ensure!(
-            2 * i64::from(bits) + i64::from(acc.ilog2()) + 1 > 0,
+            2 * i64::from(bits) + i64::from(ceil_log2(acc)) + 1 > 0,
             "nonpositive descrambler lane width"
         );
         let cfg = config(
@@ -1015,14 +1027,12 @@ fn descramble(ctx: &StageEmit) -> Result<StageSpec> {
     } else {
         let (factor, _) = demux(p, 8)?;
         let ants = p.positive("num_ants", 8)?;
+        let acc = p.positive("acc_len", 128)?;
+        check_shipping(acc, ants / 2 + 1, factor)?;
         check_pivot(ants)?;
         let cfg = config(
             ctx,
-            &format!(
-                "{ants}, {}, {}, {factor}",
-                p.positive("n_bits", 4)?,
-                p.positive("acc_len", 128)?
-            ),
+            &format!("{ants}, {}, {acc}, {factor}", p.positive("n_bits", 4)?),
         );
         Ok(proved(
             ctx,

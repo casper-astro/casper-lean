@@ -99,4 +99,21 @@ example (p : BiplexCplxUnscramblerP) (hn : 0<p.FFTSize)
       some ⟨ty,biplexUnscramblePure (p.FFTSize-1) (bcuInputFrame p marker frame x y) j.val q⟩ :=
   serviced_frame_contract p hn bram ins T marker frame ty rst en x y H hr S j q ht
 
+example (p : BiplexCplxUnscramblerP) (hn : 0 < p.FFTSize) (ha : p.async = true)
+    (bram : Bool) (rst en : Nat → Bool) (t : Nat) :
+    outputSync p hn bram rst en t = true → outputValid p bram en t = true :=
+  outputSync_implies_valid p hn ha bram rst en t
+
+-- Two idle clocks coincide with the held reorder marker. The output barrel
+-- sees exactly one valid marker when service resumes.
+example :
+    let p : BiplexCplxUnscramblerP := { async := true }
+    let en := fun t : Nat => !(t == 4 || t == 5)
+    let rst := fun t : Nat => t == 0
+    ([10, 11, 12, 13] : List Nat).map (fun t =>
+      (childSync p (by decide) false false rst en (t-1),
+       outputValid p false en t, outputSync p (by decide) false rst en t)) =
+      [(true, false, false), (true, false, false), (true, true, true), (false, true, false)] := by
+  decide +kernel
+
 end Casper.BiplexCplxUnscrambler.Client

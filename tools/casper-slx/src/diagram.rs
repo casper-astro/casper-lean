@@ -422,6 +422,7 @@ impl Compiler {
                     path: format!("{}/{}", sel.path, b.name.replace('/', "//")),
                     scope: b.scope(&sel.scope),
                     system: sub,
+                    bram_bus: sel.bram_bus.clone(),
                 };
                 let compiled = self.system(
                     &child,

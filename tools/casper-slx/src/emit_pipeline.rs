@@ -526,7 +526,12 @@ pub(crate) fn resolve(
             }
             Kind::Subsystem if crate::diagram::tags::child(b).is_some() => continue,
             Kind::Sysgen | Kind::Constant => crate::sysgen_stage::resolve(i, b, &selection.scope),
-            Kind::Catalog => stages::resolve(i, b, &selection.scope),
+            Kind::Catalog => stages::resolve_with_bus(
+                i,
+                b,
+                &selection.scope,
+                selection.bram_bus.as_ref().copied().map_err(String::as_str),
+            ),
             _ => Err(anyhow::anyhow!(
                 "{:?} {} retained as topology only",
                 b.kind,

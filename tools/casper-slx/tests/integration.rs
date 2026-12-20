@@ -1238,3 +1238,137 @@ fn child_uses_declared_width_and_exposes_its_processor_write() {
     assert!(lean.contains("sub0.node1 processor gateway"));
     lean_check("ChildGateway", &lean);
 }
+
+#[test]
+fn shared_bram_axi_wishbone_and_standalone_diagrams_preserve_latency_and_read_order() {
+    let bram_subsystem = |prim: &str, core: &str| {
+        child(
+            "mem",
+            &[
+                port("addr", "Inport", 1),
+                port("din", "Inport", 2),
+                port("we", "Inport", 3),
+                reference(
+                    "bram",
+                    "xps_library/Memory/shared_bram",
+                    &format!(
+                        r#"<P Name="data_width">32</P><P Name="addr_width">8</P><P Name="reg_prim_output">{prim}</P><P Name="reg_core_output">{core}</P>"#
+                    ),
+                ),
+                port("dout", "Outport", 1),
+                link("addr", 1, "bram", 1),
+                link("din", 1, "bram", 2),
+                link("we", 1, "bram", 3),
+                link("bram", 1, "dout", 1),
+            ],
+        )
+    };
+    let typed_in = |id: &str, n: u32, dt: &str| {
+        port(id, "Inport", n).replace(
+            "</Block>",
+            &format!(r#"<P Name="OutDataTypeStr">{dt}</P></Block>"#),
+        )
+    };
+    let top_io = [
+        typed_in("addr", 1, "uint8"),
+        typed_in("din", 2, "uint32"),
+        typed_in("we", 3, "boolean"),
+        port("dout", "Outport", 1),
+        link("addr", 1, "mem", 1),
+        link("din", 1, "mem", 2),
+        link("we", 1, "mem", 3),
+        link("mem", 1, "dout", 1),
+    ]
+    .concat();
+    let xsg = |hw_sys: &str| {
+        format!(
+            r#"<Block BlockType="SubSystem" Name="XSG" SID="xsg"><P Name="Tag">xps:xsg</P><Mask><Type>xsg core config</Type><MaskParameter Name="hw_sys"><Value>{hw_sys}</Value></MaskParameter></Mask></Block>"#
+        )
+    };
+    let harness = |expected_sync: u64, env_field: &str, expected_trace: &str| {
+        format!(
+            r#"
+open SlxGenerated Casper.Simulink
+
+example (env : DiagramEnv) : SyncContract (diagram env) {expected_sync} := diagram_sync env
+
+def testEnv : DiagramEnv := {{ {env_field} := [fun _ => BitVec.ofNat 32 11] }}
+
+def writeThenRead : Stream extIn := fun t =>
+  ⟨fun
+    | ⟨0, _⟩ => BitVec.ofNat 8 0
+    | ⟨1, _⟩ => BitVec.ofNat 32 99
+    | ⟨2, _⟩ => BitVec.ofBool (t == 0),
+   t == 0⟩
+
+#guard (List.range 4).map (fun t => (((diagram testEnv).run writeThenRead t).data ⟨0, by decide⟩).toNat) == {expected_trace}
+"#
+        )
+    };
+
+    // 1. AXI4-Lite (RFSoC4x2): ignores reg_prim_output=on & reg_core_output=on -> latency 1, write-first.
+    let axi_m = model(&format!(
+        "{}{}{}",
+        xsg("RFSoC4x2:xczu48dr-ffvg1517-2-e"),
+        bram_subsystem("on", "on"),
+        top_io
+    ));
+    let axi_top = emit_pipeline::emit(&axi_m.select(None).unwrap());
+    assert!(axi_top.contains("⟨⟨.axi, .w32, false, 8, 0, true, true,"));
+    assert!(axi_top.contains("SyncContract (diagram env) 1"));
+    lean_check(
+        "SharedBramAxiTop",
+        &format!(
+            "{axi_top}{}",
+            harness(1, "sub1_n3_initial", "[0, 99, 99, 99]")
+        ),
+    );
+
+    // Selecting the nested subsystem directly via --subsystem still inherits the root Model's AXI platform.
+    let axi_sub = emit_pipeline::emit(&axi_m.select(Some("childmem")).unwrap());
+    assert!(axi_sub.contains("⟨⟨.axi, .w32, false, 8, 0, true, true,"));
+    assert!(axi_sub.contains("SyncContract (diagram env) 1"));
+    lean_check(
+        "SharedBramAxiSub",
+        &format!("{axi_sub}{}", harness(1, "n3_initial", "[0, 99, 99, 99]")),
+    );
+
+    // 2. Wishbone (SNAP): read-first (UpdateReadFirst) and latency = 1 + prim + core.
+    let wb1_m = model(&format!(
+        "{}{}{}",
+        xsg("SNAP:xc7k160t"),
+        bram_subsystem("off", "off"),
+        top_io
+    ));
+    let wb1 = emit_pipeline::emit(&wb1_m.select(Some("childmem")).unwrap());
+    assert!(wb1.contains("⟨⟨.wishbone, .w32, false, 8, 0, false, false,"));
+    assert!(wb1.contains("SyncContract (diagram env) 1"));
+    lean_check(
+        "SharedBramWishbone1",
+        &format!("{wb1}{}", harness(1, "n3_initial", "[0, 11, 99, 99]")),
+    );
+
+    let wb2_m = model(&format!(
+        "{}{}{}",
+        xsg("SNAP:xc7k160t"),
+        bram_subsystem("on", "off"),
+        top_io
+    ));
+    let wb2 = emit_pipeline::emit(&wb2_m.select(None).unwrap());
+    assert!(wb2.contains("⟨⟨.wishbone, .w32, false, 8, 0, true, false,"));
+    assert!(wb2.contains("SyncContract (diagram env) 2"));
+    lean_check(
+        "SharedBramWishbone2",
+        &format!("{wb2}{}", harness(2, "sub1_n3_initial", "[0, 0, 11, 99]")),
+    );
+
+    // 3. Standalone (no XSG): write-first and latency = 1 + prim + core.
+    let sa_m = model(&format!("{}{}", bram_subsystem("on", "off"), top_io));
+    let sa = emit_pipeline::emit(&sa_m.select(None).unwrap());
+    assert!(sa.contains("⟨⟨.standalone, .w32, false, 8, 0, true, false,"));
+    assert!(sa.contains("SyncContract (diagram env) 2"));
+    lean_check(
+        "SharedBramStandalone2",
+        &format!("{sa}{}", harness(2, "sub0_n3_initial", "[0, 0, 99, 99]")),
+    );
+}

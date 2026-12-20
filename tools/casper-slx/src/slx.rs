@@ -16,6 +16,41 @@ use zip::ZipArchive;
 
 pub type Params = BTreeMap<String, String>;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BramBus {
+    #[default]
+    Standalone,
+    Wishbone,
+    Axi,
+}
+
+impl BramBus {
+    pub fn lean(self) -> &'static str {
+        match self {
+            Self::Standalone => ".standalone",
+            Self::Wishbone => ".wishbone",
+            Self::Axi => ".axi",
+        }
+    }
+}
+
+/// Resolve an `xps:xsg` `hw_sys` value (e.g. `"RFSoC4x2:xczu48dr"` or `"SNAP:xc7k160t"`)
+/// to its Shared BRAM bus mode, matching `xps_library/shared_bram_sim_sfunc.m` and
+/// `jasper_library/casper_platform.py` (`jasper_library/platforms/*.yaml`).
+pub fn platform_bus(hw_sys: &str) -> std::result::Result<BramBus, String> {
+    let name = hw_sys.split(':').next().unwrap_or("").trim();
+    match name.to_ascii_lowercase().as_str() {
+        "adm_pcie_9h7" | "au50" | "au280" | "red_pitaya_10" | "red_pitaya_14" | "rfsoc2x2"
+        | "rfsoc4x2" | "vcu118" | "zcu111" | "zcu208" | "zcu216" | "zrf16_29dr" | "zrf16_49dr" => {
+            Ok(BramBus::Axi)
+        }
+        "snap" | "snap2" | "snap2_v1" | "snap2_v2" | "vcu128" => Ok(BramBus::Wishbone),
+        _ => Err(format!(
+            "could not resolve Shared BRAM platform {name:?} from hw_sys={hw_sys:?}"
+        )),
+    }
+}
+
 #[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
@@ -101,6 +136,8 @@ pub struct Model {
     pub name: String,
     pub root: System,
     workspace: Scope,
+    #[serde(skip)]
+    is_library: bool,
 }
 
 #[derive(Serialize, Debug, Default)]
@@ -135,6 +172,8 @@ pub struct Selection<'a> {
     pub path: String,
     pub system: &'a System,
     pub scope: Scope,
+    #[serde(skip)]
+    pub bram_bus: std::result::Result<BramBus, String>,
 }
 
 impl Block {
@@ -207,6 +246,7 @@ impl Model {
         } else {
             archive.xml("simulink/systems/system_root.xml")?
         };
+        let is_library = doc.child("Model").is_none() && doc.child("Library").is_some();
         let container = doc
             .child("Model")
             .or_else(|| doc.child("Library"))
@@ -224,7 +264,24 @@ impl Model {
             workspace,
             name: name.into(),
             root,
+            is_library,
         })
+    }
+
+    pub fn bram_bus(&self) -> std::result::Result<BramBus, String> {
+        if self.is_library {
+            return Ok(BramBus::Standalone);
+        }
+        let mut found = Vec::new();
+        collect_xsgs(&self.root, &self.workspace, &mut found);
+        match found.as_slice() {
+            [] => Ok(BramBus::Standalone),
+            [only] => only.clone(),
+            _ => Err(format!(
+                "multiple XSG platforms found in model {:?}",
+                self.name
+            )),
+        }
     }
 
     pub fn select(&self, path: Option<&str>) -> Result<Selection<'_>> {
@@ -232,6 +289,7 @@ impl Model {
             path: self.name.clone(),
             system: &self.root,
             scope: self.workspace.clone(),
+            bram_bus: self.bram_bus(),
         };
         let path = path.unwrap_or("").trim_matches('/');
         if path.is_empty() {
@@ -364,6 +422,9 @@ impl<R: Read + Seek> Archive<'_, R> {
         ensure!(!sid.is_empty(), "empty block identifier");
         let block_type = n.attr("BlockType").context("block missing BlockType")?;
         let mask = n.child("Mask");
+        let mask_obj = n
+            .all("Object")
+            .find(|o| o.attr("PropName") == Some("MaskObject"));
         let mut params = Params::new();
         let mut mask_keys = Vec::new();
         let args = mask
@@ -392,6 +453,27 @@ impl<R: Read + Seek> Archive<'_, R> {
                 ));
             }
         }
+        for group in mask_obj
+            .into_iter()
+            .flat_map(|o| &o.children)
+            .filter(|c| c.attr("PropName") == Some("Parameters"))
+        {
+            let entries: &[Node] = if group.tag == "Array" {
+                &group.children
+            } else {
+                std::slice::from_ref(group)
+            };
+            for entry in entries.iter().filter(|e| e.tag == "Object") {
+                if let (Some(key), Some(val)) = (entry.property("Name"), entry.property("Value")) {
+                    mask_keys.push(key.to_owned());
+                    if let Some(old) = params.insert(key.into(), val.into())
+                        && old != val
+                    {
+                        diagnostics.push(format!("{name}: {key}={old:?} overridden by {val:?}"));
+                    }
+                }
+            }
+        }
         if block_type == "Constant"
             && let Some(value) = &self.constant_default
         {
@@ -414,6 +496,7 @@ impl<R: Read + Seek> Archive<'_, R> {
                 mask.and_then(|m| m.child("Type").map(Node::value).or_else(|| m.attr("Type")))
                     .map(str::to_owned)
             })
+            .or_else(|| mask_obj.and_then(|o| o.property("Type")).map(str::to_owned))
             .unwrap_or_default();
         let system = n
             .child("System")
@@ -527,6 +610,45 @@ fn pin(n: &Node, key: &str, names: &Params, ids: &BTreeSet<String>) -> Result<Pi
         sid: sid.into(),
         port: number(port)?,
     })
+}
+
+fn is_xsg(b: &Block) -> bool {
+    b.tag == "xps:xsg"
+        || b.source.starts_with("xps_library/Platforms/")
+        || matches!(
+            b.mask_type.trim().to_ascii_lowercase().as_str(),
+            "xsg core config" | "xsg_core_config"
+        )
+        || (matches!(b.family, Some("xps_snap" | "xps_rfsoc" | "xps_red_pitaya"))
+            && b.params.contains_key("hw_sys"))
+}
+
+fn resolve_xsg_bus(b: &Block, scope: &Scope) -> std::result::Result<BramBus, String> {
+    if b.params.contains_key("hw_sys") {
+        let fields = crate::params::Fields(&b.params, scope);
+        let hw_sys = fields.get("hw_sys").map_err(|e| format!("hw_sys: {e}"))?;
+        return platform_bus(hw_sys);
+    }
+    let default_hw = match b.family {
+        Some("xps_snap") => Some("SNAP:xc7k160tffg676-2"),
+        Some("xps_rfsoc") => Some("RFSoC4x2:xczu48dr-ffvg1517-2-e"),
+        Some("xps_red_pitaya") => Some("RED_PITAYA_10:xc7z010clg400-1"),
+        _ => b.source.strip_prefix("xps_library/Platforms/"),
+    };
+    match default_hw {
+        Some(hw_sys) => platform_bus(hw_sys),
+        None => Err(format!("XSG block {:?} missing hw_sys", b.name)),
+    }
+}
+
+fn collect_xsgs(s: &System, scope: &Scope, out: &mut Vec<std::result::Result<BramBus, String>>) {
+    for b in &s.blocks {
+        if is_xsg(b) {
+            out.push(resolve_xsg_bus(b, scope));
+        } else if let Some(child) = &b.system {
+            collect_xsgs(child, &b.scope(scope), out);
+        }
+    }
 }
 
 fn is_annotation(s: &str) -> bool {

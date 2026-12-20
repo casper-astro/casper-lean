@@ -3,6 +3,7 @@ use crate::{
     expr::Value,
     lean::{list, quote},
     params::Fields,
+    slx::BramBus,
 };
 use anyhow::{Context, Result, bail, ensure};
 use num_traits::ToPrimitive;
@@ -508,6 +509,7 @@ fn ddr4(ctx: &StageEmit) -> Result<StageSpec> {
 
 fn shared_bram(ctx: &StageEmit) -> Result<StageSpec> {
     let (i, p) = (ctx.i, &ctx.p);
+    let bus = ctx.bram_bus.map_err(|e| anyhow::anyhow!("{e}"))?;
     let width = nat(p, "data_width", 32)?;
     let bind = match width {
         8 => " (initial : List (Casper.SharedBram.Word .w8))",
@@ -544,13 +546,22 @@ fn shared_bram(ctx: &StageEmit) -> Result<StageSpec> {
     // Validate the initialization expression, but keep resolved exact words
     // as an argument. The callback's float-to-word conversion is external.
     check_edits(p, &["init_vals"])?;
-    let config = ctx.config("Casper.SharedBram.ResolvedConfig", &format!(
-        "⟨⟨.standalone, .w{width}, {signed}, {addr}, {point}, {prim}, {core}, .{optimization}, {rate}⟩, {addr}, rfl⟩"));
+    let bus_lean = bus.lean();
+    let latency = match bus {
+        BramBus::Axi => 1,
+        BramBus::Wishbone | BramBus::Standalone => 1 + u64::from(prim) + u64::from(core),
+    };
+    let config = ctx.config(
+        "Casper.SharedBram.ResolvedConfig",
+        &format!(
+            "⟨⟨{bus_lean}, .w{width}, {signed}, {addr}, {point}, {prim}, {core}, .{optimization}, {rate}⟩, {addr}, rfl⟩"
+        ),
+    );
     Ok(ctx.stream(
         Flow::Separate(bind, " initial"),
         config,
         &format!("cfg{i} initial"),
-        Some(1 + u64::from(prim) + u64::from(core)),
+        Some(latency),
         "",
     ))
 }

@@ -1,4 +1,9 @@
-use casper_slx::{Translation, catalog::CATALOG, emit_pipeline, slx::Model};
+use casper_slx::{
+    Translation,
+    catalog::CATALOG,
+    emit_pipeline,
+    slx::{BramBus, Model, Params, platform_bus},
+};
 use std::{
     io::{Cursor, Write},
     path::Path,
@@ -347,4 +352,238 @@ fn unsupported_masks_do_not_create_proof_obligations() {
         assert!(!result.diagnostics.is_empty(), "{family}");
         assert!(!result.lean.contains("def stage0 "), "{family}");
     }
+}
+
+fn xsg_block(hw_sys: &str) -> String {
+    format!(
+        r#"<Block BlockType="SubSystem" Name="XSG" SID="xsg"><P Name="Tag">xps:xsg</P><Mask><Type>xsg core config</Type><MaskParameter Name="hw_sys"><Value>{hw_sys}</Value></MaskParameter></Mask></Block>"#
+    )
+}
+
+#[test]
+fn shared_bram_bus_follows_all_jasper_platforms_and_standalone_fallback() {
+    let axi_platforms = [
+        "ADM_PCIE_9H7:xcvu37p",
+        "AU50:xcu50",
+        "AU280:xcu280",
+        "RED_PITAYA_10:xc7z010",
+        "RED_PITAYA_14:xc7z010clg400-1",
+        "rfsoc2x2:xczu28dr",
+        "RFSoC4x2:xczu48dr-ffvg1517-2-e",
+        "VCU118:xcvu9p",
+        "ZCU111:xczu28dr",
+        "ZCU208:xczu48dr",
+        "ZCU216:xczu49dr",
+        "ZRF16_29DR:xczu29dr",
+        "ZRF16_49DR:xczu49dr",
+    ];
+    for hw_sys in axi_platforms {
+        assert_eq!(platform_bus(hw_sys), Ok(BramBus::Axi), "{hw_sys}");
+        let xml = format!(
+            "{}{}",
+            xsg_block(hw_sys),
+            reference(
+                "shared_bram",
+                &[("reg_prim_output", "on"), ("reg_core_output", "on")]
+            )
+        );
+        let m = model(&xml);
+        let t = emit_pipeline::translate(&m.select(None).unwrap());
+        assert!(t.diagnostics.is_empty(), "{hw_sys}: {:?}", t.diagnostics);
+        assert!(
+            t.lean.contains("⟨⟨.axi, .w32, false, 10, 0, true, true,"),
+            "{hw_sys}:\n{}",
+            t.lean
+        );
+        assert!(
+            t.lean.contains("SyncContract (stage1 initial) 1"),
+            "{hw_sys}:\n{}",
+            t.lean
+        );
+    }
+
+    let wishbone_platforms = [
+        "SNAP:xc7k160t",
+        "SNAP2:xcku115",
+        "SNAP2_v1:xcku115",
+        "SNAP2_V2:xcku115",
+        "VCU128:xcvu37p",
+    ];
+    for hw_sys in wishbone_platforms {
+        assert_eq!(platform_bus(hw_sys), Ok(BramBus::Wishbone), "{hw_sys}");
+        for (prim, core, expected_latency) in [
+            ("off", "off", 1),
+            ("on", "off", 2),
+            ("off", "on", 2),
+            ("on", "on", 3),
+        ] {
+            let xml = format!(
+                "{}{}",
+                xsg_block(hw_sys),
+                reference(
+                    "shared_bram",
+                    &[("reg_prim_output", prim), ("reg_core_output", core)]
+                )
+            );
+            let m = model(&xml);
+            let t = emit_pipeline::translate(&m.select(None).unwrap());
+            assert!(t.diagnostics.is_empty(), "{hw_sys}: {:?}", t.diagnostics);
+            assert!(
+                t.lean.contains(&format!(
+                    "⟨⟨.wishbone, .w32, false, 10, 0, {}, {},",
+                    prim == "on",
+                    core == "on"
+                )),
+                "{hw_sys}:\n{}",
+                t.lean
+            );
+            assert!(
+                t.lean
+                    .contains(&format!("SyncContract (stage1 initial) {expected_latency}")),
+                "{hw_sys}:\n{}",
+                t.lean
+            );
+        }
+    }
+
+    // Standalone fallback when no XSG block is present.
+    let standalone = resolved(
+        "shared_bram",
+        &[("reg_prim_output", "on"), ("reg_core_output", "off")],
+    );
+    assert!(standalone.contains("⟨⟨.standalone, .w32, false, 10, 0, true, false,"));
+    assert!(standalone.contains("SyncContract (stage0 initial) 2"));
+
+    // A Simulink <Library> palette containing multiple XSG platform definitions
+    // alongside shared_bram (like xps_library.slx) remains .standalone.
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("simulink/blockdiagram.xml", SimpleFileOptions::default())
+        .unwrap();
+    write!(
+        zip,
+        "<ModelInformation><Library><System>{}{}{}</System></Library></ModelInformation>",
+        xsg_block("SNAP:xc7k160t")
+            .replace("Name=\"XSG\" SID=\"xsg\"", "Name=\"SNAP\" SID=\"xsg1\""),
+        xsg_block("RFSoC4x2:xczu48dr")
+            .replace("Name=\"XSG\" SID=\"xsg\"", "Name=\"RFSoC\" SID=\"xsg2\""),
+        reference("shared_bram", &[("reg_prim_output", "on")])
+    )
+    .unwrap();
+    let lib = Model::read(zip.finish().unwrap(), "xps_library").unwrap();
+    let lib_t = emit_pipeline::translate(&lib.select(None).unwrap());
+    assert!(lib_t.diagnostics.is_empty(), "{:?}", lib_t.diagnostics);
+    assert!(
+        lib_t
+            .lean
+            .contains("⟨⟨.standalone, .w32, false, 10, 0, true, false,")
+    );
+
+    // Legacy Simulink.Mask Object (R2012b-R2019b) XSG block and workspace --param hw_sys binding.
+    let legacy_xsg = r#"<Block BlockType="SubSystem" Name="SNAP2_v2" SID="50">
+        <P Name="Tag">xps:xsg</P>
+        <Object PropName="MaskObject" ObjectID="9" ClassName="Simulink.Mask">
+          <P Name="Type" Class="char">xsg core config</P>
+          <Array PropName="Parameters" Type="Simulink.MaskParameter" Dimension="1*1">
+            <Object ObjectID="10">
+              <P Name="Name" Class="char">hw_sys</P>
+              <P Name="Value" Class="char">SNAP2_V2:xcku115</P>
+            </Object>
+          </Array>
+        </Object>
+      </Block>"#;
+    let legacy_m = model(&format!("{legacy_xsg}{}", reference("shared_bram", &[])));
+    let legacy_t = emit_pipeline::translate(&legacy_m.select(None).unwrap());
+    assert!(
+        legacy_t.diagnostics.is_empty(),
+        "{:?}",
+        legacy_t.diagnostics
+    );
+    assert!(legacy_t.lean.contains("⟨⟨.wishbone,"));
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::create_dir_all(dir).unwrap();
+    let slx_file = dir.join("param_hw_sys.slx");
+    let mut param_zip = ZipWriter::new(Cursor::new(Vec::new()));
+    param_zip
+        .start_file("simulink/blockdiagram.xml", SimpleFileOptions::default())
+        .unwrap();
+    write!(
+        param_zip,
+        "<ModelInformation><Model><System>{}{}</System></Model></ModelInformation>",
+        xsg_block("target_board"),
+        reference("shared_bram", &[("reg_prim_output", "on")])
+    )
+    .unwrap();
+    std::fs::write(&slx_file, param_zip.finish().unwrap().into_inner()).unwrap();
+    let mut ws = Params::new();
+    ws.insert("target_board".into(), "'RED_PITAYA_14:xc7z010'".into());
+    let ws_m = Model::open_with_params(&slx_file, ws).unwrap();
+    let ws_t = emit_pipeline::translate(&ws_m.select(None).unwrap());
+    assert!(ws_t.diagnostics.is_empty(), "{:?}", ws_t.diagnostics);
+    assert!(
+        ws_t.lean
+            .contains("⟨⟨.axi, .w32, false, 10, 0, true, false,")
+    );
+    assert!(ws_t.lean.contains("SyncContract (stage1 initial) 1"));
+    std::fs::remove_file(slx_file).unwrap();
+}
+
+#[test]
+fn shared_bram_rejects_multiple_or_unknown_xsg_platforms_without_proof_obligations() {
+    let dup = model(&format!(
+        "{}{}{}",
+        xsg_block("SNAP:xc7k160t")
+            .replace("Name=\"XSG\" SID=\"xsg\"", "Name=\"SNAP\" SID=\"xsg1\""),
+        xsg_block("RFSoC4x2:xczu48dr")
+            .replace("Name=\"XSG\" SID=\"xsg\"", "Name=\"RFSoC\" SID=\"xsg2\""),
+        reference("shared_bram", &[])
+    ));
+    let dup_t = emit_pipeline::translate(&dup.select(None).unwrap());
+    assert!(
+        dup_t
+            .diagnostics
+            .iter()
+            .any(|d| d.contains("multiple XSG platforms")),
+        "{:?}",
+        dup_t.diagnostics
+    );
+    assert!(!dup_t.lean.contains("def stage"));
+
+    for bad_hw in [
+        "ROACH2:sx475t",
+        "SKARAB:xc7vx690t",
+        "UZ7EV:xczu7ev",
+        "missingBoard",
+    ] {
+        assert!(platform_bus(bad_hw).is_err(), "{bad_hw}");
+        let bad_m = model(&format!(
+            "{}{}",
+            xsg_block(bad_hw),
+            reference("shared_bram", &[])
+        ));
+        let bad_t = emit_pipeline::translate(&bad_m.select(None).unwrap());
+        assert!(
+            bad_t
+                .diagnostics
+                .iter()
+                .any(|d| d.contains("could not resolve Shared BRAM platform")),
+            "{bad_hw}: {:?}",
+            bad_t.diagnostics
+        );
+        assert!(!bad_t.lean.contains("def stage"), "{bad_hw}");
+    }
+
+    // Models without shared_bram (e.g. test.slx with SKARAB) are unaffected.
+    let no_bram = model(&format!(
+        "{}{}",
+        xsg_block("SKARAB:xc7vx690t"),
+        reference("gpio", &[])
+    ));
+    let no_bram_t = emit_pipeline::translate(&no_bram.select(None).unwrap());
+    assert!(
+        no_bram_t.diagnostics.is_empty(),
+        "{:?}",
+        no_bram_t.diagnostics
+    );
+    assert!(no_bram_t.lean.contains("def stage1 "));
 }

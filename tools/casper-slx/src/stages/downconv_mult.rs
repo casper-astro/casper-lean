@@ -978,6 +978,7 @@ fn fixed_quarter_wave_cosin_endpoints() {
             i,
             entry,
             p: Fields(&params, &scope),
+            bram_bus: Ok(crate::slx::BramBus::Standalone),
         };
         let StageSpec::Streaming(stage) = resolve(&ctx).unwrap().unwrap() else {
             panic!("expected a cosin stream")

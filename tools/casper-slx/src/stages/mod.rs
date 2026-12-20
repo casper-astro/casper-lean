@@ -10,7 +10,12 @@ mod pfbs_correlator;
 pub(crate) mod pins;
 mod xps;
 
-use crate::{catalog::Entry, expr::Scope, params::Fields, slx::Block};
+use crate::{
+    catalog::Entry,
+    expr::Scope,
+    params::Fields,
+    slx::{Block, BramBus},
+};
 use anyhow::{Result, bail};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -148,6 +153,7 @@ pub struct StageEmit<'a> {
     pub i: usize,
     pub entry: &'static Entry,
     pub p: Fields<'a>,
+    pub bram_bus: std::result::Result<BramBus, &'a str>,
 }
 
 impl StageEmit<'_> {
@@ -201,6 +207,15 @@ const MODULES: &[(&[&str], Resolver)] = &[
 ];
 
 pub fn resolve(i: usize, b: &Block, scope: &Scope) -> Result<StageSpec> {
+    resolve_with_bus(i, b, scope, Ok(BramBus::Standalone))
+}
+
+pub fn resolve_with_bus(
+    i: usize,
+    b: &Block,
+    scope: &Scope,
+    bram_bus: std::result::Result<BramBus, &str>,
+) -> Result<StageSpec> {
     let Some(entry) = b.entry() else {
         bail!("no catalog match")
     };
@@ -208,6 +223,7 @@ pub fn resolve(i: usize, b: &Block, scope: &Scope) -> Result<StageSpec> {
         i,
         entry,
         p: Fields(&b.params, scope),
+        bram_bus,
     };
     for (families, emit) in MODULES {
         if families.contains(&entry.family)

@@ -1,8 +1,7 @@
 import Std
 
 /-! Resolved integer mask parameters for SID 928 of the pinned correlator library.
-The classifier below is a domain classifier, not a claim that the MATLAB mask
-rejects these cases. Raw MATLAB expressions and vendor dimensional legality are
+The output-space failure is a hard mask error. Raw MATLAB expressions and vendor dimensional legality are
 separate correspondence boundaries. In particular negative n_bits is retained
 whenever the resolved signed lane width remains positive. -/
 
@@ -87,7 +86,7 @@ structure RawConfig where
   demux : Int
   deriving DecidableEq, Repr
 
-def resolvedLaneWidth (n : Int) (a : Nat) : Int := 2 * n + (a.log2 : Int) + 1
+def resolvedLaneWidth (n : Int) (a : Nat) : Int := 2 * n + ((if a ≤ 1 then 0 else (a - 1).log2 + 1 : Nat) : Int) + 1
 
 theorem floor_log2_bounds (a : Nat) (ha : 0 < a) :
     2 ^ a.log2 ≤ a ∧ a < 2 ^ (a.log2 + 1) := by
@@ -128,11 +127,21 @@ def Config.timerBits (c : Config) : Nat := max 1 (ceilLog2 (c.shipDelay + 1))
 def Config.readAddressBits (c : Config) : Nat := ceilLog2 (c.shipCount + 1)
 def Config.pulseLength (c : Config) : Nat := 2 * c.accLen
 def Config.pulseBits (c : Config) : Nat := ceilLog2 (c.pulseLength + 1)
-def Config.capacityDialog (c : Config) : Bool := decide (c.accLen < 3 * c.demux.factor)
+def Config.insufficientSpace (c : Config) : Bool := decide (c.accLen < 3 * c.demux.factor)
 def Config.pulseDialog (c : Config) : Bool := decide (c.pulseLength < 3)
 
+/-- The signed mask calculation precedes the natural-number reader model. -/
+def rawShipDelay (r : RawConfig) : Int := r.accLen / (3 * r.demux) - 1
+
+theorem signed_delay_negative_iff (c : Config) :
+    rawShipDelay ⟨c.nBits, c.accLen, c.demux.factor⟩ < 0 ↔ c.insufficientSpace = true := by
+  cases hd : c.demux <;>
+    simp only [rawShipDelay, Config.insufficientSpace, hd, Demux.factor, decide_eq_true_eq] <;>
+    omega
+
 def resolveIntegerConfig (r : RawConfig) : Option Config :=
-  if ha : 0 < r.accLen then
+  if rawShipDelay r < 0 then none
+  else if ha : 0 < r.accLen then
     if hw : 0 < resolvedLaneWidth r.nBits r.accLen.toNat then
       match Demux.ofInt r.demux with
       | none => none
@@ -142,9 +151,13 @@ def resolveIntegerConfig (r : RawConfig) : Option Config :=
 
 theorem resolved_integer_partition (r : RawConfig) :
     (∃ c, resolveIntegerConfig r = some c) ↔
-      0 < r.accLen ∧ 0 < resolvedLaneWidth r.nBits r.accLen.toNat ∧
+      0 ≤ rawShipDelay r ∧ 0 < r.accLen ∧ 0 < resolvedLaneWidth r.nBits r.accLen.toNat ∧
       (r.demux = 1 ∨ r.demux = 2 ∨ r.demux = 4 ∨ r.demux = 8) := by
   unfold resolveIntegerConfig
+  split
+  · simp_all <;> omega
+  rename_i hship
+  simp only [Int.not_lt.mp hship, true_and]
   split
   · rename_i ha
     split
@@ -195,57 +208,30 @@ theorem demux_preserves_width (c : Config) : c.readBits * c.demux.factor = c.wri
   cases hd : c.demux <;>
     simp [Config.readBits, Config.groupLanes, Config.writeBits, hd, Demux.factor] <;> omega
 
-/-- The dialog condition is stricter than a test for a zero timer. The
-standalone mask continues in both zero-delay cases. -/
+theorem negative_delay_rejected (r : RawConfig) (h : rawShipDelay r < 0) :
+    resolveIntegerConfig r = none := by simp [resolveIntegerConfig, h]
+
 theorem shipping_configuration_partition (c : Config) :
-    (c.capacityDialog = true ∧ c.accLen < 3 * c.demux.factor ∧
-      c.shipDelay = 0 ∧ c.shipCount = 10 * c.demux.factor - 1) ∨
-    (c.capacityDialog = false ∧ 3 * c.demux.factor ≤ c.accLen ∧
-      c.shipDelay = 0 ∧ c.shipCount = 10 * c.demux.factor - 1) ∨
-    (c.capacityDialog = false ∧ 0 < c.shipDelay ∧ c.shipCount = 10 * c.demux.factor) := by
+    c.insufficientSpace = true ∨
+    (3 * c.demux.factor ≤ c.accLen ∧
+      ((c.shipDelay = 0 ∧ c.shipCount = 10 * c.demux.factor - 1) ∨
+       (0 < c.shipDelay ∧ c.shipCount = 10 * c.demux.factor))) := by
   by_cases h : c.accLen < 3 * c.demux.factor
-  · have hz : c.shipDelay = 0 := by
-      unfold Config.shipDelay
-      rw [Nat.div_eq_of_lt h]
-    exact Or.inl ⟨by simp [Config.capacityDialog, h], h, hz, by simp [Config.shipCount, hz]⟩
-  · have hd : c.capacityDialog = false := by simp [Config.capacityDialog, h]
-    by_cases hz : c.shipDelay = 0
-    · exact Or.inr (Or.inl ⟨hd, Nat.le_of_not_gt h, hz, by simp [Config.shipCount, hz]⟩)
-    · exact Or.inr (Or.inr ⟨hd, by omega, by simp [Config.shipCount, hz]⟩)
+  · exact Or.inl (by simp [Config.insufficientSpace, h])
+  right
+  refine ⟨by omega, ?_⟩
+  by_cases hz : c.shipDelay = 0
+  · exact Or.inl ⟨hz, by simp [Config.shipCount, hz]⟩
+  · exact Or.inr ⟨by omega, by simp [Config.shipCount, hz]⟩
 
 theorem shipping_delay_zero_iff (c : Config) :
-    (c.shipDelay = 0 ↔ c.accLen < 6 * c.demux.factor) ∧
-    (c.capacityDialog = true ↔ c.accLen < 3 * c.demux.factor) := by
-  constructor
-  · cases hd : c.demux <;> simp only [Config.shipDelay, hd, Demux.factor] <;> omega
-  · simp [Config.capacityDialog]
-
-/-- The final read after a restart misses the next frame exactly below
-this threshold. Nothing in the local classifier excludes such inputs. -/
-theorem standalone_overrun_iff (c : Config) :
-    4 * c.accLen < 10 * c.demux.factor * (c.shipDelay + 1) ↔
-      4 * c.accLen < 10 * c.demux.factor := by
+    c.shipDelay = 0 ↔ c.accLen < 6 * c.demux.factor := by
   cases hd : c.demux <;> simp only [Config.shipDelay, hd, Demux.factor] <;> omega
 
-theorem standalone_overrun_resolves :
-    ∃ c, resolveIntegerConfig ⟨8, 4, 2⟩ = some c ∧ c.capacityDialog = true ∧
-      c.shipDelay = 0 ∧ c.shipCount = 19 ∧
-      4 * c.accLen < 10 * c.demux.factor * (c.shipDelay + 1) :=
-  ⟨⟨8, 4, .two, by decide, by decide⟩, rfl, by decide⟩
-
-theorem standalone_overrun_implies_capacity_dialog (c : Config)
-    (h : 4 * c.accLen < 10 * c.demux.factor * (c.shipDelay + 1)) :
-    c.capacityDialog = true ∧ c.shipDelay = 0 := by
-  have hlt : 4 * c.accLen < 10 * c.demux.factor := (standalone_overrun_iff c).1 h
-  have hd : c.accLen < 3 * c.demux.factor := by omega
-  have hz : c.shipDelay = 0 := (shipping_delay_zero_iff c).1.2 (by omega)
-  exact ⟨(shipping_delay_zero_iff c).2.2 hd, hz⟩
-
-theorem standalone_dialog_fits_witness :
-    ∃ c, resolveIntegerConfig ⟨8, 5, 2⟩ = some c ∧ c.capacityDialog = true ∧
-      c.shipDelay = 0 ∧ c.shipCount = 19 ∧
-      10 * c.demux.factor * (c.shipDelay + 1) ≤ 4 * c.accLen :=
-  ⟨⟨8, 5, .two, by decide, by decide⟩, rfl, by decide⟩
+theorem standalone_capacity_boundary :
+    resolveIntegerConfig ⟨8, 4, 2⟩ = none ∧ resolveIntegerConfig ⟨8, 5, 2⟩ = none ∧
+    ∃ c, resolveIntegerConfig ⟨8, 6, 2⟩ = some c ∧ c.shipDelay = 0 ∧ c.shipCount = 19 :=
+  ⟨rfl, rfl, ⟨8, 6, .two, by decide, by decide⟩, rfl, rfl, rfl⟩
 
 theorem timer_width_covers (c : Config) : c.shipDelay < 2 ^ c.timerBits := by
   have hc := ceilLog2_cover (c.shipDelay + 1)
@@ -294,13 +280,7 @@ theorem mask_defaults :
   change 8 * defaultConfig.paddedBits = 256
   rw [hw]
 
-theorem one_accumulation_is_resolved :
-    ∃ c, resolveIntegerConfig ⟨8, 1, 8⟩ = some c ∧
-      c.shipDelay = 0 ∧ c.capacityDialog = true ∧ c.pulseDialog = true := by
-  refine ⟨⟨8, 1, .eight, by decide, by decide⟩, ?_⟩
-  constructor
-  · rfl
-  · decide
+theorem one_accumulation_rejected : resolveIntegerConfig ⟨8, 1, 8⟩ = none := rfl
 
 theorem negative_input_width_is_not_silently_discarded :
     ∃ c, resolveIntegerConfig ⟨-1, 8, 1⟩ = some c ∧ c.laneBits = 2 := by

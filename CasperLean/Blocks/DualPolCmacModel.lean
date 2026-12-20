@@ -3,7 +3,7 @@ import CasperLean.Blocks.CmacComplete
 /-!
 Resolved configuration, packing, and mask-lifecycle model for the four-CMAC
 polarization wrapper, `casper_library_correlator/dual_pol_cmac`, source SID 814
-at `6989d899ee09873333fdad1b6c182869bcfa027f`. Raw MATLAB expression evaluation
+at `e34036bdf1b0abb6ae836053ebd91ffd550894d4`. Raw MATLAB expression evaluation
 and vendor primitive execution remain external correspondence boundaries.
 -/
 namespace Casper.DualPolCmac
@@ -57,7 +57,7 @@ structure Config where
 def latency (c : Config) : Nat := c.mulLatency + c.addLatency
 
 def Legal (c : Config) : Prop :=
-  0 < c.accLen ∧ 0 < c.width ∧ 0 < latency c
+  0 < c.accLen ∧ 0 < c.width ∧ 0 < latency c ∧ 0 ≤ c.binPtIn ∧ c.binPtIn ≤ (c.width : Int)
 
 instance instDecidableLegal (c : Config) : Decidable (Legal c) := by
   unfold Legal; infer_instance
@@ -69,6 +69,7 @@ inductive Resolution where
   | nonpositiveLengthBoundary
   | emptyChildBoundary
   | negativeWidthBoundary
+  | binPointBoundary
   | negativeLatencyBoundary
   | negativeSyncDelayBoundary
   | unknownImplementationBoundary
@@ -79,6 +80,7 @@ def resolve (r : RawConfig) : Resolution :=
   if r.accLen ≤ 0 then .nonpositiveLengthBoundary
   else if r.width = 0 then .emptyChildBoundary
   else if r.width < 0 then .negativeWidthBoundary
+  else if r.binPtIn < 0 ∨ r.width < r.binPtIn then .binPointBoundary
   else if r.mulLatency < 0 ∨ r.addLatency < 0 then .negativeLatencyBoundary
   else if r.mulLatency + r.addLatency = 0 then .negativeSyncDelayBoundary
   else match Cmac.parseImplementation r.implementation with
@@ -98,21 +100,22 @@ theorem mask_default_resolves : resolve maskDefault = .resolved defaultConfig :=
 
 theorem configurations_exhaustive (r : RawConfig) :
     resolve r = .nonpositiveLengthBoundary ∨ resolve r = .emptyChildBoundary ∨
-    resolve r = .negativeWidthBoundary ∨ resolve r = .negativeLatencyBoundary ∨
-    resolve r = .negativeSyncDelayBoundary ∨ resolve r = .unknownImplementationBoundary ∨
-    ∃ c, resolve r = .resolved c := by
+    resolve r = .negativeWidthBoundary ∨ resolve r = .binPointBoundary ∨
+    resolve r = .negativeLatencyBoundary ∨ resolve r = .negativeSyncDelayBoundary ∨
+    resolve r = .unknownImplementationBoundary ∨ ∃ c, resolve r = .resolved c := by
   cases resolve r <;> simp
 
 theorem legal_config_resolves (c : Config) (h : Legal c) :
     resolve (rawOfConfig c) = .resolved c := by
-  obtain ⟨hn, hw, hl⟩ := h
+  obtain ⟨hn, hw, hl, hlo, hhi⟩ := h
   have hn' : ¬(c.accLen : Int) ≤ 0 := by omega
   have hw' : ¬(c.width : Int) = 0 := by omega
   have hnegw : ¬(c.width : Int) < 0 := by omega
+  have hbp : ¬(c.binPtIn < 0 ∨ (c.width : Int) < c.binPtIn) := by omega
   have hnegl : ¬((c.mulLatency : Int) < 0 ∨ (c.addLatency : Int) < 0) := by omega
   have hl' : ¬(c.mulLatency : Int) + (c.addLatency : Int) = 0 := by
     unfold latency at hl; omega
-  simp only [resolve, rawOfConfig, Int.toNat_natCast, hn', hw', hnegw, hnegl,
+  simp only [resolve, rawOfConfig, Int.toNat_natCast, hn', hw', hnegw, hbp, hnegl,
     hl', ite_false, Cmac.parse_implementation_name]
 
 theorem resolved_config_legal (r : RawConfig) (c : Config)
@@ -124,22 +127,23 @@ theorem resolved_config_legal (r : RawConfig) (c : Config)
   split at h <;> try contradiction
   split at h <;> try contradiction
   split at h <;> try contradiction
+  split at h <;> try contradiction
   cases h
   simp only [Legal, latency]
   omega
 
-/-- The generated CMAC parameters deliberately use n-1, not binPtIn. -/
+/-- Both child CMAC operand binary points receive the outer mask binPtIn. -/
 def childConfig (c : Config) : Cmac.Config :=
-  ⟨c.accLen, c.width, (c.width : Int) - 1,
-    c.width, (c.width : Int) - 1,
+  ⟨c.accLen, c.width, c.binPtIn,
+    c.width, c.binPtIn,
     c.mulLatency, c.addLatency, c.implementation⟩
 
 def childRaw (r : RawConfig) : Cmac.RawConfig :=
-  ⟨r.accLen, r.width, r.width - 1, r.width, r.width - 1,
+  ⟨r.accLen, r.width, r.binPtIn, r.width, r.binPtIn,
     r.mulLatency, r.addLatency, r.implementation, "Truncate", "Wrap", 0, 0⟩
 
 theorem child_legal (c : Config) (h : Legal c) : Cmac.Legal (childConfig c) := by
-  rcases h with ⟨hn, hw, hl⟩
+  rcases h with ⟨hn, hw, hl, hlo, hhi⟩
   simp only [Cmac.Legal, childConfig, Cmac.productLatency, latency] at *
   omega
 
@@ -147,48 +151,65 @@ theorem resolved_child_consistency (c : Config) (h : Legal c) :
     Cmac.resolve (childRaw (rawOfConfig c)) = .resolved (childConfig c) := by
   exact Cmac.legal_config_resolves (childConfig c) (child_legal c h)
 
-theorem generated_bin_point_ignored (c : Config) (point : Int) :
-    childConfig {c with binPtIn := point} = childConfig c := by rfl
-
-theorem resolution_bin_point_ignored (r : RawConfig) (point : Int) :
-    childRaw {r with binPtIn := point} = childRaw r := by rfl
-
-theorem child_points_equal (c : Config) :
-    Cmac.productPoint (childConfig c) = Cmac.chainPoint (childConfig c) := by
-  simp only [childConfig, Cmac.productPoint, Cmac.chainPoint]
+theorem generated_bin_point_propagated (c : Config) :
+    (childConfig c).aPoint = c.binPtIn ∧ (childConfig c).bPoint = c.binPtIn ∧
+    Cmac.productPoint (childConfig c) = 2 * c.binPtIn := by
+  refine ⟨rfl, rfl, ?_⟩
+  simp only [childConfig, Cmac.productPoint]
   omega
 
-theorem child_local_shift (c : Config) : Cmac.localShift (childConfig c) = 0 := by
-  simp [Cmac.localShift, Cmac.outputPoint, child_points_equal]
+theorem resolution_bin_point_propagated (r : RawConfig) :
+    (childRaw r).aPoint = r.binPtIn ∧ (childRaw r).bPoint = r.binPtIn := ⟨rfl, rfl⟩
 
-theorem child_chain_shift (c : Config) : Cmac.chainShift (childConfig c) = 0 := by
-  simp [Cmac.chainShift, Cmac.outputPoint, child_points_equal]
+theorem child_points_equal (c : Config) (hbp : c.binPtIn = (c.width : Int) - 1) :
+    Cmac.productPoint (childConfig c) = Cmac.chainPoint (childConfig c) := by
+  simp only [childConfig, Cmac.productPoint, Cmac.chainPoint, hbp]
+  omega
+
+theorem child_local_shift_exact (c : Config) :
+    (Cmac.localShift (childConfig c) : Int) =
+      Cmac.outputPoint (childConfig c) - 2 * c.binPtIn := by
+  unfold Cmac.localShift Cmac.outputPoint
+  simp only [childConfig, Cmac.productPoint]
+  omega
+
+theorem child_local_shift (c : Config) (hbp : c.binPtIn = (c.width : Int) - 1) :
+    Cmac.localShift (childConfig c) = 0 := by
+  simp [Cmac.localShift, Cmac.outputPoint, child_points_equal c hbp]
+
+theorem child_chain_shift (c : Config) (hbp : c.binPtIn = (c.width : Int) - 1) :
+    Cmac.chainShift (childConfig c) = 0 := by
+  simp [Cmac.chainShift, Cmac.outputPoint, child_points_equal c hbp]
 
 def componentWidth (c : Config) : Nat := c.width + c.width + 1 + Cmac.bitGrowth c.accLen
 def chainWordWidth (c : Config) : Nat := componentWidth c + componentWidth c
 def resultWordWidth (c : Config) : Nat :=
   Cmac.outputWidth (childConfig c) + Cmac.outputWidth (childConfig c)
 
-theorem child_output_width (c : Config) : Cmac.outputWidth (childConfig c) = componentWidth c := by
-  exact (Cmac.equal_points_no_extension (childConfig c) (child_points_equal c)).1
+theorem child_output_width (c : Config) (hbp : c.binPtIn = (c.width : Int) - 1) :
+    Cmac.outputWidth (childConfig c) = componentWidth c := by
+  exact (Cmac.equal_points_no_extension (childConfig c) (child_points_equal c hbp)).1
 
-theorem result_word_width (c : Config) : resultWordWidth c = chainWordWidth c := by
-  simp [resultWordWidth, chainWordWidth, child_output_width]
+theorem result_word_width (c : Config) (hbp : c.binPtIn = (c.width : Int) - 1) :
+    resultWordWidth c = chainWordWidth c := by
+  simp [resultWordWidth, chainWordWidth, child_output_width c hbp]
 
-theorem child_format (c : Config) :
+theorem child_format (c : Config) (hbp : c.binPtIn = (c.width : Int) - 1) :
     Cmac.accumulatorWidth (childConfig c) = componentWidth c ∧
     Cmac.outputWidth (childConfig c) = componentWidth c ∧
     Cmac.outputPoint (childConfig c) = 2 * (c.width : Int) - 2 ∧
     Cmac.localShift (childConfig c) = 0 ∧ Cmac.chainShift (childConfig c) = 0 ∧
     Cmac.productLatency (childConfig c) = latency c := by
-  refine ⟨rfl, child_output_width c, ?_, child_local_shift c, child_chain_shift c, rfl⟩
-  rw [Cmac.outputPoint, child_points_equal]
+  refine ⟨rfl, child_output_width c hbp, ?_, child_local_shift c hbp, child_chain_shift c hbp, rfl⟩
+  rw [Cmac.outputPoint, child_points_equal c hbp]
   simp only [Cmac.chainPoint, childConfig]
   omega
 
-theorem bin_point_defect_witness :
-    Cmac.outputPoint (childConfig {defaultConfig with binPtIn := 0}) = 6 ∧
-    2 * ({defaultConfig with binPtIn := 0} : Config).binPtIn = 0 := by decide
+theorem bin_point_propagation_witness :
+    Cmac.productPoint (childConfig {defaultConfig with binPtIn := 0}) = 0 ∧
+    Cmac.productPoint (childConfig defaultConfig) = 6 ∧
+    Cmac.outputPoint (childConfig {defaultConfig with binPtIn := 4}) = 8 ∧
+    Cmac.localShift (childConfig {defaultConfig with binPtIn := 0}) = 6 := by decide
 
 /-- Four equal-size unsigned packed words; concat order is HH,LL,HL,LH. -/
 def quadWidth (w : Nat) : Nat := (w + w) + (w + w)
@@ -233,7 +254,8 @@ def witnessConfig (n width m d : Nat) (point : Int) (i : Cmac.MultiplierImplemen
   ⟨n, width + 1, point, m, d, i⟩
 
 theorem legal_witness (n width m d : Nat) (point : Int) (i : Cmac.MultiplierImplementation)
-    (hn : 0 < n) (hl : 0 < m + d) : Legal (witnessConfig n width m d point i) := by
+    (hn : 0 < n) (hl : 0 < m + d) (hlo : 0 ≤ point) (hhi : point ≤ (width + 1 : Int)) :
+    Legal (witnessConfig n width m d point i) := by
   simp only [Legal, witnessConfig, latency]
   omega
 
@@ -263,7 +285,7 @@ theorem zero_sum_rejected (r : RawConfig) (h : r.addLatency + r.mulLatency = 0) 
 
 theorem caller_legal (c : Config) (h : Legal c) :
     callerResolve (rawOfConfig c) = .ok (.resolved c) := by
-  have hl : 0 < latency c := h.2.2
+  have hl : 0 < latency c := h.2.2.1
   unfold latency at hl
   have hguard : latencyGuard (rawOfConfig c).addLatency (rawOfConfig c).mulLatency = true :=
     (latency_guard_contract _ _).2 (by simp only [rawOfConfig]; omega)
@@ -277,16 +299,18 @@ theorem caller_sync_delay_nonneg (r : RawConfig) (c : Config)
   split at h
   · injection h with hres
     have hleg := resolved_config_legal r c hres
-    have hl : 0 < latency c := hleg.2.2
+    have hl : 0 < latency c := hleg.2.2.1
     unfold latency at hl ⊢
     omega
   · contradiction
 
 theorem boundary_witnesses :
-    resolve ⟨1, 1, -30, 0, 1, "standard core"⟩ =
-      .resolved ⟨1, 1, -30, 0, 1, .standard⟩ ∧
-    resolve ⟨3, 1, 40, 1, 0, "behavioral HDL"⟩ =
-      .resolved ⟨3, 1, 40, 1, 0, .behavioral⟩ ∧
+    resolve ⟨1, 1, 0, 0, 1, "standard core"⟩ =
+      .resolved ⟨1, 1, 0, 0, 1, .standard⟩ ∧
+    resolve ⟨3, 1, 1, 1, 0, "behavioral HDL"⟩ =
+      .resolved ⟨3, 1, 1, 1, 0, .behavioral⟩ ∧
+    resolve ⟨1, 1, -1, 0, 1, "standard core"⟩ = .binPointBoundary ∧
+    resolve ⟨1, 1, 2, 0, 1, "standard core"⟩ = .binPointBoundary ∧
     resolve ⟨0, 4, 3, 1, 1, "standard core"⟩ = .nonpositiveLengthBoundary ∧
     resolve ⟨1, 0, 50, 1, 1, "standard core"⟩ = .emptyChildBoundary ∧
     resolve ⟨1, -1, -30, 1, 1, "standard core"⟩ = .negativeWidthBoundary ∧
@@ -295,9 +319,9 @@ theorem boundary_witnesses :
     resolve ⟨1, 1, 0, 1, 0, "unknown"⟩ = .unknownImplementationBoundary ∧
     callerResolve ⟨1, 1, 0, 0, 0, "standard core"⟩ = .error "casper:cmacLatency" ∧
     callerResolve ⟨1, 1, 0, -1, 2, "standard core"⟩ = .error "casper:cmacLatency" ∧
-    callerResolve ⟨1, 1, -30, 0, 1, "standard core"⟩ =
-      .ok (.resolved ⟨1, 1, -30, 0, 1, .standard⟩) :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    callerResolve ⟨1, 1, 0, 0, 1, "standard core"⟩ =
+      .ok (.resolved ⟨1, 1, 0, 0, 1, .standard⟩) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem nonpower_and_singleton_formats :
     Cmac.bitGrowth 1 = 0 ∧ Cmac.bitGrowth 3 = 2 ∧ Cmac.bitGrowth 5 = 3 ∧
@@ -317,21 +341,23 @@ def laneChildName : Lane → String
   | .lh => "cmac3"
 
 /-- Exact nine ordered parameter pairs passed by `dual_pol_cmac`'s inline mask
-`reuse_block(..., 'casper_library_correlator/cmac', ...)` call. Note `bin_pt_in`
-is omitted and both child binary points are forced to `n_bits_in - 1` (CASPER-285). -/
+`reuse_block(..., 'casper_library_correlator/cmac', ...)` call, propagating
+`bin_pt_in` to both `bin_pt_a` and `bin_pt_b` on every child CMAC. -/
 def wrapperWrites (c : Config) : List (String × Value) :=
   [("mult_latency", num c.mulLatency),
    ("add_latency", num c.addLatency),
    ("acc_len", num c.accLen),
    ("n_bits_a", num c.width),
    ("n_bits_b", num c.width),
-   ("bin_pt_a", num ((c.width : Int) - 1)),
-   ("bin_pt_b", num ((c.width : Int) - 1)),
+   ("bin_pt_a", num c.binPtIn),
+   ("bin_pt_b", num c.binPtIn),
    ("multiplier_implementation", .text (Cmac.implementationName c.implementation)),
    ("LinkStatus", .text "inactive")]
 
-theorem wrapperWrites_ignores_binPtIn (c : Config) (point : Int) :
-    wrapperWrites {c with binPtIn := point} = wrapperWrites c := rfl
+theorem wrapperWrites_propagates_binPtIn (c : Config) :
+    ("bin_pt_a", num c.binPtIn) ∈ wrapperWrites c ∧
+    ("bin_pt_b", num c.binPtIn) ∈ wrapperWrites c := by
+  simp [wrapperWrites]
 
 abbrev ParamMap := List (String × Value)
 

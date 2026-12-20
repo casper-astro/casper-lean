@@ -109,7 +109,7 @@ theorem after_reset_decoded_contract (c : Config) (h : Legal c) (initial : Start
     have ht : start + 1 + 1 + k = (start + 1 + k) + 1 := by omega
     rw [ht, parent_reset_child_sync]
     exact quiet k
-  have result := DualPolCmac.after_sync_decoded_contract (childConfig c) (child_legal c h)
+  have result := DualPolCmac.after_sync_decoded_contract (childConfig c) (child_legal c h) rfl
     initial.child (specifiedChildTrace c initial input) (start + 1) hp hq frame
   have ht : start + 1 + DualPolCmac.latency (childConfig c) +
       (childConfig c).accLen * (frame + 1) + 3 = frameOutputTick c start frame := by
@@ -188,7 +188,7 @@ theorem chain_slot_decoded_contract (c : Config) (h : Legal c) (initial : Startu
   constructor
   · unfold decodeOutput
     rw [execute_child_projection c h]
-    exact DualPolCmac.chain_slot_decoded (childConfig c) initial.child
+    exact DualPolCmac.chain_slot_decoded (childConfig c) rfl initial.child
       (specifiedChildTrace c initial input) t hr lane
   · rw [valid_contract c h, chain]
     rfl

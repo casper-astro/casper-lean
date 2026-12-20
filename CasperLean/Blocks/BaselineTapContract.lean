@@ -305,7 +305,7 @@ theorem numerical_format (c : Config) :
     DualPolCmac.componentWidth (childConfig c) = c.nBits + c.nBits + 1 + Cmac.bitGrowth c.accLen ∧
     Cmac.outputPoint (DualPolCmac.childConfig (childConfig c)) = 2 * (c.nBits : Int) - 2 ∧
     DualPolCmac.latency (childConfig c) = c.multLatency + c.addLatency := by
-  exact ⟨rfl, (DualPolCmac.child_format (childConfig c)).2.2.1, rfl⟩
+  exact ⟨rfl, (DualPolCmac.child_format (childConfig c) rfl).2.2.1, rfl⟩
 
 def boundaryStream (c : Config) (initial : Startup c) (input : Nat → Input c) : Nat → Bool :=
   DualPolCmac.specifiedReset (childConfig c) (specifiedChildTrace c initial input)
@@ -360,7 +360,7 @@ theorem arbitrary_reset_numerical (c : Config) (h : Legal c) (initial : Startup 
     ∀ lane, decodeOutput c (execute c initial input (t + 2)) lane =
       window c initial input lane (first - DualPolCmac.latency (childConfig c)) (t - first) := by
   have hh := DualPolCmac.arbitrary_sync_decoded_contract (childConfig c) (child_legal c h)
-    initial.child (specifiedChildTrace c initial input) t first selected latest filled
+    rfl initial.child (specifiedChildTrace c initial input) t first selected latest filled
   unfold execute
   rw [wired_assemble_refines, child_composition c h]
   exact hh

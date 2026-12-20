@@ -4,7 +4,7 @@ import Std
 # Pinned `xeng_init.m` source structure
 
 This module records the resolved, post-validation graph of the initializer at
-`6989d899ee09873333fdad1b6c182869bcfa027f`.  Source locations, raw-expression
+`e34036bdf1b0abb6ae836053ebd91ffd550894d4`.  Source locations, raw-expression
 boundaries, and the signed configuration classifier are documented separately.
 Node identity is independent of a rendered Simulink block path.  No statement
 below asserts vendor execution or the numbering assigned to newly made public
@@ -141,11 +141,10 @@ def accumulatorWidth (p : Parameters) : Nat :=
   2 * p.bits + 1 + ceilLog2 p.accLen
 
 def descramblerSliceWidth (p : Parameters) : Nat :=
-  2 * p.bits + p.accLen.log2 + 1
+  2 * p.bits + 1 + ceilLog2 p.accLen
 
-/-- This is a concrete cross-child packing counterexample, not a repair. -/
-theorem nonpower_width_counterexample :
-    2 * 4 + 1 + ceilLog2 5 = 12 ∧ 2 * 4 + Nat.log2 5 + 1 = 11 := by decide
+theorem packing_agreement (p : Parameters) :
+    descramblerSliceWidth p = accumulatorWidth p := rfl
 
 def multiplierAt (xs : List Int) (i : Nat) : Option Int :=
   if xs.length = 1 then xs[0]? else xs[i]?

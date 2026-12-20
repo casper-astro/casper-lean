@@ -134,7 +134,7 @@ theorem legal_config_resolves (c : Config) (h : Legal c) : resolve (toRaw c) = .
   have hw' : ¬((c.nBits : Int) < 0) := by omega
   have hd : ¬((c.addLatency : Int) < 0 ∨ (c.multLatency : Int) < 0) := by omega
   have hz : ¬((c.addLatency : Int) + c.multLatency = 0) := by
-    have hh := hl.2.2
+    have hh := hl.2.2.1
     simp only [DualPolCmac.latency, childConfig] at hh
     omega
   have hs : ¬((c.antSep : Int) < 0) := by omega

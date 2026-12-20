@@ -75,14 +75,17 @@ theorem wired_input_refines_projection (c : Config) (input : Input c) (lane : La
   cases lane <;> rfl
 
 theorem source_generated_parameters (c : Config) :
-    (childConfig c).aPoint = Source.childInputPoint c.width ∧
-    (childConfig c).bPoint = Source.childInputPoint c.width ∧
+    (childConfig c).aPoint = Source.childInputPoint c.binPtIn ∧
+    (childConfig c).bPoint = Source.childInputPoint c.binPtIn ∧
     (componentWidth c : Int) = Source.childOutputWidth c.width (Cmac.bitGrowth c.accLen) ∧
     Cmac.outputPoint (childConfig c) = Source.childOutputPoint c.width c.binPtIn := by
   refine ⟨rfl, rfl, ?_, ?_⟩
   · simp only [componentWidth, Source.childOutputWidth]
     omega
-  · rw [(child_format c).2.2.1, Source.child_output_point_exact]
+  · simp only [Cmac.outputPoint, Cmac.productPoint, Cmac.chainPoint, childConfig,
+      Source.childOutputPoint, Source.childProductPoint, Source.childInputPoint,
+      Source.childChainPoint]
+    congr 1 <;> omega
 
 def sourceASlice : Lane → Nat
   | .hh => 824 | .ll => 829 | .hl => 832 | .lh => 835
@@ -362,17 +365,25 @@ def chainDecoded (c : Config) (input : Input c) (lane : Lane) : Int × Int :=
   Cmac.decodeComplex (Cmac.splitWord (componentWidth c)
     (unpack4 (chainWordWidth c) input.accIn lane))
 
-theorem chain_slot_decoded (c : Config) (initial : Startup c) (input : Nat → Input c)
+theorem chain_slot_decoded_scaled (c : Config) (initial : Startup c) (input : Nat → Input c)
     (t : Nat) (chain : resetStream c input t = false) (lane : Lane) :
-    decodeOutput c (execute c initial input (t + 2)) lane = chainDecoded c (input t) lane := by
+    decodeOutput c (execute c initial input (t + 2)) lane =
+      ((chainDecoded c (input t) lane).1 * 2 ^ Cmac.chainShift (childConfig c),
+       (chainDecoded c (input t) lane).2 * 2 ^ Cmac.chainShift (childConfig c)) := by
   rw [decode_execute,
     Cmac.chain_slot_contract (childConfig c) (initial lane) (childTrace c input lane) t chain]
   have result := Cmac.Numerics.chain_packed_decode (childConfig c)
     (Cmac.splitWord (componentWidth c) (unpack4 (chainWordWidth c) (input t).accIn lane))
-  simp only [child_chain_shift, Int.pow_zero, Int.mul_one] at result
   simpa [Cmac.decodeOutput, Cmac.forwardOutput, childTrace, projectInput, chainDecoded,
     Cmac.decodeComplex, Cmac.Numerics.splitWord, Cmac.splitWord,
     Cmac.accumulatorWidth, componentWidth, childConfig] using result
+
+theorem chain_slot_decoded (c : Config) (hbp : c.binPtIn = (c.width : Int) - 1)
+    (initial : Startup c) (input : Nat → Input c)
+    (t : Nat) (chain : resetStream c input t = false) (lane : Lane) :
+    decodeOutput c (execute c initial input (t + 2)) lane = chainDecoded c (input t) lane := by
+  rw [chain_slot_decoded_scaled c initial input t chain lane, child_chain_shift c hbp]
+  simp
 
 /-- Neither chain payload nor valid metadata can seed, enable, stall, or reset
 any arithmetic accumulator, for any clock or arbitrary control history. -/
@@ -437,24 +448,58 @@ theorem window_encoding_exact (c : Config) (h : Legal c) (input : Nat → Input 
 /-- All four physical result words decode to their respective original-input
 visibility sums. A sync at start defines frames strictly after that input clock.
 The only schedule premise is no later sync; validity and chain data are arbitrary. -/
-theorem after_sync_decoded_contract (c : Config) (h : Legal c) (initial : Startup c)
+theorem after_sync_decoded_scaled_contract (c : Config) (h : Legal c) (initial : Startup c)
     (input : Nat → Input c) (start : Nat) (pulse : (input start).sync = true)
     (quiet : ∀ k, (input (start + 1 + k)).sync = false) (frame : Nat) :
     (execute c initial input (start + latency c + c.accLen * (frame + 1) + 3)).validOut = true ∧
     ∀ lane, decodeOutput c (execute c initial input (start + latency c + c.accLen * (frame + 1) + 3)) lane =
-      inputWindow c input lane (start + 1 + c.accLen * frame) c.accLen := by
+      ((inputWindow c input lane (start + 1 + c.accLen * frame) c.accLen).1 *
+         2 ^ Cmac.localShift (childConfig c),
+       (inputWindow c input lane (start + 1 + c.accLen * frame) c.accLen).2 *
+         2 ^ Cmac.localShift (childConfig c)) := by
   have result (lane : Lane) := Cmac.after_sync_decoded_contract (childConfig c) (child_legal c h)
     (initial lane) (childTrace c input lane) start pulse quiet frame
   refine ⟨(result .lh).1, ?_⟩
   intro lane
   rw [decode_execute]
-  simpa only [child_local_shift, child_latency, child_period, child_window,
-    Int.pow_zero, Int.mul_one] using (result lane).2.1
+  simpa only [child_latency, child_period, child_window] using (result lane).2.1
+
+theorem after_sync_decoded_contract (c : Config) (h : Legal c)
+    (hbp : c.binPtIn = (c.width : Int) - 1) (initial : Startup c)
+    (input : Nat → Input c) (start : Nat) (pulse : (input start).sync = true)
+    (quiet : ∀ k, (input (start + 1 + k)).sync = false) (frame : Nat) :
+    (execute c initial input (start + latency c + c.accLen * (frame + 1) + 3)).validOut = true ∧
+    ∀ lane, decodeOutput c (execute c initial input (start + latency c + c.accLen * (frame + 1) + 3)) lane =
+      inputWindow c input lane (start + 1 + c.accLen * frame) c.accLen := by
+  obtain ⟨hv, hd⟩ := after_sync_decoded_scaled_contract c h initial input start pulse quiet frame
+  refine ⟨hv, fun lane => ?_⟩
+  rw [hd lane, child_local_shift c hbp]
+  simp
 
 /-- Arbitrary repeated sync may shorten windows. The latest reset and pipeline
 fill identify the exact contributing interval, and its length bound/no-wrap
 property are conclusions, not arithmetic or scheduler assumptions. -/
-theorem arbitrary_sync_decoded_contract (c : Config) (h : Legal c) (initial : Startup c)
+theorem arbitrary_sync_decoded_scaled_contract (c : Config) (h : Legal c) (initial : Startup c)
+    (input : Nat → Input c) (t first : Nat)
+    (selected : resetStream c input t = true)
+    (latest : Cmac.History.lastReset (resetStream c input) t = some first)
+    (filled : latency c ≤ first) :
+    0 < t - first ∧ t - first ≤ c.accLen ∧
+    (execute c initial input (t + 2)).validOut = true ∧
+    ∀ lane, decodeOutput c (execute c initial input (t + 2)) lane =
+      ((inputWindow c input lane (first - latency c) (t - first)).1 *
+         2 ^ Cmac.localShift (childConfig c),
+       (inputWindow c input lane (first - latency c) (t - first)).2 *
+         2 ^ Cmac.localShift (childConfig c)) := by
+  have result (lane : Lane) := Cmac.arbitrary_sync_decoded_contract (childConfig c) (child_legal c h)
+    (initial lane) (childTrace c input lane) t first selected latest filled
+  refine ⟨(result .lh).1, (result .lh).2.1, (result .lh).2.2.1, ?_⟩
+  intro lane
+  rw [decode_execute]
+  simpa only [child_latency, child_window] using (result lane).2.2.2
+
+theorem arbitrary_sync_decoded_contract (c : Config) (h : Legal c)
+    (hbp : c.binPtIn = (c.width : Int) - 1) (initial : Startup c)
     (input : Nat → Input c) (t first : Nat)
     (selected : resetStream c input t = true)
     (latest : Cmac.History.lastReset (resetStream c input) t = some first)
@@ -463,13 +508,11 @@ theorem arbitrary_sync_decoded_contract (c : Config) (h : Legal c) (initial : St
     (execute c initial input (t + 2)).validOut = true ∧
     ∀ lane, decodeOutput c (execute c initial input (t + 2)) lane =
       inputWindow c input lane (first - latency c) (t - first) := by
-  have result (lane : Lane) := Cmac.arbitrary_sync_decoded_contract (childConfig c) (child_legal c h)
-    (initial lane) (childTrace c input lane) t first selected latest filled
-  refine ⟨(result .lh).1, (result .lh).2.1, (result .lh).2.2.1, ?_⟩
-  intro lane
-  rw [decode_execute]
-  simpa only [child_local_shift, child_latency, child_window,
-    Int.pow_zero, Int.mul_one] using (result lane).2.2.2
+  obtain ⟨hp, hl, hv, hd⟩ := arbitrary_sync_decoded_scaled_contract c h initial input t first
+    selected latest filled
+  refine ⟨hp, hl, hv, fun lane => ?_⟩
+  rw [hd lane, child_local_shift c hbp]
+  simp
 
 def frameInputClock (c : Config) (start frame : Nat) (slot : Fin c.accLen) : Nat :=
   start + 1 + c.accLen * frame + slot.val
@@ -523,27 +566,15 @@ def zeroInput (c : Config) : Input c := ⟨0, 0, 0, false, false⟩
 def zeroStartup (c : Config) : Startup c := fun _ => Cmac.zeroStartup (childConfig c)
 
 theorem productive_witness (n width m d : Nat) (point : Int) (i : Cmac.MultiplierImplementation)
-    (hn : 0 < n) (hl : 0 < m + d) (deadline : Nat) :
+    (hn : 0 < n) (hl : 0 < m + d) (hlo : 0 ≤ point) (hhi : point ≤ (width + 1 : Int))
+    (deadline : Nat) :
     Legal (witnessConfig n width m d point i) ∧
     ∃ t, deadline < t ∧ t ≤ deadline + n ∧
       (execute (witnessConfig n width m d point i) (zeroStartup _)
         (fun _ => zeroInput _) (t + 2)).validOut = true := by
-  exact ⟨legal_witness n width m d point i hn hl,
+  exact ⟨legal_witness n width m d point i hn hl hlo hhi,
     all_sync_local_progress (witnessConfig n width m d point i)
       (zeroStartup _) (fun _ => zeroInput _) hn deadline⟩
-
-def repointInput (c : Config) (point : Int) (input : Input c) : Input {c with binPtIn := point} :=
-  ⟨input.a1, input.a2, input.accIn, input.sync, input.validIn⟩
-
-def repointOutput (c : Config) (point : Int) (output : Output c) : Output {c with binPtIn := point} :=
-  ⟨output.accOut, output.validOut⟩
-
-/-- The source defect is semantic, not merely a copied parameter observation:
-changing the exposed binary point cannot alter any clock's physical output. -/
-theorem bin_point_invariant (c : Config) (point : Int) (initial : Startup c)
-    (input : Nat → Input c) (t : Nat) :
-    execute {c with binPtIn := point} initial (fun k => repointInput c point (input k)) t =
-      repointOutput c point (execute c initial input t) := by rfl
 
 def stagedStartup (c : Config) (initial : Startup c)
     (four : Lane → Nat → (Int × Int) × (Int × Int))
@@ -574,7 +605,7 @@ theorem staged_public_contract (c : Config) (initial : Startup c)
   rw [staged_execution_refines_run]
   exact public_output_contract c (stagedStartup c initial four add) input t
 
-def distinguishingConfig : Config := ⟨1, 4, 100, 1, 0, .embedded⟩
+def distinguishingConfig : Config := ⟨1, 4, 3, 1, 0, .embedded⟩
 
 def distinguishingInput : Input distinguishingConfig :=
   ⟨Cmac.pack (Cmac.pack 1 2) (Cmac.pack 3 1),
@@ -614,6 +645,30 @@ theorem chain_delay_and_startup_witness :
     (execute distinguishingConfig (zeroStartup _) (fun _ => {distinguishingInput with validIn := true}) 2).validOut = true ∧
     (execute distinguishingConfig (zeroStartup _) (fun _ => {distinguishingInput with validIn := true}) 2).accOut.toNat =
       distinguishingInput.accIn.toNat := by decide
+
+def integerPointConfig : Config := ⟨1, 4, 0, 1, 0, .embedded⟩
+
+def integerPointInput : Input integerPointConfig :=
+  ⟨distinguishingInput.a1, distinguishingInput.a2, distinguishingInput.accIn, false, false⟩
+
+def integerPointTrace (t : Nat) : Input integerPointConfig :=
+  {integerPointInput with sync := decide (t = 0)}
+
+/-- Fix #21: propagating bin_pt_in to all four child CMACs makes bin_pt_in
+genuinely control output binary-point alignment (shifting Fix_4_0 products by
+2^(6 - 0) = 64 to align with the Fix_{2n-2} chain port). -/
+theorem bin_point_propagates_to_output :
+    Legal distinguishingConfig ∧ Legal integerPointConfig ∧
+    resultWordWidth distinguishingConfig = 18 ∧
+    resultWordWidth integerPointConfig = 30 ∧
+    decodeOutput integerPointConfig (execute integerPointConfig (zeroStartup _) integerPointTrace 5) .hh =
+      (2 * 64, 4 * 64) ∧
+    decodeOutput integerPointConfig (execute integerPointConfig (zeroStartup _) integerPointTrace 5) .ll =
+      (4 * 64, -2 * 64) ∧
+    decodeOutput integerPointConfig (execute integerPointConfig (zeroStartup _) integerPointTrace 5) .hl =
+      (3 * 64, 1 * 64) ∧
+    decodeOutput integerPointConfig (execute integerPointConfig (zeroStartup _) integerPointTrace 5) .lh =
+      (6 * 64, 2 * 64) := by decide
 
 end Casper.DualPolCmac
 

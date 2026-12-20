@@ -8,17 +8,18 @@ open Casper.Blocks.XengDescramble4Ant
 #check (resolved_integer_partition ⟨-1, 8, 1⟩)
 #check (shipping_configuration_partition defaultConfig)
 #check (shipping_delay_zero_iff defaultConfig)
-#check (standalone_overrun_iff defaultConfig)
-#check standalone_overrun_resolves
-#check (standalone_overrun_implies_capacity_dialog defaultConfig)
-#check standalone_dialog_fits_witness
+#check negative_delay_rejected
+#check standalone_capacity_boundary
+#check pre_sync_invalid
+#check burst_sync
+#check burst_public_valid_schedule
 #check generated_layout
 #check public_interface
 #check source_settings_contract
 #check source_subsystem_topology_contract
 #check provenance_boundary
 #check mask_defaults
-#check one_accumulation_is_resolved
+#check one_accumulation_rejected
 #check negative_input_width_is_not_silently_discarded
 #check (nonpositive_accumulation_unresolved ⟨8, 0, 1⟩ (by decide))
 #check (unsupported_demux_unresolved ⟨8, 256, 3⟩ (by decide))
@@ -50,8 +51,8 @@ open Casper.Blocks.XengDescramble4Ant
   (stalledBurstInput defaultConfig (fun _ => zeroPayload 25)) 20)
 #check (useful_burst_complete_delivery defaultConfig (sourceInitialMemory defaultConfig)
   (fun _ => zeroPayload 25) ⟨0, by decide⟩)
-#check (useful_burst_produces_output (usefulConfig 0 1 (by decide) .eight)
-  (sourceInitialMemory (usefulConfig 0 1 (by decide) .eight)) (fun _ => zeroPayload 3))
+#check (useful_burst_produces_output (usefulConfig 0 24 (by decide) .eight)
+  (sourceInitialMemory (usefulConfig 0 24 (by decide) .eight)) (fun _ => zeroPayload _))
 #check (forced_tap_wrap ⟨2, 4⟩)
 #check pending_write_on_sync
 #check (sync_priority true)
@@ -61,10 +62,18 @@ open Casper.Blocks.XengDescramble4Ant
 #check (stalled_burst_overwrites_conjugate (sourceInitialMemory defaultConfig)
   (fun _ => zeroPayload 25))
 
--- Distinguishing executable controls: startup is active, reset is synchronous,
--- and wrapping the signed minimum cannot be replaced by unbounded negation.
-#guard sourceNodeCount = 281
-#guard sourceWireCount = 303
+-- The free-running controller is internal. The public valid pin stays
+-- low through sync_out, then the dense burst starts on the very next clock.
+#guard (let c := usefulConfig 3 9 (by decide) .one
+        c.laneBits) = 13
+#guard (let c := usefulConfig 3 6 (by decide) .two
+        let i := burstInput c (fun _ => zeroPayload c.laneBits)
+        [0, 2, 13, 14, 15, 16].map fun t =>
+          let y := execute c i t
+          (y.syncOut, y.validOut)) =
+    [(false, false), (false, false), (false, false), (true, false), (false, true), (false, true)]
+#guard sourceNodeCount = 283
+#guard sourceWireCount = 307
 #guard ((List.range 4).map fun t =>
   readEnable ⟨0, 2, 2, 4⟩ (fun _ => false) t) = [true, true, true, false]
 #guard writeCommand (burstReference 4) = some (9, true)

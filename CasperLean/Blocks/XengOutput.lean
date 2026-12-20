@@ -44,7 +44,7 @@ def fourSpecWith (c : XengDescramble4Ant.Config)
           (XengDescramble4Ant.readTrace c input t).address)
         else none,
         XengDescramble4Ant.readFire (XengDescramble4Ant.familyReadConfig c)
-          (XengDescramble4Ant.readTrace c input t),
+          (XengDescramble4Ant.readTrace c input t) && XengDescramble4Ant.readArmed c input t,
         XengDescramble4Ant.startTrace c input t && fourSyncHistory c input t⟩
 
 def fourSpec (c : XengDescramble4Ant.Config)

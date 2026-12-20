@@ -114,8 +114,7 @@ def windowSpecification (c : Config) (initial : Startup c) (input : Nat → Inpu
     (WindowDelay.risingEvents initial.windowRise (fun k => (input k).windowValid))
     (WindowDelay.fallingEvents initial.windowFall (fun k => (input k).windowValid)) t
 
-/-- Slice the actual packed accumulator bus at the descrambler's own stride.
-This deliberately retains the source mismatch at non-power accumulation sizes. -/
+/-- Slice the packed tap bus at the ceiling-log component stride. -/
 def generalInput (c : Config) (tap : Nat → TapBus c) (window : Nat → Bool) (t : Nat) :
     CasperLean.Blocks.XengDescramble.Input (CasperLean.Blocks.XengDescramble.Circuit.Payload (generalConfig c)) :=
   ⟨fun k => (tap t).acc.extractLsb'

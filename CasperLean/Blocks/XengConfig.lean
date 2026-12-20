@@ -67,7 +67,7 @@ def windowLag (c : Config) : Nat := (windowDelay c - 1).toNat
 def holdConfig (c : Config) : SampleAndHold.Config :=
   ⟨Nat.clog 2 (frameLength c), (frameLength c : Int) - 1⟩
 
-/-- Child execution domain, including standalone SLX counterexamples.
+/-- Total primitive execution domain, including configurations rejected by mask preflight.
 The fixed initializer additionally enforces DrawLegal before drawing. The child predicates
 are explicit width/counter/latency domains, never assumptions about outputs. -/
 def Legal (c : Config) : Prop :=
@@ -143,6 +143,7 @@ def readsInLifetime (c : Config) : Bool :=
     decide (pair.1 < firstRead c pair.2 ∧ lastRead c pair.2 < pair.1 + frameLength c))
 
 def ScheduleFits (c : Config) : Prop :=
+  tapCount c * c.demux.factor ≤ c.accLen ∧
   readClocks c ≤ frameLength c ∧ writeCountsFit c ∧ readsInLifetime c = true
 
 instance (c : Config) : Decidable (ScheduleFits c) := by unfold ScheduleFits; infer_instance
@@ -172,16 +173,18 @@ inductive Resolution where
   | multiplierCodeRejected
   | unsupportedDemuxRejected
   | arithmeticDomainBoundary
+  | outputSpaceRejected
   | readCapacityRejected
   | writeCountRejected
   | readLifetimeRejected
   | childDomainBoundary (configuration : Config)
   | resolved (configuration : Config)
 
-/-- The three source schedule guards are successive and short-circuit.
+/-- The four source schedule guards are successive and short-circuit.
 Bounds failures mean the integral correspondence domain is exhausted. -/
 def scheduled (c : Config) : Resolution :=
   if ¬ScheduleDomain c then .arithmeticDomainBoundary
+  else if c.accLen < tapCount c * c.demux.factor then .outputSpaceRejected
   else if readClocks c > frameLength c then .readCapacityRejected
   else if ¬writeCountsFit c then .writeCountRejected
   else if readsInLifetime c = false then .readLifetimeRejected
@@ -236,7 +239,7 @@ theorem configuration_coverage (r : RawConfig) :
     resolve r = .bitWidthRejected ∨ resolve r = .bramSourceRejection ∨
     resolve r = .multiplierCountRejected ∨ resolve r = .multiplierCodeRejected ∨
     resolve r = .unsupportedDemuxRejected ∨ resolve r = .arithmeticDomainBoundary ∨
-    resolve r = .readCapacityRejected ∨ resolve r = .writeCountRejected ∨
+    resolve r = .outputSpaceRejected ∨ resolve r = .readCapacityRejected ∨ resolve r = .writeCountRejected ∨
     resolve r = .readLifetimeRejected ∨
     (∃ c, resolve r = .childDomainBoundary c) ∨ (∃ c, resolve r = .resolved c) := by
   cases h : resolve r <;> simp [h]
@@ -261,7 +264,7 @@ theorem resolved_schedule (r : RawConfig) (c : Config) (h : resolve r = .resolve
     readClocks c ≤ frameLength c ∧ (writeClocks c).length = elements c ∧
     ∀ pair ∈ (writeClocks c).zipIdx,
       pair.1 < firstRead c pair.2 ∧ lastRead c pair.2 < pair.1 + frameLength c := by
-  obtain ⟨cap, ⟨lo, hi⟩, safe⟩ := (resolved_matches_request r c h).1.2.2.2
+  obtain ⟨_, cap, ⟨lo, hi⟩, safe⟩ := (resolved_matches_request r c h).1.2.2.2
   refine ⟨cap, ?_, ?_⟩
   · rw [writeClocks, List.length_append, List.length_map]
     omega
@@ -324,7 +327,7 @@ theorem guarded_child_clocks (c : Config) (h : Legal c) (j : Fin (baselineCount 
     frameLength c ≤ 2^53 ∧ (j.val + 1) * c.accLen ≤ 2^53 ∧
     antennas c ≤ 2^48 ∧ c.accLen ≤ 2^48 := by
   have ha := auto_legal c h
-  have hl : 0 < c.multLatency + c.addLatency := ha.1.2.2
+  have hl : 0 < c.multLatency + c.addLatency := ha.1.2.2.1
   exact ⟨by omega, ha.2.2.2.2.2.2, (baseline_legal c h j).2.2.2.2.2.2.2⟩
 
 theorem window_tracks_auto (c : Config) :

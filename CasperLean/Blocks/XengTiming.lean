@@ -408,6 +408,8 @@ theorem general_public_delivery (c : Config) (hc : Legal c) (hgeneral : antennas
     (hword : word < CasperLean.Blocks.XengDescramble.readWords (generalConfig c))
     (hstart : CasperLean.Blocks.XengDescramble.Circuit.starts (generalConfig c)
       (generalInputs c initial input) base = true)
+    (armed : CasperLean.Blocks.XengDescramble.Circuit.readArmed (generalConfig c)
+      (generalInputs c initial input) (base + 1) = true)
     (hquiet : ∀ j, j < word * (CasperLean.Blocks.XengDescramble.gap (generalConfig c) + 1) +
       CasperLean.Blocks.XengDescramble.gap (generalConfig c) →
       CasperLean.Blocks.XengDescramble.Circuit.starts (generalConfig c)
@@ -420,7 +422,7 @@ theorem general_public_delivery (c : Config) (hc : Legal c) (hgeneral : antennas
       (base + 1 + (word * (CasperLean.Blocks.XengDescramble.gap (generalConfig c) + 1) +
         CasperLean.Blocks.XengDescramble.gap (generalConfig c)) + 1)).valid = true := by
   have h := CasperLean.Blocks.XengDescramble.public_delivery (generalConfig c)
-    (general_legal c hc hgeneral) (generalInputs c initial input) base word hword hstart hquiet
+    (general_legal c hc hgeneral) (generalInputs c initial input) base word hword hstart armed hquiet
   refine ⟨h.1, ?_⟩
   simpa only [execute, Output.valid, correlation, if_neg hgeneral, correlationValid] using h.2
 
@@ -433,6 +435,8 @@ theorem general_public_event_delivery (c : Config) (hc : Legal c)
     (haddress : address < CasperLean.Blocks.XengDescramble.readWords (generalConfig c))
     (hstart : CasperLean.Blocks.XengDescramble.Circuit.starts (generalConfig c)
       (generalInputs c initial input) base = true)
+    (armed : CasperLean.Blocks.XengDescramble.Circuit.readArmed (generalConfig c)
+      (generalInputs c initial input) (base + 1) = true)
     (hquiet : ∀ j, j < address * (CasperLean.Blocks.XengDescramble.gap (generalConfig c) + 1) +
       CasperLean.Blocks.XengDescramble.gap (generalConfig c) →
       CasperLean.Blocks.XengDescramble.Circuit.starts (generalConfig c)
@@ -456,7 +460,7 @@ theorem general_public_event_delivery (c : Config) (hc : Legal c)
               (generalInputs c initial input) written) address)) := by
   have h := CasperLean.Blocks.XengDescramble.public_event_delivery (generalConfig c)
     (general_legal c hc hgeneral) (generalInputs c initial input)
-    base address written elapsed haddress hstart hquiet htime hwrite hretain
+    base address written elapsed haddress hstart armed hquiet htime hwrite hretain
   simpa only [execute, Output.valid, correlation, if_neg hgeneral, correlationValid] using h
 
 /-- The four-antenna branch has two public pipeline registers. Its finite
@@ -467,6 +471,8 @@ theorem four_public_delivery (c : Config) (hfour : antennas c = 4)
     (hword : word < Blocks.XengDescramble4Ant.readWordCount (fourConfig c))
     (hstart : Blocks.XengDescramble4Ant.startTrace (fourConfig c)
       (fourInputs c initial input) base = true)
+    (armed : Blocks.XengDescramble4Ant.readArmed (fourConfig c)
+      (fourInputs c initial input) (base + 1) = true)
     (hquiet : ∀ r, base < r → r < base + 1 +
       (word * Blocks.XengDescramble4Ant.readPeriod (fourConfig c) + (fourConfig c).shipDelay) →
       Blocks.XengDescramble4Ant.startTrace (fourConfig c) (fourInputs c initial input) r = false) :
@@ -488,8 +494,10 @@ theorem four_public_delivery (c : Config) (hfour : antennas c = 4)
       (Blocks.XengDescramble4Ant.readTrace (fourConfig c) (fourInputs c initial input)
         (base + 1 + (word * Blocks.XengDescramble4Ant.readPeriod (fourConfig c) +
           (fourConfig c).shipDelay))) = true := h.1
+  have arm := XengDescrambleGate.stays_armed _ _ _ (word *
+    Blocks.XengDescramble4Ant.readPeriod (fourConfig c) + (fourConfig c).shipDelay) armed
   simpa only [execute, Output.valid, correlation, if_pos hfour, correlationValid,
-    Blocks.XengDescramble4Ant.execute] using hv.trans hf
+    Blocks.XengDescramble4Ant.execute] using hv.trans (Bool.and_eq_true_iff.mpr ⟨hf, arm⟩)
 
 def outputWriter {c : Config} (out : Output c) : Option Blocks.XengDescramble4Ant.Writer :=
   match out.acc with
@@ -525,29 +533,29 @@ theorem four_output_writer_history (c : Config) (hfour : antennas c = 4)
       · rfl
     simpa only [Option.bind_some, hr, ite_true] using hw
 
-/-- Standalone child engines cover every four-antenna demux and both tap delay
+/-- Total circuit models cover every four-antenna demux and both tap delay
 implementations. The raw sync and window histories below are actual inputs,
 not a chosen intermediate tap-valid stream. -/
 def productiveConfig (demux : Blocks.XengDescramble4Ant.Demux) (bram : Bool) : Config :=
   ⟨4, 1, 4, 1, 1, 2, if bram then 1 else 0, [1], demux, by decide, by decide⟩
 
 def productiveInput (demux : Blocks.XengDescramble4Ant.Demux) (bram : Bool)
-    (_ : Nat) : Input (productiveConfig demux bram) :=
-  ⟨5, true, true, SampleAndHold.bit false⟩
+    (t : Nat) : Input (productiveConfig demux bram) :=
+  ⟨5, t == 0, true, SampleAndHold.bit false⟩
 
 theorem productive_configuration_legal (demux : Blocks.XengDescramble4Ant.Demux) (bram : Bool) :
     Legal (productiveConfig demux bram) := by
   cases demux <;> cases bram <;> decide
 
 /-- This is execution of the composed datapath from its concrete raw input
-history in all four demux modes and both delay branches. At clock 24 a valid
-read exposes the accumulator bus accepted at clock 12, with a nonconjugated
+history in all four demux modes and both delay branches. At clock 27 a valid
+read exposes the accumulator bus accepted at clock 13, with a nonconjugated
 writer identity; initialized RAM has no writer tag. -/
 theorem full_engine_productive_witness (demux : Blocks.XengDescramble4Ant.Demux) (bram : Bool) :
     (execute (productiveConfig demux bram) (zeroStartup (productiveConfig demux bram))
-      (productiveInput demux bram) 24).valid = true ∧
+      (productiveInput demux bram) 27).valid = true ∧
     outputWriter (execute (productiveConfig demux bram) (zeroStartup (productiveConfig demux bram))
-      (productiveInput demux bram) 24) = some ⟨12, false⟩ := by
+      (productiveInput demux bram) 27) = some ⟨13, false⟩ := by
   let c := productiveConfig demux bram
   let initial := zeroStartup c
   let input := productiveInput demux bram
@@ -556,16 +564,20 @@ theorem full_engine_productive_witness (demux : Blocks.XengDescramble4Ant.Demux)
   have hi : fourInputs c initial input = specifiedFourInputs c initial input := by
     exact four_input_history c hc initial input
   constructor
-  · change (execute c initial input (22 + 2)).valid = true
+  · change (execute c initial input (25 + 2)).valid = true
     have hv := (Blocks.XengDescramble4Ant.public_latency_exact (fourConfig c)
-      (Blocks.XengDescramble4Ant.sourceInitialMemory (fourConfig c)) (fourInputs c initial input) 22).2.1
+      (Blocks.XengDescramble4Ant.sourceInitialMemory (fourConfig c)) (fourInputs c initial input) 25).2.1
     have hf : Blocks.XengDescramble4Ant.readFire (Blocks.XengDescramble4Ant.familyReadConfig (fourConfig c))
-        (Blocks.XengDescramble4Ant.readTrace (fourConfig c) (fourInputs c initial input) 22) = true := by
+        (Blocks.XengDescramble4Ant.readTrace (fourConfig c) (fourInputs c initial input) 25) = true := by
       rw [hi]
       cases demux <;> cases bram <;> decide
+    have arm : Blocks.XengDescramble4Ant.readArmed (fourConfig c) (fourInputs c initial input) 25 = true := by
+      rw [hi]
+      apply XengDescrambleGate.after_start _ _ 24 0
+      all_goals cases demux <;> cases bram <;> decide +kernel
     simpa only [execute, Output.valid, correlation, if_pos hfour, correlationValid,
-      Blocks.XengDescramble4Ant.execute] using hv.trans hf
-  · change outputWriter (execute c initial input (22 + 2)) = _
+      Blocks.XengDescramble4Ant.execute] using hv.trans (Bool.and_eq_true_iff.mpr ⟨hf, arm⟩)
+  · change outputWriter (execute c initial input (25 + 2)) = _
     rw [four_output_writer_history c hfour, hi]
     cases demux <;> cases bram <;> decide
 
@@ -579,54 +591,57 @@ def fourWriterNumerators {c : Config} : CorrelationOutput c →
 open Blocks.XengDescramble4Ant in
 theorem four_full_engine_nonzero_witness (bram : Bool) :
     let c := productiveConfig .one bram
-    let out := execute c (zeroStartup c) (productiveInput .one bram) 36
+    let out := execute c (zeroStartup c) (productiveInput .one bram) 43
     out.valid = true ∧ fourWriterNumerators out.acc =
-      some (some ⟨24, false⟩, [1, 0, 1, 0, 1, 0, 1, 0]) := by
+      some (some ⟨29, false⟩, [4, 0, 4, 0, 4, 0, 4, 0]) := by
   let c := productiveConfig .one bram
   let input := productiveInput .one bram
   let i := specifiedFourInputs c (zeroStartup c) input
   have observation := (family_contract c (productive_configuration_legal .one bram)
-    (zeroStartup c) input).fourOutputs (show antennas c = 4 from rfl) 36
-  have controls : readable (fourConfig c) i 34 = true ∧
-      (readTrace (fourConfig c) i 34).address = 0 ∧
-      lastWrite (fourConfig c) i 0 34 = some 26 ∧
-      readFire (familyReadConfig (fourConfig c)) (readTrace (fourConfig c) i 34) = true ∧
-      Blocks.XengDescramble4Ant.lastTriangle (writeTrace (fourConfig c) i 26) = false := by
+    (zeroStartup c) input).fourOutputs (show antennas c = 4 from rfl) 43
+  have controls : readable (fourConfig c) i 41 = true ∧
+      (readTrace (fourConfig c) i 41).address = 0 ∧
+      lastWrite (fourConfig c) i 0 41 = some 31 ∧
+      readFire (familyReadConfig (fourConfig c)) (readTrace (fourConfig c) i 41) = true ∧
+      Blocks.XengDescramble4Ant.lastTriangle (writeTrace (fourConfig c) i 31) = false := by
     cases bram <;> decide
   obtain ⟨hr, ha, hw, hv, ht⟩ := controls
-  have sample : (Descrambler.fourSpec (fourConfig c) i 36).accOut =
-      some (sampleCell (fourConfig c) (tracedCell (fourConfig c) i 26) 0) := by
-    change (if readable (fourConfig c) i 34 then some (sampleCell _ (memorySpec _
-      (sourceInitialMemory _) i ((readTrace (fourConfig c) i 34).address / (fourConfig c).demux.factor) 34)
-      (readTrace (fourConfig c) i 34).address) else none) = _
+  have sample : (Descrambler.fourSpec (fourConfig c) i 43).accOut =
+      some (sampleCell (fourConfig c) (tracedCell (fourConfig c) i 31) 0) := by
+    change (if readable (fourConfig c) i 41 then some (sampleCell _ (memorySpec _
+      (sourceInitialMemory _) i ((readTrace (fourConfig c) i 41).address / (fourConfig c).demux.factor) 41)
+      (readTrace (fourConfig c) i 41).address) else none) = _
     simp only [hr, ↓reduceIte, ha, Nat.zero_div, memorySpec, hw]
-  have bus : (specifiedFinalTap c (zeroStartup c) input 24).acc = 0x802008020 := by
+  have bus : (specifiedFinalTap c (zeroStartup c) input 29).acc = 0x2008020080 := by
     cases bram <;> decide
-  have ho : alignedOrigin 26 = some 24 := rfl
-  have hp : alignedInput (fourConfig c) i 26 = (i 24).acc := rfl
-  change (execute c (zeroStartup c) input 36).valid = true ∧ _
+  have ho : alignedOrigin 31 = some 29 := rfl
+  have hp : alignedInput (fourConfig c) i 31 = (i 29).acc := rfl
+  change (execute c (zeroStartup c) input 43).valid = true ∧ _
   rw [Output.valid, observation]
-  refine ⟨hv, ?_⟩
-  change ((Descrambler.fourSpec (fourConfig c) i 36).accOut.map
+  have arm : readArmed (fourConfig c) i 41 = true := by
+    apply XengDescrambleGate.after_start _ _ 24 16
+    all_goals cases bram <;> decide +kernel
+  refine ⟨Bool.and_eq_true_iff.mpr ⟨hv, arm⟩, ?_⟩
+  change ((Descrambler.fourSpec (fourConfig c) i 43).accOut.map
     (fun s => (s.writer, List.ofFn (fun k => (s.lanes k).toInt)))) = _
   simp only [sample, Option.map_some, sampleCell, tracedCell, ht, ho, hp]
   simp only [i, specifiedFourInputs, fourInput, bus] <;> cases bram <;> decide +kernel
 
 /-- The general branch witnesses cover a non-power even antenna count, an odd
 antenna count, and a power-of-two antenna count, in every demux and delay mode.
-The accumulation length is deliberately small but remains legal for all three. -/
+Short frames exercise the primitive domain independently of mask admission. -/
 def generalProductiveConfig (ants : Nat) (demux : Blocks.XengDescramble4Ant.Demux)
     (bram : Bool) : Config :=
   ⟨ants, 1, 6, 1, 1, 2, if bram then 1 else 0, [1], demux, by decide, by decide⟩
 
 def generalProductiveInput (ants : Nat) (demux : Blocks.XengDescramble4Ant.Demux)
-    (bram : Bool) (_ : Nat) : Input (generalProductiveConfig ants demux bram) :=
-  ⟨5, true, true, SampleAndHold.bit false⟩
+    (bram : Bool) (t : Nat) : Input (generalProductiveConfig ants demux bram) :=
+  ⟨5, t == 0, true, SampleAndHold.bit false⟩
 
 def generalProductiveBase (ants : Nat) : Nat :=
-  if ants = 6 then 33 else if ants = 7 then 36 else 46
+  if ants = 6 then 42 else if ants = 7 then 47 else 52
 
-def generalProductiveWritten (ants : Nat) : Nat := if ants = 8 then 20 else 18
+def generalProductiveWritten (ants : Nat) : Nat := if ants = 8 then 21 else 19
 
 def outputGeneralOrigin {c : Config} (out : Output c) :
     Option CasperLean.Blocks.XengDescramble.Circuit.Origin :=
@@ -716,8 +731,13 @@ theorem general_full_engine_productive_witness (ants : Nat)
           (generalInputs c initial input) (written + 1 + j)) 0 = false := by
     intro j hj
     exact hretain ⟨j, by omega⟩
+  have arm : CasperLean.Blocks.XengDescramble.Circuit.readArmed (generalConfig c)
+      (generalInputs c initial input) (base+1) = true := by
+    rw [general_input_history _ hc]
+    rcases hants with rfl | rfl | rfl
+    all_goals cases demux <;> cases bram <;> decide
   have hp := general_public_event_delivery c hc hb.2.2.1 initial input base 0 written (base - written)
-    hb.2.2.2 hstart hquiet htime hwrite hretained
+    hb.2.2.2 hstart arm hquiet htime hwrite hretained
   have he : written + 1 + (base - written) + 1 = base + 2 := by omega
   rw [he] at hp
   refine ⟨hp.1, ?_⟩
@@ -741,18 +761,18 @@ theorem general_full_engine_productive_witness (ants : Nat)
   rfl
 
 /-- Paced four-antenna read service: the positive-gap branch, in both tap
-delay implementations, with raw inputs identical on every clock. -/
+delay implementations, with one sync pulse and a continuous input window. -/
 def pacedFourConfig (bram : Bool) : Config :=
   ⟨4, 1, 6, 1, 1, 2, if bram then 1 else 0, [1], .one, by decide, by decide⟩
 
-def pacedFourInput (bram : Bool) (_ : Nat) : Input (pacedFourConfig bram) :=
-  ⟨5, true, true, SampleAndHold.bit false⟩
+def pacedFourInput (bram : Bool) (t : Nat) : Input (pacedFourConfig bram) :=
+  ⟨5, t == 0, true, SampleAndHold.bit false⟩
 
 theorem paced_four_productive_witness (bram : Bool) :
     let c := pacedFourConfig bram
     Legal c ∧ (fourConfig c).shipDelay = 1 ∧
-    (execute c (zeroStartup c) (pacedFourInput bram) 27).valid = true ∧
-    outputWriter (execute c (zeroStartup c) (pacedFourInput bram) 27) = some ⟨14, false⟩ := by
+    (execute c (zeroStartup c) (pacedFourInput bram) 34).valid = true ∧
+    outputWriter (execute c (zeroStartup c) (pacedFourInput bram) 34) = some ⟨15, false⟩ := by
   let c := pacedFourConfig bram
   let initial := zeroStartup c
   let input := pacedFourInput bram
@@ -762,25 +782,29 @@ theorem paced_four_productive_witness (bram : Bool) :
     four_input_history c hc initial input
   have hdelay : (fourConfig c).shipDelay = 1 := by cases bram <;> decide
   refine ⟨hc, hdelay, ?_, ?_⟩
-  · change (execute c initial input (25 + 2)).valid = true
+  · change (execute c initial input (32 + 2)).valid = true
     have hs : Blocks.XengDescramble4Ant.startTrace (fourConfig c)
-        (fourInputs c initial input) 23 = true ∧
+        (fourInputs c initial input) 30 = true ∧
         Blocks.XengDescramble4Ant.startTrace (fourConfig c)
-          (fourInputs c initial input) 24 = false := by
+          (fourInputs c initial input) 31 = false := by
       rw [hi]
       cases bram <;> decide
-    have hquiet : ∀ r, 23 < r → r < 23 + 1 +
+    have hquiet : ∀ r, 30 < r → r < 30 + 1 +
         (0 * Blocks.XengDescramble4Ant.readPeriod (fourConfig c) + (fourConfig c).shipDelay) →
         Blocks.XengDescramble4Ant.startTrace (fourConfig c) (fourInputs c initial input) r = false := by
       intro r hl hr
       rw [hdelay] at hr
-      have he : r = 24 := by omega
+      have he : r = 31 := by omega
       subst r
       exact hs.2
-    have hp := four_public_delivery c hfour initial input 23 0
-      (Blocks.XengDescramble4Ant.read_word_count_positive (fourConfig c)) hs.1 hquiet
+    have arm : Blocks.XengDescramble4Ant.readArmed (fourConfig c) (fourInputs c initial input) 31 = true := by
+      rw [hi]
+      apply XengDescrambleGate.after_start _ _ 30 0
+      all_goals cases bram <;> decide +kernel
+    have hp := four_public_delivery c hfour initial input 30 0
+      (Blocks.XengDescramble4Ant.read_word_count_positive (fourConfig c)) hs.1 arm hquiet
     simpa only [Nat.zero_mul, Nat.zero_add, hdelay] using hp.2
-  · change outputWriter (execute c initial input (25 + 2)) = _
+  · change outputWriter (execute c initial input (32 + 2)) = _
     rw [four_output_writer_history c hfour, hi]
     cases bram <;> decide
 
@@ -790,15 +814,15 @@ produce output: the concrete input history and retained event are checked. -/
 def pacedGeneralConfig (bram : Bool) : Config :=
   ⟨6, 1, 8, 1, 1, 2, if bram then 1 else 0, [1], .one, by decide, by decide⟩
 
-def pacedGeneralInput (bram : Bool) (_ : Nat) : Input (pacedGeneralConfig bram) :=
-  ⟨5, true, true, SampleAndHold.bit false⟩
+def pacedGeneralInput (bram : Bool) (t : Nat) : Input (pacedGeneralConfig bram) :=
+  ⟨5, t == 0, true, SampleAndHold.bit false⟩
 
 theorem paced_general_productive_witness (bram : Bool) :
     let c := pacedGeneralConfig bram
     Legal c ∧ CasperLean.Blocks.XengDescramble.gap (generalConfig c) = 1 ∧
-    (execute c (zeroStartup c) (pacedGeneralInput bram) 38).valid = true ∧
-    outputGeneralOrigin (execute c (zeroStartup c) (pacedGeneralInput bram) 38) =
-      some (.written 20 (some 18) 0 0 false) := by
+    (execute c (zeroStartup c) (pacedGeneralInput bram) 55).valid = true ∧
+    outputGeneralOrigin (execute c (zeroStartup c) (pacedGeneralInput bram) 55) =
+      some (.written 21 (some 19) 0 0 false) := by
   let c := pacedGeneralConfig bram
   let initial := zeroStartup c
   let input := pacedGeneralInput bram
@@ -808,19 +832,19 @@ theorem paced_general_productive_witness (bram : Bool) :
     general_input_history c hc initial input
   have hcontrols : CasperLean.Blocks.XengDescramble.gap (generalConfig c) = 1 ∧
       CasperLean.Blocks.XengDescramble.Circuit.starts (generalConfig c)
-        (generalInputs c initial input) 35 = true ∧
+        (generalInputs c initial input) 52 = true ∧
       CasperLean.Blocks.XengDescramble.Circuit.starts (generalConfig c)
-        (generalInputs c initial input) 36 = false ∧
+        (generalInputs c initial input) 53 = false ∧
       CasperLean.Blocks.XengDescramble.Circuit.hits (generalConfig c)
         (CasperLean.Blocks.XengDescramble.Circuit.requests (generalConfig c)
-          (generalInputs c initial input) 20) 0 = true ∧
+          (generalInputs c initial input) 21) 0 = true ∧
       (CasperLean.Blocks.XengDescramble.Circuit.requests (generalConfig c)
-        (generalInputs c initial input) 20).address = 0 ∧
+        (generalInputs c initial input) 21).address = 0 ∧
       (CasperLean.Blocks.XengDescramble.Circuit.requests (generalConfig c)
-        (generalInputs c initial input) 20).conjugated = false ∧
-      ∀ j : Fin 17, CasperLean.Blocks.XengDescramble.Circuit.hits (generalConfig c)
+        (generalInputs c initial input) 21).conjugated = false ∧
+      ∀ j : Fin 33, CasperLean.Blocks.XengDescramble.Circuit.hits (generalConfig c)
         (CasperLean.Blocks.XengDescramble.Circuit.requests (generalConfig c)
-          (generalInputs c initial input) (21 + j.val)) 0 = false := by
+          (generalInputs c initial input) (22 + j.val)) 0 = false := by
     rw [hi]
     cases bram <;> decide
   obtain ⟨hgap, hstart, hquietClock, hwrite, haddress, hconjugate, hretain⟩ := hcontrols
@@ -829,36 +853,40 @@ theorem paced_general_productive_witness (bram : Bool) :
   have hquiet : ∀ j, j < 0 * (CasperLean.Blocks.XengDescramble.gap (generalConfig c) + 1) +
       CasperLean.Blocks.XengDescramble.gap (generalConfig c) →
       CasperLean.Blocks.XengDescramble.Circuit.starts (generalConfig c)
-        (generalInputs c initial input) (35 + 1 + j) = false := by
+        (generalInputs c initial input) (52 + 1 + j) = false := by
     intro j hj
     rw [hgap] at hj
     have hz : j = 0 := by omega
     subst j
     exact hquietClock
-  have htime : 20 + 1 + 16 = 35 + 1 +
+  have htime : 21 + 1 + 32 = 52 + 1 +
       (0 * (CasperLean.Blocks.XengDescramble.gap (generalConfig c) + 1) +
         CasperLean.Blocks.XengDescramble.gap (generalConfig c)) := by
     rw [hgap]
-  have hretained : ∀ j, j ≤ 16 →
+  have hretained : ∀ j, j ≤ 32 →
       CasperLean.Blocks.XengDescramble.Circuit.hits (generalConfig c)
         (CasperLean.Blocks.XengDescramble.Circuit.requests (generalConfig c)
-          (generalInputs c initial input) (20 + 1 + j)) 0 = false := by
+          (generalInputs c initial input) (21 + 1 + j)) 0 = false := by
     intro j hj
     exact hretain ⟨j, by omega⟩
-  have hp := general_public_event_delivery c hc hgeneral initial input 35 0 20 16
-    hword hstart hquiet htime hwrite hretained
+  have arm : CasperLean.Blocks.XengDescramble.Circuit.readArmed (generalConfig c)
+      (generalInputs c initial input) 53 = true := by
+    rw [hi]
+    cases bram <;> decide +kernel
+  have hp := general_public_event_delivery c hc hgeneral initial input 52 0 21 32
+    hword hstart arm hquiet htime hwrite hretained
   refine ⟨hc, hgap, hp.1, ?_⟩
   have hd : (CasperLean.Blocks.XengDescramble.Circuit.run (generalConfig c)
-      (generalInputs c initial input) 38).output.acc = .defined
-      (CasperLean.Blocks.XengDescramble.Circuit.storedCell (generalConfig c) 20
+      (generalInputs c initial input) 55).output.acc = .defined
+      (CasperLean.Blocks.XengDescramble.Circuit.storedCell (generalConfig c) 21
         (CasperLean.Blocks.XengDescramble.Circuit.requests (generalConfig c)
-          (generalInputs c initial input) 20) 0) := by
+          (generalInputs c initial input) 21) 0) := by
     simpa only [execute, correlation, if_neg hgeneral] using hp.2
   have htag : (CasperLean.Blocks.XengDescramble.Circuit.requests (generalConfig c)
-      (generalInputs c initial input) 20).data.inputClock = some 18 :=
+      (generalInputs c initial input) 21).data.inputClock = some 19 :=
     (CasperLean.Blocks.XengDescramble.Circuit.request_input_identity (generalConfig c)
-      (generalInputs c initial input) 18).1
-  change outputGeneralOrigin (execute c initial input 38) = _
+      (generalInputs c initial input) 19).1
+  change outputGeneralOrigin (execute c initial input 55) = _
   simp only [outputGeneralOrigin, execute, correlation, if_neg hgeneral, hd,
     CasperLean.Blocks.XengDescramble.Circuit.storedCell,
     CasperLean.Blocks.XengDescramble.Circuit.chunk, Nat.zero_mod, htag, haddress, hconjugate]
@@ -872,12 +900,13 @@ def generalOriginWord {c : Config} : CorrelationOutput c →
     | .defined cell => some (cell.origin, cell.bits.toNat)
     | _ => none
 
+set_option maxHeartbeats 800000 in
 open CasperLean.Blocks.XengDescramble in
 theorem general_full_engine_nonzero_witness (bram : Bool) :
     let c := pacedGeneralConfig bram
-    let out := execute c (zeroStartup c) (pacedGeneralInput bram) 60
+    let out := execute c (zeroStartup c) (pacedGeneralInput bram) 77
     out.valid = true ∧ generalOriginWord out.acc =
-      some (.written 58 (some 56) 11 0 false, 0x0100010001000100) := by
+      some (.written 51 (some 49) 11 0 false, 0x0800080008000800) := by
   let c := pacedGeneralConfig bram
   let input := pacedGeneralInput bram
   let i := specifiedGeneralInputs c (zeroStartup c) input
@@ -885,30 +914,29 @@ theorem general_full_engine_nonzero_witness (bram : Bool) :
   have hg : antennas c ≠ 4 := by cases bram <;> decide
   have hi : generalInputs c (zeroStartup c) input = i :=
     general_input_history c hc (zeroStartup c) input
-  have controls : (Circuit.readTrace (generalConfig c) i 59).element = 11 ∧
-      Circuit.hits (generalConfig c) (Circuit.requests (generalConfig c) i 59) 11 = false ∧
-      Circuit.hits (generalConfig c) (Circuit.requests (generalConfig c) i 58) 11 = true ∧
-      (Circuit.requests (generalConfig c) i 58).address = 11 ∧
-      (Circuit.requests (generalConfig c) i 58).conjugated = false := by
+  have controls : (Circuit.readTrace (generalConfig c) i 76).element = 11 ∧
+      Circuit.hits (generalConfig c) (Circuit.requests (generalConfig c) i 76) 11 = false ∧
+      Circuit.hits (generalConfig c) (Circuit.requests (generalConfig c) i 51) 11 = true ∧
+      (Circuit.requests (generalConfig c) i 51).address = 11 ∧
+      (Circuit.requests (generalConfig c) i 51).conjugated = false := by
     cases bram <;> decide +kernel
   obtain ⟨ha, hread, hw, haddr, ht⟩ := controls
-  have last : Circuit.lastWrite (generalConfig c) i 59 11 = some 58 := by
-    change Circuit.lastWrite (generalConfig c) i (58 + 1) 11 = some 58
-    simp only [Circuit.lastWrite_succ (generalConfig c) i 58 11, hw, ↓reduceIte]
-  have data : (Circuit.run (generalConfig c) i 60).output.acc =
-      .defined (Circuit.storedCell (generalConfig c) 58 (Circuit.requests (generalConfig c) i 58) 11) := by
+  have last : Circuit.lastWrite (generalConfig c) i 76 11 = some 51 := by
+    cases bram <;> decide +kernel
+  have data : (Circuit.run (generalConfig c) i 77).output.acc =
+      .defined (Circuit.storedCell (generalConfig c) 51 (Circuit.requests (generalConfig c) i 51) 11) := by
     simpa only [ha, hread, Bool.false_eq_true, ↓reduceIte, Circuit.expectedCell, last] using
-      output_value_history (generalConfig c) (general_legal c hc hg) i 59
-  have hv := (Circuit.output_contract (generalConfig c) i 59).valid
-  have fire : (decide (gap (generalConfig c) ≤ (Circuit.readTrace (generalConfig c) i 59).delay) &&
-      !(Circuit.readTrace (generalConfig c) i 59).done) = true := by cases bram <;> decide +kernel
-  have bus : (specifiedFinalTap c (zeroStartup c) input 56).acc = 0x40040040040 := by
+      output_value_history (generalConfig c) (general_legal c hc hg) i 76
+  have hv := (Circuit.output_contract (generalConfig c) i 76).valid
+  have fire : (decide (gap (generalConfig c) ≤ (Circuit.readTrace (generalConfig c) i 76).delay) &&
+      !(Circuit.readTrace (generalConfig c) i 76).done && Circuit.readArmed (generalConfig c) i 76) = true := by cases bram <;> decide +kernel
+  have bus : (specifiedFinalTap c (zeroStartup c) input 49).acc = 0x200200200200 := by
     cases bram <;> decide
-  have tag : (Circuit.requests (generalConfig c) i 58).data.inputClock = some 56 ∧
-      (Circuit.requests (generalConfig c) i 58).data.payload = (i 56).acc :=
-    Circuit.request_input_identity (generalConfig c) i 56
-  change (execute c (zeroStartup c) input 60).valid = true ∧
-    generalOriginWord (execute c (zeroStartup c) input 60).acc = _
+  have tag : (Circuit.requests (generalConfig c) i 51).data.inputClock = some 49 ∧
+      (Circuit.requests (generalConfig c) i 51).data.payload = (i 49).acc :=
+    Circuit.request_input_identity (generalConfig c) i 49
+  change (execute c (zeroStartup c) input 77).valid = true ∧
+    generalOriginWord (execute c (zeroStartup c) input 77).acc = _
   simp only [Output.valid, execute, correlation, if_neg hg, correlationValid, hi]
   refine ⟨hv.trans fire, ?_⟩
   simp only [generalOriginWord, data, Circuit.storedCell, tag.1, tag.2, haddr, ht]
@@ -916,7 +944,7 @@ theorem general_full_engine_nonzero_witness (bram : Bool) :
 
 /-- Both nonzero execution traces use configurations the new initializer
 actually draws. Most of the old short-frame, high-demux cases are suitable
-only for exercising the standalone saved controllers. -/
+only for exercising the underlying primitive equations. -/
 theorem productive_parent_draws (bram : Bool) :
     DrawLegal (productiveConfig .one bram) ∧ DrawLegal (pacedFourConfig bram) ∧
     DrawLegal (pacedGeneralConfig bram) := by
@@ -973,13 +1001,15 @@ theorem schedule_iff_child_preflight (c : Config) :
     rfl
   rw [CasperLean.Blocks.XengDescramble.Parent.preflight_iff _ ha, CasperLean.Blocks.XengDescramble.Parent.Safe, ← CasperLean.Blocks.XengDescramble.Parent.period_eq _ ha, lower, writes,
     CasperLean.Blocks.XengDescramble.readWords, entries]
-  change ScheduleFits c ↔ readClocks c ≤ frameLength c ∧
+  change ScheduleFits c ↔ tapCount c * c.demux.factor ≤ c.accLen ∧ readClocks c ≤ frameLength c ∧
     4 * (lowerWrites c).length = pivotQuarters c ∧ (writeClocks c).length = elements c ∧
     ∀ j < elements c, ∃ w, (writeClocks c)[j]? = some w ∧
       w < firstRead c j ∧ lastRead c j < w + frameLength c
   simp only [ScheduleFits, writeCountsFit, readsInLifetime, List.all_eq_true, decide_eq_true_eq]
   have len : (writeClocks c).length = (lowerWrites c).length + (upperWrites c).length := by
     rw [writeClocks, List.length_append, List.length_map]
+  apply and_congr_right
+  intro _
   constructor
   · rintro ⟨cap, ⟨lo, hi⟩, safe⟩
     refine ⟨cap, lo, by omega, ?_⟩

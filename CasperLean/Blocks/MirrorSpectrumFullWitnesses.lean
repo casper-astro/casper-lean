@@ -10,7 +10,7 @@ def traceRaw : RawConfig :=
   { initializerDefaults with fftSize := 2, inputBitwidth := 4, binPtIn := 3 }
 
 def logicTraceCircuit : Circuit :=
-  ⟨1, 2, 4, ⟨1, 4, 3, .fixed, .wrap, 1, 8, 24⟩, 4, 0, 4, false⟩
+  ⟨1, 2, 4, ⟨1, 4, 3, .fixed, .saturate, 1, 8, 24⟩, 4, 0, 4, false⟩
 
 def dspTraceCircuit : Circuit :=
   { logicTraceCircuit with
@@ -103,10 +103,10 @@ theorem reset_while_disabled_changes_selection :
     ((run { logicTraceCircuit with async := true } (standardWidths logicTraceCircuit)
       noResetDisabledInputs 9).data 0).origin = some ⟨7, 0, .reordered⟩ := by decide
 
-theorem run_minimum_imaginary_wrap :
+theorem run_minimum_imaginary_saturate :
     (run logicTraceCircuit (standardWidths logicTraceCircuit)
       { traceInputs with reordered := fun _ _ => 0x18 } 4).data 0 =
-      ⟨some ⟨2, 0, .reordered⟩, .ok 0x18⟩ := by decide
+      ⟨some ⟨2, 0, .reordered⟩, .ok 0x17⟩ := by decide
 
 /-- Equal payloads retain different contributing input-event identities. -/
 theorem equal_payload_distinct_event_trace :
@@ -116,7 +116,7 @@ theorem equal_payload_distinct_event_trace :
       ⟨some ⟨1, 0, .direct⟩, .ok 0⟩ := by decide
 
 def floatTraceCircuit : Circuit :=
-  ⟨1, 2, 32, ⟨1, 32, 0, .floating, .wrap, 1, 8, 24⟩, 4, 0, 4, false⟩
+  ⟨1, 2, 32, ⟨1, 32, 0, .floating, .saturate, 1, 8, 24⟩, 4, 0, 4, false⟩
 
 theorem floating_trace_resolves :
     resolve { traceRaw with floatingPoint := 1 } = .ok (some floatTraceCircuit) := by decide

@@ -91,14 +91,14 @@ structure ResolvedData where
 
 /-- Fixed singleton pre-Constant rounding request (`coeff_gen_init.m:185-186`). -/
 def staticScaled (c : StaticConfig) (sample : Rat) : Rat :=
-  sample * powTwo ((c.width : Int) - 2)
+  sample * powTwo ((c.width : Int) - 1)
 
 def staticRoundedInteger (c : StaticConfig) (sample : Rat) : Int :=
   let x := staticScaled c sample
   FeedbackOsc.nearest (decide (0 ≤ x.num)) x.num (x.den : Int)
 
 def staticRequestedValue (c : StaticConfig) (sample : Rat) : Rat :=
-  (staticRoundedInteger c sample : Rat) / powTwo ((c.width : Int) - 2)
+  (staticRoundedInteger c sample : Rat) / powTwo ((c.width : Int) - 1)
 
 /-- Positive signed rail `1 - 2^(1 - width)` clamped in `coeff_gen_init.m:197-198`
 (CASPER-053 fix). -/

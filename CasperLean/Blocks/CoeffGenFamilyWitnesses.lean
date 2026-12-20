@@ -225,23 +225,23 @@ def staticNumericProbe (w : Nat) (s : Rat) : Option (List Rat × Int) :=
 constants. Each entry is `some ([rail, scaled, requested, clamp 1, clamp sample], rounded)`
 with literal expected values: the positive rail is `1 - 2^(1-w)` (`7/8` at
 `w = 4`, `(2^17 - 1)/2^17` at `w = 18`, ...) and the rounding grid is
-`2^(w-2)`. The samples are chosen so that grid `2^(w-1)` (or a changed rail
+`2^(w-1)`. The samples are chosen so that the old grid `2^(w-2)` (or a changed rail
 or rail exponent) gives different literal values, hence mutating any of them
 breaks this theorem. -/
 theorem static_rail_and_grid_numeric_witnesses :
-    staticNumericProbe 2 (5 / 8) = some ([1 / 2, 5 / 8, 1, 1 / 2, 1 / 2], 1) ∧
-    staticNumericProbe 2 (1 / 3) = some ([1 / 2, 1 / 3, 0, 1 / 2, 0], 0) ∧
-    staticNumericProbe 4 (9 / 64) = some ([7 / 8, 9 / 16, 1 / 4, 7 / 8, 1 / 4], 1) ∧
-    staticNumericProbe 4 (15 / 16) = some ([7 / 8, 15 / 4, 1, 7 / 8, 7 / 8], 4) ∧
-    staticNumericProbe 4 (3 / 4) = some ([7 / 8, 3, 3 / 4, 7 / 8, 3 / 4], 3) ∧
-    staticNumericProbe 8 (5 / 512) = some ([127 / 128, 5 / 8, 1 / 64, 127 / 128, 1 / 64], 1) ∧
-    staticNumericProbe 18 (5 / 524288) =
-      some ([131071 / 131072, 5 / 8, 1 / 65536, 131071 / 131072, 1 / 65536], 1) ∧
+    staticNumericProbe 2 (5 / 16) = some ([1 / 2, 5 / 8, 1 / 2, 1 / 2, 1 / 2], 1) ∧
+    staticNumericProbe 2 (1 / 6) = some ([1 / 2, 1 / 3, 0, 1 / 2, 0], 0) ∧
+    staticNumericProbe 4 (9 / 64) = some ([7 / 8, 9 / 8, 1 / 8, 7 / 8, 1 / 8], 1) ∧
+    staticNumericProbe 4 (15 / 16) = some ([7 / 8, 15 / 2, 1, 7 / 8, 7 / 8], 8) ∧
+    staticNumericProbe 4 (3 / 4) = some ([7 / 8, 6, 3 / 4, 7 / 8, 3 / 4], 6) ∧
+    staticNumericProbe 8 (5 / 1024) = some ([127 / 128, 5 / 8, 1 / 128, 127 / 128, 1 / 128], 1) ∧
+    staticNumericProbe 18 (5 / 1048576) =
+      some ([131071 / 131072, 5 / 8, 1 / 131072, 131071 / 131072, 1 / 131072], 1) ∧
     staticNumericProbe 18 (1 / 2) =
-      some ([131071 / 131072, 32768, 1 / 2, 131071 / 131072, 1 / 2], 32768) ∧
-    staticNumericProbe 32 (5 / 8589934592) =
-      some ([2147483647 / 2147483648, 5 / 8, 1 / 1073741824, 2147483647 / 2147483648,
-        1 / 1073741824], 1) := by
+      some ([131071 / 131072, 65536, 1 / 2, 131071 / 131072, 1 / 2], 65536) ∧
+    staticNumericProbe 32 (5 / 17179869184) =
+      some ([2147483647 / 2147483648, 5 / 8, 1 / 2147483648, 2147483647 / 2147483648,
+        1 / 2147483648], 1) := by
   decide +kernel
 
 def fullOscillatorWitness : Parameters :=

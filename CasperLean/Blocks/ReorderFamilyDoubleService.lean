@@ -52,7 +52,7 @@ theorem double_service_counter (c : Resolved) (stages : DoubleServiceStages c)
   | succ time ih =>
       change nextCounter c (doubleServiceTrace payload time)
         (stateAt c (doubleServiceTrace payload) vendorInitial time) = _
-      simp [nextCounter, counterModulus, doubleServiceTrace, stages.mode, mode_beq_eq_decide, ih,
+      simp [nextCounter, addressSync, counterModulus, doubleServiceTrace, stages.mode, mode_beq_eq_decide, ih,
         Nat.mod_add_mod]
 
 theorem request_fields_equal (left right : Request)
@@ -671,5 +671,230 @@ theorem double_service_witness_nonzero_stages :
     inputDelay doubleServiceWitnessConfig = 2 ∧
     doubleServiceWitnessConfig.readLatency = 1 ∧
     doubleServiceWitnessConfig.lanes = 2 := by decide
+
+/-- The first sync is at clock zero. Clock one carries the first sample
+of frame zero, and the last sample of each frame carries the next sync. -/
+def perFrameTrace (c : Resolved) (payload : Nat → LaneData) (t : Nat) : Input :=
+  ⟨decide (t % frameLength c = 0), true, payload t⟩
+
+theorem per_frame_counter (c : Resolved) (payload initial : Nat → LaneData)
+    (active : c.mode ≠ .identity) (pos : 0 < frameLength c) (t : Nat) :
+    let w := executionWires c (perFrameTrace c payload) initial
+    w.q (t + 1) = t % counterModulus c ∧ w.addressSync (t + 1) = false := by
+  let w := executionWires c (perFrameTrace c payload) initial
+  have h := circuit_refines_source c (perFrameTrace c payload) initial
+  have seen (s : Nat) : w.seenSync (s + 1) = true := by
+    induction s with
+    | zero => simp [w, h.seen_succ, perFrameTrace]
+    | succ s ih => rw [h.seen_succ, ih, Bool.true_or]
+  have clear (s : Nat) (count : w.q (s + 1) = s % counterModulus c) :
+      w.addressSync (s + 1) = false := by
+    rw [h.addressSync_eq, seen, h.low_eq, count, Nat.mod_mod_of_dvd _ (by
+      unfold counterModulus
+      split; exact Nat.dvd_refl _; exact Nat.dvd_mul_left _ _)]
+    have lt := Nat.mod_lt s pos
+    by_cases mark : (s + 1) % frameLength c = 0
+    · have last : s % frameLength c = frameLength c - 1 := by
+        rw [← Nat.mod_add_mod] at mark
+        by_cases smaller : s % frameLength c + 1 < frameLength c
+        · rw [Nat.mod_eq_of_lt smaller] at mark
+          omega
+        omega
+      simp [perFrameTrace, last]
+    · simp [perFrameTrace, mark]
+  induction t with
+  | zero =>
+    have count : w.q (0 + 1) = 0 % counterModulus c := by
+      rw [h.q_succ, h.addressSync_eq, h.seen_zero]
+      simp [perFrameTrace, mode_beq_eq_decide, active]
+    exact ⟨count, clear 0 count⟩
+  | succ t ih =>
+    have count : w.q (t + 1 + 1) = (t + 1) % counterModulus c := by
+      rw [h.q_succ, ih.2, ih.1]
+      simp [mode_beq_eq_decide, active, perFrameTrace, counterModulus, Nat.mod_add_mod]
+    exact ⟨count, clear _ count⟩
+
+/-- Every frame uses the opposite write bank, with every low address intact. -/
+theorem per_frame_bank_alternation (c : Resolved) (payload initial : Nat → LaneData)
+    (mode : c.mode = .doubleBuffer) (frame slot : Nat) (bound : slot < frameLength c) :
+    let w := executionWires c (perFrameTrace c payload) initial
+    let t := frame * frameLength c + slot + 1
+    (w.phase t, w.low t) = (doubleServiceBank frame, slot) ∧
+      w.phase ((frame + 1) * frameLength c + slot + 1) = !w.phase t := by
+  have addr (f : Nat) :
+      let w := executionWires c (perFrameTrace c payload) initial
+      let t := f * frameLength c + slot + 1
+      (w.phase t, w.low t) = (doubleServiceBank f, slot) := by
+    have h := circuit_refines_source c (perFrameTrace c payload) initial
+    dsimp only
+    rw [h.phase_eq, h.low_eq, (per_frame_counter c payload initial (by simp [mode]) (by omega) _).1]
+    simpa [doubleServiceAddress, counterModulus, mode_beq_eq_decide, mode] using
+      double_service_address_frame c f slot bound
+  refine ⟨addr frame, ?_⟩
+  exact (congrArg Prod.fst (addr (frame + 1))).trans
+    ((double_service_bank_succ frame).trans (congrArg Bool.not (congrArg Prod.fst (addr frame))).symm)
+
+/-- Each order-two frame alternates identity and mapped addressing. -/
+theorem per_frame_order_two (c : Resolved) (payload initial : Nat → LaneData)
+    (mode : c.mode = .inplaceTwo) (frame slot : Nat) (bound : slot < frameLength c) :
+    (executionWires c (perFrameTrace c payload) initial).orderTwoWord
+      (frame * frameLength c + slot + 1) =
+        if doubleServiceBank frame then mapAt c slot else slot := by
+  have h := circuit_refines_source c (perFrameTrace c payload) initial
+  rw [h.orderTwo_eq, h.phase_eq, h.low_eq,
+    (per_frame_counter c payload initial (by simp [mode]) (by omega) _).1]
+  have addr := double_service_address_frame c frame slot bound
+  unfold doubleServiceAddress at addr
+  simp only [counterModulus, mode, mode_beq_eq_decide, reduceCtorEq, decide_false,
+    Bool.false_eq_true, ↓reduceIte]
+  obtain ⟨phase, low⟩ := Prod.mk.inj addr
+  rw [phase, low]
+
+/-- The higher-order map selector sees no more delayed resets after startup. -/
+theorem per_frame_general_keeps_map (c : Resolved) (payload initial : Nat → LaneData)
+    (mode : c.mode = .inplaceGeneral) (pos : 0 < frameLength c) (t : Nat) :
+    let w := executionWires c (perFrameTrace c payload) initial
+    w.mapSrc (t + 2) = true → w.mapSrc (t + 3) = true := by
+  let w := executionWires c (perFrameTrace c payload) initial
+  have h := circuit_refines_source c (perFrameTrace c payload) initial
+  have clear : clockDelay false 1 w.addressSync (t + 2) = false := by
+    rw [clockDelay, ite_eq_right (by omega)]
+    exact (per_frame_counter c payload initial (by simp [mode]) pos t).2
+  dsimp only
+  intro selected
+  rw [h.mapSrc_succ (t + 2), clear, selected]
+  simp
+
+/-- The first rollover selects the evolving permutation table. Repeated
+frame markers leave it selected for every later frame. -/
+theorem per_frame_general_uses_map (c : Resolved) (payload initial : Nat → LaneData)
+    (mode : c.mode = .inplaceGeneral) (size : 2 ≤ frameLength c) (later : Nat) :
+    (executionWires c (perFrameTrace c payload) initial).mapSrc (frameLength c + 2 + later) = true := by
+  let N := frameLength c
+  let w := executionWires c (perFrameTrace c payload) initial
+  have h := circuit_refines_source c (perFrameTrace c payload) initial
+  have pos : 0 < N := by omega
+  have low (t : Nat) : w.low (t+1) = t % N := by
+    rw [h.low_eq, (per_frame_counter c payload initial (by simp [mode]) pos _).1]
+    simp [counterModulus, mode, N, mode_beq_eq_decide]
+  induction later with
+  | zero =>
+    have last : w.low N = N - 1 := by
+      have e := low (N - 1)
+      rw [Nat.sub_add_cancel pos, Nat.mod_eq_of_lt (by omega)] at e
+      exact e
+    have start : w.low (N+1) = 0 := by rw [low, Nat.mod_self]
+    have clear : clockDelay false 1 w.addressSync (N + 1) = false := by
+      rw [clockDelay, ite_eq_right (by omega), Nat.add_sub_cancel]
+      have e := (per_frame_counter c payload initial (by simp [mode]) pos (N-1)).2
+      rw [Nat.sub_add_cancel pos] at e
+      exact e
+    change w.mapSrc (N + 1 + 1) = true
+    rw [h.mapSrc_succ, clear, h.prevMsb_succ, h.msb_eq, h.msb_eq, last, start]
+    simp [mode, mode_beq_eq_decide, show frameLength c / 2 ≤ N - 1 by omega, show ¬frameLength c / 2 ≤ 0 by omega]
+  | succ later ih =>
+    rw [show frameLength c + 2 + (later + 1) = frameLength c + later + 3 by omega]
+    apply per_frame_general_keeps_map c payload initial mode pos
+    rwa [show frameLength c + later + 2 = frameLength c + 2 + later by omega]
+
+/-- Reference schedule with one initial framing pulse and identical payloads. -/
+def singleSyncTrace (payload : Nat → LaneData) (t : Nat) : Input :=
+  ⟨decide (t = 0), true, payload t⟩
+
+-- Forget only the outgoing marker path. In particular, the delayed address
+-- reset, all map forwarding taps, data memories and event IDs are retained.
+private def dataSnapshot (x : Snapshot) : Snapshot :=
+  { x with input := { x.input with sync := false }, markerPulse := false }
+
+private def dataState (s : State) : State :=
+  { s with seenSync := false, marker := 0, history := s.history.map dataSnapshot }
+
+private theorem data_addresses (c : Resolved) (t : Nat) (x : Input) (s : State) :
+    addressesAt c t { x with sync := false } (dataState s) = addressesAt c t x s := by
+  simp only [addressesAt, generalSelected, forwardedMapValue, currentMapRead, mapWriteAt,
+    coreAddress, orderTwoWord, counterMsb, bankPhase, lowAddress, lag, dataState,
+    List.getElem?_map, Option.map_map, Function.comp_def, dataSnapshot]
+  rfl
+
+private theorem data_sample (c : Resolved) (fill : LaneData) (t : Nat) (x : Input) (s : State)
+    (clear : addressSync c x s = false) :
+    dataSnapshot (sampleAt c fill t { x with sync := false } (dataState s)) =
+      dataSnapshot (sampleAt c fill t x s) := by
+  have quiet : addressSync c { x with sync := false } (dataState s) = false := rfl
+  simp only [sampleAt, data_addresses, clear, quiet]
+  simp only [physicalRequest, requestAt,
+    requestedWriteAddress, requestedReadAddress, mapWriteAt, dataState, lag,
+    List.getElem?_map, Option.map_map, Function.comp_def, dataSnapshot] <;> rfl
+
+private theorem data_tick (c : Resolved) (fill : LaneData) (t : Nat) (x : Input) (s : State)
+    (clear : addressSync c x s = false) :
+    dataState (tick c fill t x s) =
+      dataState (tick c fill t { x with sync := false } (dataState s)) := by
+  have sample := data_sample c fill t x s clear
+  have quiet : addressSync c { x with sync := false } (dataState s) = false := rfl
+  have sel : nextMapSrc c { x with sync := false } (dataState s) = nextMapSrc c x s := by
+    simp only [nextMapSrc, quiet, clear]
+    simp only [counterMsb, lowAddress, dataState, lag,
+      List.getElem?_map, Option.map_map, Function.comp_def, dataSnapshot]
+    rfl
+  have count : nextCounter c { x with sync := false } (dataState s) = nextCounter c x s := by
+    simp only [nextCounter, clear, quiet]
+    rfl
+  have hist : (dataState s).history.map dataSnapshot = s.history.map dataSnapshot := by
+    simp only [dataState, List.map_map]
+    rfl
+  unfold tick
+  rw [sel, count]
+  simp only [dataState, List.map_cons, List.map_map, Function.comp_def] at hist ⊢
+  simp only [dataState] at sample
+  rw [hist, sample]
+  have req := congrArg Snapshot.request sample
+  have addr := congrArg Snapshot.addresses sample
+  have mw := congrArg Snapshot.mapWrite sample
+  have dw := congrArg Snapshot.dataWrite sample
+  simp only [dataSnapshot] at req addr mw dw
+  simp only [nextIdentityCounter, req, addr, mw, dw]
+
+/-- For every nonidentity drawing, map, latency and clock, repeated frame
+syncs preserve the exact output permutation of a single initial sync.
+This compares original sample IDs as well as lane contents, including startup. -/
+theorem per_frame_preserves_permutation (c : Resolved) (payload initial : Nat → LaneData)
+    (active : c.mode ≠ .identity) (pos : 0 < frameLength c) (t : Nat) :
+    let a := circuitAt c (perFrameTrace c payload) initial t
+    let b := circuitAt c (singleSyncTrace payload) initial t
+    a.origin = b.origin ∧ a.data = b.data ∧ a.valid = b.valid := by
+  let a := perFrameTrace c payload
+  let b := singleSyncTrace payload
+  let fill := zeroData c (a 0)
+  have eq (k : Nat) :
+      dataState (stateAt c a initial k) = dataState (stateAt c b initial k) := by
+    induction k with
+    | zero => rfl
+    | succ k ih =>
+      cases k with
+      | zero => rfl
+      | succ k =>
+        rw [stateAt_succ c a, stateAt_succ c b, data_tick _ _ _ _ _ (per_frame_counter c payload initial active pos k).2,
+          data_tick c _ _ (b (k + 1)) _ (by simp [addressSync, b, singleSyncTrace]), ih]
+        rfl
+  have next := eq (t + 1)
+  have hist : dataSnapshot (actualSample c a initial t) = dataSnapshot (actualSample c b initial t) :=
+    List.cons.inj (congrArg State.history next) |>.1
+  have raw : (actualSample c a initial t).rawData = (actualSample c b initial t).rawData :=
+    by simpa only [dataSnapshot] using congrArg Snapshot.rawData hist
+  have past := congrArg State.history (eq t)
+  have delayed {α : Type} (f : α) (d : Nat) (v : α) (get : Snapshot → α)
+      (stable : ∀ x, get (dataSnapshot x) = get x) :
+      lag f d v (stateAt c a initial t).history get =
+      lag f d v (stateAt c b initial t).history get := by
+    have h := congrArg (fun xs => lag f d v xs get) past
+    simpa only [dataState, lag, List.getElem?_map, Option.map_map, Function.comp_def, stable] using h
+  have cell : outputCell c fill (stateAt c a initial t) (actualSample c a initial t) =
+      outputCell c fill (stateAt c b initial t) (actualSample c b initial t) := by
+    unfold outputCell
+    rw [raw]
+    exact delayed _ _ _ _ (fun _ => rfl)
+  exact ⟨congrArg Cell.origin cell, congrArg (fun z : Cell LaneData => (List.range c.lanes).map z.value) cell,
+    delayed false (outputDelay c) true (fun z => z.input.en) (fun _ => rfl)⟩
 
 end Casper.ReorderFamily

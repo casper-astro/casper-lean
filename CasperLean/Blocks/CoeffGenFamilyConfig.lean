@@ -48,7 +48,7 @@ def initializerDefaults : Parameters := {}
 /-- The saved SID 2 mask is empty with FFTSize=0; the fallback is FFTSize=6. -/
 def libraryDefaults : Parameters := { fftSize := 0 }
 
-def drawingVersion : Nat := 7
+def drawingVersion : Nat := 8
 def initVersion : Nat := 4
 def vmcParameterVersion : Nat := 3
 

@@ -1,4 +1,5 @@
 import CasperLean.Blocks.ButterflyDirectFamilyPipeline
+import CasperLean.Fixed.SyncDelayEn.Saved
 
 /-!
 Clocked storage primitives for the represented fft_stage_n circuit. The queue
@@ -145,17 +146,19 @@ theorem counter_reset_priority (modulus : Nat) (reset enable : Nat → Bool)
     (t : Nat) (h : reset t = true) :
     counterState modulus reset enable (t + 1) = 0 := by simp [counterState, h]
 
-/-- No input event precedes the first sync load. Subsequent admitted timestamps
-are logged until the next sync, which starts a new epoch only if accepted. -/
+/-- Saved `.slx` SID 238 `sync_delay_en`: `sync` drives `Counter.load` directly
+and `OR(In, AND(OR(In, count != 0), en))` drives `Counter.en`, so `sync = true`
+loads `depth` immediately even when `enable = false`. Subsequent enabled cycles
+decrement until the next `sync` load. -/
 def syncEvents (sync enable : Nat → Bool) : Nat → Option (List Nat)
   | 0 => none
-  | t + 1 => if sync t && enable t then some [] else if enable t then
+  | t + 1 => if sync t then some [] else if enable t then
       (syncEvents sync enable t).map (fun events => t :: events)
       else syncEvents sync enable t
 
 def syncCounter (depth : Nat) (sync enable : Nat → Bool) : Nat → Nat
   | 0 => 0
-  | t + 1 => if sync t && enable t then depth else if enable t then
+  | t + 1 => if sync t then depth else if enable t then
       syncCounter depth sync enable t - 1 else syncCounter depth sync enable t
 
 def syncCounterSpecification (depth : Nat) (sync enable : Nat → Bool) (t : Nat) : Nat :=
@@ -169,7 +172,7 @@ theorem sync_history_contract (depth : Nat) (sync enable : Nat → Bool) (t : Na
   | zero => rfl
   | succ t ih =>
       cases hs : sync t <;> cases he : enable t <;>
-        simp only [syncCounter, syncCounterSpecification, syncEvents, hs, he, Bool.and_false, Bool.true_and,
+        simp only [syncCounter, syncCounterSpecification, syncEvents, hs, he,
           Bool.false_eq_true, ite_false, ite_true, List.length_nil,
           Nat.sub_zero, ih]
       cases ht : syncEvents sync enable t <;>
@@ -180,44 +183,63 @@ theorem sync_function_contract (depth : Nat) (sync enable : Nat → Bool) :
   funext t
   exact sync_history_contract depth sync enable t
 
+/-- `sync_delay_en` (SID 238) loads `depth` on `sync = true` regardless of `enable`
+(including `enable t = false`). -/
 theorem sync_load_priority (depth : Nat) (sync enable : Nat → Bool)
-    (t : Nat) (h : sync t = true) (he : enable t = true) :
-    syncCounter depth sync enable (t + 1) = depth := by simp [syncCounter, h, he]
+    (t : Nat) (h : sync t = true) :
+    syncCounter depth sync enable (t + 1) = depth := by simp [syncCounter, h]
 
 theorem disabled_sync_holds (depth : Nat) (sync enable : Nat → Bool)
-    (t : Nat) (h : enable t = false) :
+    (t : Nat) (hs : sync t = false) (h : enable t = false) :
     syncCounter depth sync enable (t + 1) = syncCounter depth sync enable t := by
-  simp [syncCounter, h]
+  simp [syncCounter, hs, h]
 
-/-- Positive-depth enabled sync_delay registers the actual counter enable.
-The comparison cannot fire twice just because the count stalls at one. -/
-def advanced (count : Nat → Nat) (sync enable : Nat → Bool) : Nat → Bool
-  | 0 => false
-  | t + 1 => enable t && ((sync t && enable t) || decide (count t ≠ 0))
+/-- Real `.slx` SID 238 `sync_delay_en` output for positive depth (`1 == Counter`):
+combinational level output held high across `enable = false` stalls and gated
+externally by `logical0 = AND(sync_delay_en/1, mux_en)` in `fft_stage_n_init.m`. -/
+def asyncDue (count : Nat → Nat) (_sync _enable : Nat → Bool) (t : Nat) : Bool :=
+  decide (count t = 1)
 
-def asyncDue (count : Nat → Nat) (sync enable : Nat → Bool) (t : Nat) : Bool :=
-  decide (count t = 1) && advanced count sync enable t
-
-def asyncDueSpec (depth : Nat) (sync enable : Nat → Bool) : Nat → Bool
-  | 0 => false
-  | t + 1 => enable t && decide (syncCounterSpecification depth sync enable (t+1) = 1)
+def asyncDueSpec (depth : Nat) (sync enable : Nat → Bool) (t : Nat) : Bool :=
+  decide (syncCounterSpecification depth sync enable t = 1)
 
 theorem async_due_history (depth : Nat) (sync enable : Nat → Bool) :
     asyncDue (syncCounter depth sync enable) sync enable = asyncDueSpec depth sync enable := by
   funext t
-  cases t with
-  | zero => simp [asyncDue, advanced, asyncDueSpec]
-  | succ t =>
-    rw [asyncDue, asyncDueSpec, ← sync_history_contract, advanced]
-    cases hs : sync t <;> cases he : enable t <;>
-      simp [syncCounter, hs, he]
-    intro h
-    omega
+  simp [asyncDue, asyncDueSpec, sync_history_contract]
 
-theorem stalled_due_does_not_repeat (depth : Nat) (sync enable : Nat → Bool)
+theorem stalled_due_holds (depth : Nat) (sync enable : Nat → Bool)
+    (t : Nat) (hs : sync t = false) (he : enable t = false) :
+    asyncDue (syncCounter depth sync enable) sync enable (t + 1) =
+      asyncDue (syncCounter depth sync enable) sync enable t := by
+  simp [asyncDue, syncCounter, hs, he]
+
+theorem stalled_external_gate_suppresses (depth : Nat) (sync enable : Nat → Bool)
     (t : Nat) (he : enable t = false) :
-    asyncDue (syncCounter depth sync enable) sync enable (t + 1) = false := by
-  simp [asyncDue, advanced, he]
+    (asyncDue (syncCounter depth sync enable) sync enable t && enable t) = false := by
+  simp [he]
+
+def syncDelayStream (sync enable : Nat → Bool) : Casper.Fixed.SyncDelay.Stream :=
+  fun t => ⟨sync t, enable t, 0⟩
+
+open Casper.Fixed.SyncDelayEn in
+theorem syncCounter_eq_saved_syncDelayEn (depth host : Nat) (sync enable : Nat → Bool)
+    (hfit : depth < 2 ^ savedWidth host) (t : Nat) :
+    savedRun depth host (syncDelayStream sync enable) t = syncCounter depth sync enable t := by
+  induction t with
+  | zero => rfl
+  | succ t ih =>
+    rw [saved_step, ih, syncCounter, residue, Nat.mod_eq_of_lt hfit]
+    cases he : enable t <;> simp [syncDelayStream, he]
+
+/- SID 238 exposes the due level before the stage's external enable gate. -/
+open Casper.Fixed.SyncDelayEn in
+theorem asyncDue_eq_saved_syncDelayEn (depth host : Nat) (sync enable : Nat → Bool)
+    (hd : 0 < depth) (hfit : depth < 2 ^ savedWidth host) (t : Nat) :
+    savedOutput depth host (syncDelayStream sync enable) t =
+      .bit (asyncDue (syncCounter depth sync enable) sync enable t) := by
+  rw [savedOutput, saved_clock_pins, syncCounter_eq_saved_syncDelayEn _ _ _ _ hfit]
+  simp [asyncDue, Nat.ne_of_gt hd, eq_comm]
 
 def memoryState {α : Type} (initial : α) (address : Nat → Nat)
     (writeEnable : Nat → Bool) (input : Nat → α) : Nat → Nat → α

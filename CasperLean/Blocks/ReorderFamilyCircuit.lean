@@ -95,6 +95,7 @@ def emptyRequest (fill : LaneData) : Request :=
 
 structure Snapshot where
   input : Input
+  addressReset : Bool
   encodedData : LaneData
   mapSrc : Bool
   addresses : AddressSignals
@@ -107,6 +108,7 @@ structure Snapshot where
 
 structure State where
   q : Nat
+  seenSync : Bool
   identityCounter : Nat
   mapSrc : Bool
   prevMsb : Bool
@@ -123,11 +125,18 @@ def lag {α : Type} (fill : α) (delay : Nat) (current : α)
 
 def initialState (c : Resolved) (prototype : Input)
     (vendorInitial : Nat → LaneData) : State :=
-  { q := 0, identityCounter := 0, mapSrc := false, prevMsb := false, marker := 0,
+  { q := 0, seenSync := false, identityCounter := 0, mapSrc := false, prevMsb := false, marker := 0,
     currentMap := initialMapMemory c,
     dataMemory := initialDataMemory c prototype vendorInitial, history := [] }
 
 def lowAddress (c : Resolved) (s : State) : Nat := s.q % frameLength c
+
+/-- Only the low address participates in the reset decision. A held boundary
+may span either end of a gap. The output marker still sees the raw sync. -/
+def addressSync (c : Resolved) (input : Input) (s : State) : Bool :=
+  let last := frameLength c - 1
+  let low := lowAddress c s
+  input.sync && (!s.seenSync || (if input.en then low != last else low != 0 && low != last))
 
 def bankPhase (c : Resolved) (s : State) : Bool :=
   (s.q / frameLength c) % 2 == 1
@@ -247,7 +256,7 @@ def sampleAt (c : Resolved) (fill : LaneData) (time : Nat) (input : Input)
   let signals := addressesAt c time input s
   let request := requestAt c fill input s signals
   let physical := physicalRequest c fill s request
-  { input := input, encodedData := encodeLanes c input.data, mapSrc := s.mapSrc,
+  { input := input, addressReset := addressSync c input s, encodedData := encodeLanes c input.data, mapSrc := s.mapSrc,
     addresses := signals, request := request, physical := physical,
     rawData := s.dataMemory (physicalReadAddress c physical),
     mapWrite := mapWriteAt c time input s signals.low signals.coreMapWord,
@@ -258,7 +267,7 @@ def counterModulus (c : Resolved) : Nat :=
 
 def nextCounter (c : Resolved) (input : Input) (s : State) : Nat :=
   if c.mode == .identity then s.q
-  else if input.sync then 0
+  else if addressSync c input s then 0
   else if input.en then (s.q + 1) % counterModulus c
   else s.q
 
@@ -269,7 +278,7 @@ def nextIdentityCounter (c : Resolved) (s : State) (sample : Snapshot) : Nat :=
 
 def nextMapSrc (c : Resolved) (input : Input) (s : State) : Bool :=
   if c.mode == .inplaceGeneral then
-    if lag false 1 input.sync s.history (fun item => item.input.sync) then false
+    if lag false 1 (addressSync c input s) s.history (fun item => item.addressReset) then false
     else if s.prevMsb && !(counterMsb c s) then true
     else s.mapSrc
   else s.mapSrc
@@ -283,7 +292,8 @@ def nextMarker (c : Resolved) (input : Input) (s : State) : Nat :=
 
 def tick (c : Resolved) (fill : LaneData) (time : Nat) (input : Input) (s : State) : State :=
   let sample := sampleAt c fill time input s
-  { q := nextCounter c input s, identityCounter := nextIdentityCounter c s sample,
+  { q := nextCounter c input s, seenSync := s.seenSync || input.sync,
+    identityCounter := nextIdentityCounter c s sample,
     mapSrc := nextMapSrc c input s, prevMsb := sample.addresses.msb,
     marker := nextMarker c input s,
     currentMap := memoryTick s.currentMap sample.mapWrite,

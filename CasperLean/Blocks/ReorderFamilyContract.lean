@@ -149,6 +149,8 @@ theorem currentMap_history_contract (c : Resolved) (trace : Nat → Input)
   split <;> simp [*, writtenCell]
 
 structure WireTrace where
+  seenSync : Nat → Bool
+  addressSync : Nat → Bool
   q : Nat → Nat
   identityCounter : Nat → Nat
   mapSrc : Nat → Bool
@@ -236,10 +238,16 @@ by the backwards latest-write search. A separate refinement theorem discharges
 every field for the executable circuit. -/
 structure TraceContract (c : Resolved) (trace : Nat → Input)
     (vendorInitial : Nat → LaneData) (w : WireTrace) : Prop where
+  seen_zero : w.seenSync 0 = false
+  seen_succ : ∀ time, w.seenSync (time + 1) = (w.seenSync time || (trace time).sync)
+  addressSync_eq : ∀ time, w.addressSync time =
+    ((trace time).sync && (!w.seenSync time ||
+      (if (trace time).en then w.low time != frameLength c - 1
+       else w.low time != 0 && w.low time != frameLength c - 1)))
   q_zero : w.q 0 = 0
   q_succ : ∀ time, w.q (time + 1) =
     if c.mode == .identity then w.q time
-    else if (trace time).sync then 0
+    else if w.addressSync time then 0
     else if (trace time).en then
       (w.q time + 1) % (if c.mode == .inplaceGeneral then frameLength c else 2 * frameLength c)
     else w.q time
@@ -250,7 +258,7 @@ structure TraceContract (c : Resolved) (trace : Nat → Input)
   mapSrc_zero : w.mapSrc 0 = false
   mapSrc_succ : ∀ time, w.mapSrc (time + 1) =
     if c.mode == .inplaceGeneral then
-      if clockDelay false 1 (fun k => (trace k).sync) time then false
+      if clockDelay false 1 w.addressSync time then false
       else if w.prevMsb time && !(w.msb time) then true else w.mapSrc time
     else w.mapSrc time
   prevMsb_zero : w.prevMsb 0 = false
@@ -313,7 +321,9 @@ structure TraceContract (c : Resolved) (trace : Nat → Input)
 /-- This is the implementation witness supplied to the independent contract. -/
 def executionWires (c : Resolved) (trace : Nat → Input)
     (vendorInitial : Nat → LaneData) : WireTrace :=
-  { q := fun time => (stateAt c trace vendorInitial time).q,
+  { seenSync := fun time => (stateAt c trace vendorInitial time).seenSync,
+    addressSync := fun time => (actualSample c trace vendorInitial time).addressReset,
+    q := fun time => (stateAt c trace vendorInitial time).q,
     identityCounter := fun time => (stateAt c trace vendorInitial time).identityCounter,
     mapSrc := fun time => (stateAt c trace vendorInitial time).mapSrc,
     prevMsb := fun time => (stateAt c trace vendorInitial time).prevMsb,
@@ -343,6 +353,9 @@ theorem circuit_refines_source (c : Resolved) (trace : Nat → Input)
     (vendorInitial : Nat → LaneData) :
     TraceContract c trace vendorInitial (executionWires c trace vendorInitial) := by
   refine {
+    seen_zero := rfl
+    seen_succ := fun _ => rfl
+    addressSync_eq := fun _ => rfl
     q_zero := rfl
     q_succ := ?_
     identity_zero := rfl
@@ -386,8 +399,8 @@ theorem circuit_refines_source (c : Resolved) (trace : Nat → Input)
   · intro time
     change nextMapSrc c (trace time) (stateAt c trace vendorInitial time) = _
     unfold nextMapSrc
-    rw [lag_actual_current c trace vendorInitial false 1 (trace time).sync
-      (fun item => item.input.sync) time rfl]
+    rw [lag_actual_current c trace vendorInitial false 1 (addressSync c (trace time) (stateAt c trace vendorInitial time))
+      (fun item => item.addressReset) time rfl]
     rfl
   · intro time
     rfl

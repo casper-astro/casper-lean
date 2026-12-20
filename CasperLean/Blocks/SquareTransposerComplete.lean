@@ -178,8 +178,8 @@ theorem sync : SyncContract (block n false ty) (n + (laneCount n - 1)) := by
       congr 1
       omega
     · exact List.getElem?_eq_none (by simp; omega)
-  rw [show backService n false _ = fun _ => true from rfl, prev]
-  rw [← shift_add]
+  simp only [backService, inputService, Bool.false_eq_true, ↓reduceIte, Bool.true_and, Bool.and_true]
+  rw [show backService n false _ = fun _ => true from rfl, prev, ← shift_add]
   split
   · rename_i h
     simp only [Option.map_some, Option.getD_some, shift, h, ↓reduceIte, encode]

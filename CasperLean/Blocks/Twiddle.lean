@@ -145,10 +145,9 @@ def twBusCreate2 : Prim :=
 
 /-! ### `twiddle_coeff_1` -/
 
-/-- `w = -j`: `bw = (im, -re)` (saturating negate), `a` and sync delayed by `latency_s`.
-The script passes `'latency'` to `bus_negate`, whose mask parameter is `csp_latency`; Simulink
-takes `Latency` for a built-in property of the linked block and refuses: with `n_inputs ≥ 1` the
-drawing fails at `negate_real` (candidate finding, FINDINGS.md). The intended drawing follows. -/
+/-- `w = -j`: `bw = (im, -re)` (saturating negate via `csp_latency` and `floating_point = 'off'`),
+`a`, `sync`, and optional `en` delayed by `latency_s = 1 + mult + add + conv` (`m2025a-lean`
+`twiddle_coeff_1_init.m`). -/
 def twiddleCoeff1 (p : TwiddleP) : Except String (Netlist TW) := do
   if p.nInputs = 0 then return Netlist.mk [] [] twName
   let L := p.latencyS
@@ -156,9 +155,9 @@ def twiddleCoeff1 (p : TwiddleP) : Except String (Netlist TW) := do
   let iw : ℤ := p.inputBitWidth
   let negP : Prim := .lib "casper_library_bus/bus_negate"
     [("n_bits_in", "repmat(input_bit_width, 1, n_inputs)"), ("bin_pt_in", toString p.binPtIn),
-     ("cmplx", "off"), ("misc", "off"), ("overflow", "1"), ("latency", toString L)] 1 1
+     ("cmplx", "off"), ("misc", "off"), ("overflow", "1"), ("floating_point", "off"),
+     ("csp_latency", toString L)] 1 1
     (Netlist.sem 64 (busNegate ⟨List.replicate n iw, [p.binPtIn], false, [1], false, L, false⟩))
-  throw "Unable to change parameter 'Latency' of block 'negate_real' because it is a linked block."
   let blocks : List (TW × Prim) := [(.ai, .inport 1), (.bi, .inport 2), (.syncIn, .inport 3),
     (.ao, .outport 1), (.bwo, .outport 2), (.syncOut, .outport 3),
     (.dsync, .delay L true), (.da, .delay L true), (.mungeIn, twMungeIn p),

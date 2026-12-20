@@ -1,4 +1,4 @@
-import CasperLean.Blocks.ReorderFamilyContract
+import CasperLean.Blocks.ReorderFamilyDoubleService
 
 /-!
 Word interpretation, useful operation, and positive source witnesses at 6989d899e.
@@ -122,6 +122,23 @@ theorem higher_order_forwarded_frame_produces :
       (circuitAt generalConfig taggedTrace zeroVendor (12 + slot)).origin) =
         [some 5, some 6, some 4, some 7] := by decide
 
+/-- End-to-end reads across phase changes, including a full three-frame map
+orbit. Origins distinguish samples even if the stored payloads are equal. -/
+def repeatedOrigins (c : Resolved) (count : Nat) : List (Option Nat) :=
+  (List.range count).map fun i =>
+    (circuitAt c (perFrameTrace c taggedWord) zeroVendor
+      (1 + frameLength c + outputDelay c + i)).origin
+
+set_option maxHeartbeats 1000000 in
+theorem per_frame_permutations :
+    repeatedOrigins involutionConfig 6 = [some 2, some 1, some 4, some 3, some 6, some 5] ∧
+    repeatedOrigins generalConfig 12 =
+      [some 2, some 3, some 1, some 4, some 6, some 7, some 5, some 8,
+       some 10, some 11, some 9, some 12] ∧
+    repeatedOrigins doubleConfig 8 =
+      [some 2, some 3, some 1, some 4, some 6, some 7, some 5, some 8] := by
+  decide
+
 def fallbackConfig : Resolved := resolveEmission (makeRawPlan initializerDefaults 4)
 
 theorem higher_order_fallback_frame_produces :
@@ -155,13 +172,13 @@ theorem sync_stretches_during_stall :
     (circuitAt identityConfig stoppedSyncTrace zeroVendor 4).valid = false := by decide
 
 theorem reset_beats_simultaneous_enable (c : Resolved) (s : State)
-    (hmode : c.mode ≠ .identity) (data : LaneData) :
+    (hmode : c.mode ≠ .identity) (first : s.seenSync = false) (data : LaneData) :
     nextCounter c ⟨true, true, data⟩ s = 0 := by
   cases mode : c.mode with
   | identity => exact False.elim (hmode mode)
-  | inplaceTwo => simp only [nextCounter, mode]; rfl
-  | inplaceGeneral => simp only [nextCounter, mode]; rfl
-  | doubleBuffer => simp only [nextCounter, mode]; rfl
+  | inplaceTwo => simp [nextCounter, mode, addressSync, first, mode_beq_eq_decide]
+  | inplaceGeneral => simp [nextCounter, mode, addressSync, first, mode_beq_eq_decide]
+  | doubleBuffer => simp [nextCounter, mode, addressSync, first, mode_beq_eq_decide]
 
 theorem tagged_input_words_legal (c : Resolved) (hwide : isWide c = false) :
     LegalInputWords c taggedTrace := by

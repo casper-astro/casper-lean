@@ -79,7 +79,7 @@ theorem constant_service_sync (c : CircuitConfig) (data : Nat → Nat → Nat �
 
 theorem reorder_q_settles (r : ReorderFamily.Resolved) (trace : Nat → ReorderFamily.Input)
     (initial : Nat → ReorderFamily.LaneData) (nonidentity : r.mode ≠ .identity)
-    (reset : Eventually (fun time => (trace time).sync = true)) :
+    (reset : Eventually (fun time => (ReorderFamily.executionWires r trace initial).addressSync time = true)) :
     Eventually (fun time => (ReorderFamily.executionWires r trace initial).q time = 0) := by
   obtain ⟨cutoff, after⟩ := reset
   have contract := ReorderFamily.circuit_refines_source r trace initial
@@ -93,7 +93,7 @@ theorem reorder_q_settles (r : ReorderFamily.Resolved) (trace : Nat → ReorderF
 
 theorem reorder_low_settles (r : ReorderFamily.Resolved) (trace : Nat → ReorderFamily.Input)
     (initial : Nat → ReorderFamily.LaneData) (nonidentity : r.mode ≠ .identity)
-    (reset : Eventually (fun time => (trace time).sync = true)) :
+    (reset : Eventually (fun time => (ReorderFamily.executionWires r trace initial).addressSync time = true)) :
     Eventually (fun time => (ReorderFamily.executionWires r trace initial).low time = 0) := by
   obtain ⟨cutoff, after⟩ := reorder_q_settles r trace initial nonidentity reset
   have contract := ReorderFamily.circuit_refines_source r trace initial
@@ -104,7 +104,7 @@ theorem reorder_low_settles (r : ReorderFamily.Resolved) (trace : Nat → Reorde
 
 theorem reorder_phase_settles (r : ReorderFamily.Resolved) (trace : Nat → ReorderFamily.Input)
     (initial : Nat → ReorderFamily.LaneData) (nonidentity : r.mode ≠ .identity)
-    (reset : Eventually (fun time => (trace time).sync = true)) :
+    (reset : Eventually (fun time => (ReorderFamily.executionWires r trace initial).addressSync time = true)) :
     Eventually (fun time => (ReorderFamily.executionWires r trace initial).phase time = false) := by
   obtain ⟨cutoff, after⟩ := reorder_q_settles r trace initial nonidentity reset
   have contract := ReorderFamily.circuit_refines_source r trace initial
@@ -115,7 +115,7 @@ theorem reorder_phase_settles (r : ReorderFamily.Resolved) (trace : Nat → Reor
 
 theorem reorder_orderTwoWord_settles (r : ReorderFamily.Resolved) (trace : Nat → ReorderFamily.Input)
     (initial : Nat → ReorderFamily.LaneData) (nonidentity : r.mode ≠ .identity)
-    (reset : Eventually (fun time => (trace time).sync = true)) :
+    (reset : Eventually (fun time => (ReorderFamily.executionWires r trace initial).addressSync time = true)) :
     Eventually (fun time => (ReorderFamily.executionWires r trace initial).orderTwoWord time = 0) := by
   obtain ⟨cutoff, after⟩ := eventually_and
     (reorder_low_settles r trace initial nonidentity reset)
@@ -128,9 +128,9 @@ theorem reorder_orderTwoWord_settles (r : ReorderFamily.Resolved) (trace : Nat �
 
 theorem reorder_mapSrc_settles (r : ReorderFamily.Resolved) (trace : Nat → ReorderFamily.Input)
     (initial : Nat → ReorderFamily.LaneData) (general : r.mode = .inplaceGeneral)
-    (reset : Eventually (fun time => (trace time).sync = true)) :
+    (reset : Eventually (fun time => (ReorderFamily.executionWires r trace initial).addressSync time = true)) :
     Eventually (fun time => (ReorderFamily.executionWires r trace initial).mapSrc time = false) := by
-  obtain ⟨cutoff, after⟩ := eventually_clockDelay false true 1 (fun time => (trace time).sync) reset
+  obtain ⟨cutoff, after⟩ := eventually_clockDelay false true 1 (ReorderFamily.executionWires r trace initial).addressSync reset
   have contract := ReorderFamily.circuit_refines_source r trace initial
   refine ⟨cutoff + 1, ?_⟩
   intro time bound
@@ -142,7 +142,7 @@ theorem reorder_mapSrc_settles (r : ReorderFamily.Resolved) (trace : Nat → Reo
 
 theorem reorder_generalSelected_settles (r : ReorderFamily.Resolved) (trace : Nat → ReorderFamily.Input)
     (initial : Nat → ReorderFamily.LaneData) (general : r.mode = .inplaceGeneral)
-    (reset : Eventually (fun time => (trace time).sync = true)) :
+    (reset : Eventually (fun time => (ReorderFamily.executionWires r trace initial).addressSync time = true)) :
     Eventually (fun time => (ReorderFamily.executionWires r trace initial).generalSelected time = 0) := by
   have nonidentity : r.mode ≠ .identity := by simp [general]
   have delayedSelect := eventually_clockDelay false false r.mapLatency
@@ -161,7 +161,7 @@ theorem reorder_generalSelected_settles (r : ReorderFamily.Resolved) (trace : Na
 theorem reorder_core_settles (r : ReorderFamily.Resolved) (trace : Nat → ReorderFamily.Input)
     (initial : Nat → ReorderFamily.LaneData) (nonidentity : r.mode ≠ .identity)
     (singleBuffer : r.mode ≠ .doubleBuffer)
-    (reset : Eventually (fun time => (trace time).sync = true)) :
+    (reset : Eventually (fun time => (ReorderFamily.executionWires r trace initial).addressSync time = true)) :
     Eventually (fun time => (ReorderFamily.executionWires r trace initial).coreAddress time = 0) := by
   have contract := ReorderFamily.circuit_refines_source r trace initial
   cases mode : r.mode with
@@ -187,7 +187,7 @@ theorem reorder_core_settles (r : ReorderFamily.Resolved) (trace : Nat → Reord
 theorem reorder_request_read_settles (r : ReorderFamily.Resolved) (trace : Nat → ReorderFamily.Input)
     (initial : Nat → ReorderFamily.LaneData) (nonidentity : r.mode ≠ .identity)
     (singleBuffer : r.mode ≠ .doubleBuffer)
-    (reset : Eventually (fun time => (trace time).sync = true)) :
+    (reset : Eventually (fun time => (ReorderFamily.executionWires r trace initial).addressSync time = true)) :
     Eventually (fun time => ((ReorderFamily.executionWires r trace initial).request time).readAddress = 0) := by
   obtain ⟨cutoff, after⟩ := eventually_clockDelay 0 0 r.repLatency
     (ReorderFamily.executionWires r trace initial).coreAddress
@@ -205,7 +205,7 @@ theorem reorder_request_read_settles (r : ReorderFamily.Resolved) (trace : Nat �
 theorem reorder_physical_read_write_settle (r : ReorderFamily.Resolved) (trace : Nat → ReorderFamily.Input)
     (initial : Nat → ReorderFamily.LaneData) (nonidentity : r.mode ≠ .identity)
     (singleBuffer : r.mode ≠ .doubleBuffer)
-    (reset : Eventually (fun time => (trace time).sync = true)) :
+    (reset : Eventually (fun time => (ReorderFamily.executionWires r trace initial).addressSync time = true)) :
     Eventually (fun time =>
       ((ReorderFamily.executionWires r trace initial).physical time).readAddress = 0 ∧
       ((ReorderFamily.executionWires r trace initial).physical time).writeAddress = 0) := by
@@ -238,7 +238,7 @@ immediately preceding enabled write, independent of the old memory contents. -/
 theorem reorder_nonidentity_raw_origin (r : ReorderFamily.Resolved) (trace : Nat → ReorderFamily.Input)
     (initial : Nat → ReorderFamily.LaneData) (nonidentity : r.mode ≠ .identity)
     (singleBuffer : r.mode ≠ .doubleBuffer)
-    (reset : Eventually (fun time => (trace time).sync = true))
+    (reset : Eventually (fun time => (ReorderFamily.executionWires r trace initial).addressSync time = true))
     (enabled : Eventually (fun time => (trace time).en = true)) :
     Eventually (fun time => (ReorderFamily.actualSample r trace initial time).rawData.origin =
       some (time - 1 - ReorderFamily.dataWriteDelay r)) := by
@@ -286,7 +286,7 @@ theorem reorder_nonidentity_raw_origin (r : ReorderFamily.Resolved) (trace : Nat
 theorem reorder_nonidentity_eventually_produces (r : ReorderFamily.Resolved)
     (trace : Nat → ReorderFamily.Input) (initial : Nat → ReorderFamily.LaneData)
     (nonidentity : r.mode ≠ .identity) (singleBuffer : r.mode ≠ .doubleBuffer)
-    (reset : Eventually (fun time => (trace time).sync = true))
+    (reset : Eventually (fun time => (ReorderFamily.executionWires r trace initial).addressSync time = true))
     (enabled : Eventually (fun time => (trace time).en = true)) :
     Eventually (fun time =>
       (ReorderFamily.circuitAt r trace initial time).origin =
@@ -361,13 +361,46 @@ theorem resetLaneDelay_bound (c : CircuitConfig) (lane : Fin (laneCount c)) :
   unfold resetLaneDelay
   omega
 
+/-- With both inputs held high, a suppressed last-slot reset advances
+to slot zero. From there every enabled sync moves the boundary. -/
+theorem repeated_reset_settles (r : ReorderFamily.Resolved) (trace : Nat → ReorderFamily.Input)
+    (initial : Nat → ReorderFamily.LaneData) (nonidentity : r.mode ≠ .identity)
+    (size : 2 ≤ ReorderFamily.frameLength r)
+    (reset : Eventually (fun time => (trace time).sync = true))
+    (enabled : Eventually (fun time => (trace time).en = true)) :
+    Eventually (fun time => (ReorderFamily.executionWires r trace initial).addressSync time = true) := by
+  obtain ⟨cut, after⟩ := eventually_and reset enabled
+  have h := ReorderFamily.circuit_refines_source r trace initial
+  let w := ReorderFamily.executionWires r trace initial
+  let N := ReorderFamily.frameLength r
+  refine ⟨cut + 1, ?_⟩
+  rintro (_ | t) ht
+  · omega
+  have prev := after t (by omega)
+  have now := after (t + 1) (by omega)
+  have hlow : w.low (t + 1) = 0 := by
+    rw [h.low_eq, h.q_succ, ite_eq_right (by simp [ReorderFamily.mode_beq_eq_decide, nonidentity])]
+    by_cases hr : w.addressSync t = true
+    · rw [ite_eq_left hr, Nat.zero_mod]
+    have last : w.q t % N = N - 1 := by
+      apply Classical.byContradiction
+      intro ne
+      apply hr
+      rw [h.addressSync_eq, h.low_eq]
+      unfold N w at ne
+      simp [prev.1, prev.2, ne]
+    rw [ite_eq_right hr, ite_eq_left prev.2, Nat.mod_mod_of_dvd _ (by split; exact Nat.dvd_refl _; exact Nat.dvd_mul_left _ _)]
+    rw [← Nat.mod_add_mod, last, Nat.sub_add_cancel (by omega), Nat.mod_self]
+  rw [h.addressSync_eq, hlow]
+  simp [now.1, now.2, show 0 ≠ ReorderFamily.frameLength r - 1 by omega]
+
 /-- Parameterized useful operation in both async and synchronous in-place
 drawings: after finite startup, every physical clock and every public lane has
 an exact original input-event identity and its bit-exact stream payload.
 There is no output-correctness, internal schedule, or memory-contract premise. -/
 theorem nonidentity_constant_service_productive (c : CircuitConfig)
     (data : Nat → Nat → Nat → Nat) (initial : Nat → ReorderFamily.LaneData)
-    (compatible : ConfigCompatible c)
+    (compatible : ConfigCompatible c) (size : 2 ≤ ReorderFamily.frameLength c.reorder)
     (nonidentity : c.reorder.mode ≠ .identity) (singleBuffer : c.reorder.mode ≠ .doubleBuffer)
     (constant : c.async = false → c.synchronousEnable = true) :
     ∃ cutoff, ∀ time, cutoff ≤ time → ∀ stream, stream < c.streams →
@@ -383,7 +416,8 @@ theorem nonidentity_constant_service_productive (c : CircuitConfig)
       (reorderAt c (constantService data) initial time).valid = true := by
   obtain ⟨cutoff, after⟩ := reorder_nonidentity_eventually_produces c.reorder
     (reorderInput c (constantService data)) initial nonidentity singleBuffer
-    (constant_service_sync c data) (constant_service_enable c data constant)
+    (repeated_reset_settles _ _ initial nonidentity size (constant_service_sync c data)
+      (constant_service_enable c data constant)) (constant_service_enable c data constant)
   let warmup := c.logLanes + 2 * (laneCount c - 1)
   refine ⟨cutoff + c.reorder.readLatency + 1 + ReorderFamily.dataWriteDelay c.reorder + warmup, ?_⟩
   intro time bound stream streamBound lane
@@ -767,13 +801,8 @@ theorem quiet_reorder_sync (c : CircuitConfig) (input : Input)
     (reorderInput c input time).sync = false := by
   show (SquareTransposer.runAt c.logLanes c.async 0 (transposerInput c input) time).sync = false
   rw [SquareTransposer.runAt_sync_history]
-  unfold SquareTransposer.contractSync
-  apply option_map_false_getD
-  intro clock
-  show (if clock < c.logLanes then false else input.sync (clock - c.logLanes)) = false
-  split
-  · rfl
-  · exact quiet _
+  simp only [SquareTransposer.contractSync, transposerInput, quiet, Bool.false_and, ite_self,
+    option_map_false_getD _ _ (fun _ => rfl), Bool.and_false]
 
 /-- The synchronous drawing with resolved Constant true enables the reorder at every clock. -/
 theorem synchronous_reorder_enabled (c : CircuitConfig) (input : Input)

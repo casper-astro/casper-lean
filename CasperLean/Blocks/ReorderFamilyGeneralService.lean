@@ -30,7 +30,7 @@ theorem general_service_counter (c : Resolved) (stages : GeneralServiceStages c)
   | zero => simp [stateAt, initialState]
   | succ time ih =>
     change nextCounter c (trace time) (stateAt c trace vendorInitial time) = _
-    simp [nextCounter, counterModulus, mode_beq_eq_decide, stages.mode,
+    simp [nextCounter, addressSync, counterModulus, mode_beq_eq_decide, stages.mode,
       enabled, quiet, ih, Nat.mod_add_mod]
 
 theorem general_first_msb (c : Resolved) (stages : GeneralServiceStages c)
@@ -79,8 +79,8 @@ theorem general_first_map_src (c : Resolved) (stages : GeneralServiceStages c)
     intro bound
     have previous := ih (by omega)
     have noFall := general_first_no_fall c stages trace vendorInitial enabled quiet time (by omega)
-    have syncFalse : clockDelay false 1 (fun k => (trace k).sync) time = false := by
-      by_cases before : time < 1 <;> simp [clockDelay, before, quiet]
+    have syncFalse : clockDelay false 1 (executionWires c trace vendorInitial).addressSync time = false := by
+      by_cases before : time < 1 <;> simp [clockDelay, before, contract.addressSync_eq, quiet]
     rw [contract.mapSrc_succ]
     simp [mode_beq_eq_decide, stages.mode, syncFalse, noFall, previous]
 

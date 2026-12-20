@@ -478,7 +478,12 @@ theorem child_ready_useful_modes (c : CircuitConfig) (raw : Casper.ReorderFamily
       · exact False.elim (single h)
     refine ⟨modes, ?_⟩
     intro data initial constant
-    exact nonidentity_constant_service_productive c data initial compatible identity single constant
+    have wf := (Casper.ReorderFamily.resolve_wellFormed raw c.reorder ready).1
+    rcases wf with ⟨_, hpow, _, _, _, _, _, _, _, _, _, hbits, _⟩
+    have size : 2 ≤ Casper.ReorderFamily.frameLength c.reorder := by
+      rw [← hpow]
+      exact Nat.pow_le_pow_right (by decide : 0 < 2) (show 1 ≤ c.reorder.mapBits from hbits.resolve_left identity)
+    exact nonidentity_constant_service_productive c data initial compatible size identity single constant
 
 /-- Every ready integer instance has an exact source contract and a productive
 service result for its actual mode. All configuration premises are discharged. -/

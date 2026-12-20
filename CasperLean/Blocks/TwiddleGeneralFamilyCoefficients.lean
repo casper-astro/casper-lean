@@ -321,11 +321,10 @@ theorem input_low_field_bound (p : Parameters) (u : Input) :
     (u.ai % 2 ^ p.dataWidth) * 2 ^ (if p.async then 1 else 0) +
         (if p.async then bit u.enable else 0) <
       2 ^ (p.dataWidth + if p.async then 1 else 0) := by
-  have he := input_enable_field_bound p u
   have h := BusMultFamily.packWords_bounded
     [⟨p.dataWidth, u.ai⟩,
       ⟨if p.async then 1 else 0, if p.async then bit u.enable else 0⟩]
-  simpa [BusMultFamily.packWords, Nat.mod_eq_of_lt he] using h
+  cases ha : p.async <;> simpa [BusMultFamily.packWords, ha, input_bit_mod_two] using h
 
 theorem inputTail_bits (p : Parameters) (u : Input) :
     (inputTail p u).bits =

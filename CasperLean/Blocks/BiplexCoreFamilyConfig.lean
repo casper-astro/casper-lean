@@ -42,7 +42,7 @@ structure Parameters where
   bitgrowth : Bool := true
   maxBits : Int := 20
   hardcodeShifts : Bool := false
-  shiftSchedule : List Int := [1, 1]
+  shiftSchedule : List Int := [1, 1, 1]
   dsp48Adders : Bool := false
   deriving DecidableEq
 
@@ -713,7 +713,8 @@ theorem schedule_values_are_exact_one :
     shiftChoice { initializerDefaults with hardcodeShifts := true, shiftSchedule := [-1, 0, 1, 2] } 0 = some false ∧
     shiftChoice { initializerDefaults with hardcodeShifts := true, shiftSchedule := [-1, 0, 1, 2] } 2 = some true ∧
     shiftChoice { initializerDefaults with hardcodeShifts := true, shiftSchedule := [-1, 0, 1, 2] } 3 = some false ∧
-    shiftChoice { initializerDefaults with hardcodeShifts := true } 2 = none := by decide
+    shiftChoice { initializerDefaults with hardcodeShifts := true } 2 = some true ∧
+    shiftChoice { initializerDefaults with hardcodeShifts := true } 3 = none := by decide
 
 theorem numeric_bram_exact (p : Parameters) (index : Nat) :
     delayChoice p index = true ↔

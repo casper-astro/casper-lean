@@ -670,11 +670,11 @@ theorem stalled_enabled_queue_holds_nonzero :
       (fun t => ⟨t + 1, some ⟨t, false⟩⟩)
       (fun t => decide (t = 0)) 4 = ⟨1, some ⟨0, false⟩⟩ := by decide
 
-theorem simultaneous_sync_stall_distinguishes_counters :
+theorem simultaneous_sync_stall_loads_both_counters :
     let sync := fun t : Nat => decide (t = 0 ∨ t = 2)
     let en := fun t : Nat => decide (t < 2)
     syncCounter 8 sync en 2 = 7 ∧ counterState 16 sync en 2 = 1 ∧
-    syncCounter 8 sync en 3 = 7 ∧ counterState 16 sync en 3 = 0 := by decide
+    syncCounter 8 sync en 3 = 8 ∧ counterState 16 sync en 3 = 0 := by decide
 
 
 /-- Resolve the child through the same normalized mask as the delay network.

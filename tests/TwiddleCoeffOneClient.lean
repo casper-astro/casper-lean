@@ -65,8 +65,24 @@ example :
 example (p : Config) (h : p.nInputs < 0) : generate p = .error "negative count" :=
   negative_count_is_not_clipped p h
 
-/-- Regression only for the frozen historical entry point. -/
+/-- Certified behavioral contract for the working `twiddle_coeff_1` circuit. -/
 example (p : TwiddleP) (ins : Streams) (T : Nat) :
-    execute p ins T = contract p.nInputs := complete_contract p ins T
+    execute p ins T = contract p ins T := complete_contract p ins T
+
+example (p : TwiddleP) (ins : Streams) (T : Nat) :
+    OutcomeContract p ins T (execute p ins T) := relational_complete_contract p ins T
+
+example (p : TwiddleP) (hw : 0 < p.inputBitWidth)
+    (b : Nat → Nat) (t q : Nat) (hq : q < p.nInputs) (ht : p.latencyS ≤ t) :
+    let w := p.inputBitWidth
+    let ws := List.replicate (2 * p.nInputs) w
+    Casper.Fixed.ofBits true w (Casper.field ws (bwoData p b t).bits (2 * q)) =
+      Casper.Fixed.ofBits true w (Casper.field ws (b (t - p.latencyS)) (2 * q + 1)) ∧
+    Casper.Fixed.ofBits true w (Casper.field ws (bwoData p b t).bits (2 * q + 1)) =
+      Casper.Fixed.fit .saturate true w
+        (-Casper.Fixed.ofBits true w (Casper.field ws (b (t - p.latencyS)) (2 * q))) :=
+  quarter_turn_lane_decoded p hw b t q hq ht
+
+#print axioms Casper.Blocks.TwiddleCoeffOne.quarter_turn_butterfly_contract
 
 end Casper.Blocks.TwiddleCoeffOne.Client

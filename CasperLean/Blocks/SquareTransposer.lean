@@ -46,7 +46,7 @@ def backService (n : Nat) (async : Bool) (enable : Nat → Bool) (t : Nat) : Boo
 def frontPacket (n : Nat) (async : Bool) (initial : α)
     (input : CircuitInput α) (t : Nat) : BarrelPacket α :=
   { selector := counterRun (laneCount n) (inputService async input) input.sync t
-    sync := input.sync t
+    sync := input.sync t && inputService async input t
     enable := inputService async input t
     data := fun r =>
       let q := negResidue (laneCount n) r
@@ -66,7 +66,7 @@ def runAt (n : Nat) (async : Bool) (initial : α)
   { data := fun o => registerOutput (laneCount n - 1 - o.val) initial
       (backEnable n async initial input)
       (fun s => (barrelTrace n async initial input s).data o.val) t
-    sync := registerOutput (laneCount n - 1) false
+    sync := backEnable n async initial input t && registerOutput (laneCount n - 1) false
       (backEnable n async initial input)
       (fun s => (barrelTrace n async initial input s).sync) t
     valid := if async then some (barrelTrace n async initial input t).enable else none }
@@ -82,8 +82,9 @@ def sourceOrigin (n : Nat) (async : Bool) (enable reset : Nat → Bool) (t o : N
       (previousClock q enable a).map fun s => (s, q)
 
 def contractSync (n : Nat) (async : Bool) (enable reset : Nat → Bool) (t : Nat) : Bool :=
+  backService n async enable t &&
   ((previousClock (laneCount n - 1) (backService n async enable) t).map
-    (fun b => if b < n then false else reset (b - n))).getD false
+    (fun b => if b < n then false else reset (b - n) && enable (b - n))).getD false
 
 def contractAt (n : Nat) (async : Bool) (initial : α)
     (input : CircuitInput α) (t : Nat) : CircuitOutput α n :=
@@ -101,7 +102,7 @@ theorem barrelTrace_enable (n : Nat) (async : Bool) (initial : α)
 theorem barrelTrace_sync (n : Nat) (async : Bool) (initial : α)
     (input : CircuitInput α) (t : Nat) :
     (barrelTrace n async initial input t).sync =
-      if t < n then false else input.sync (t - n) := by
+      if t < n then false else input.sync (t - n) && inputService async input (t - n) := by
   exact barrelPipeline_sync (laneCount n) n initial (frontPacket n async initial input) t
 
 theorem backEnable_history (n : Nat) (async : Bool) (initial : α)
@@ -164,6 +165,18 @@ theorem runAt_sync_history (n : Nat) (async : Bool) (initial : α)
   simp only [runAt, registerOutput_history, contractSync]
   rw [backEnable_function]
   simp only [barrelTrace_sync]
+
+theorem idle_sync_ignored (n : Nat) (initial : α) (input : CircuitInput α)
+    (t : Nat) (idle : input.enable t = false) :
+    (frontPacket n true initial input (t + 1)).selector =
+      (frontPacket n true initial input t).selector ∧
+    (frontPacket n true initial input t).sync = false := by
+  exact ⟨counter_stall _ input.enable input.sync t idle, by simp [frontPacket, inputService, idle]⟩
+
+theorem async_sync_valid (n : Nat) (initial : α) (input : CircuitInput α) (t : Nat)
+    (pulse : (runAt n true initial input t).sync = true) :
+    (runAt n true initial input t).valid = some true := by
+  exact congrArg some (Bool.and_eq_true_iff.mp pulse).1
 
 theorem runAt_valid_history (n : Nat) (async : Bool) (initial : α)
     (input : CircuitInput α) (t : Nat) :

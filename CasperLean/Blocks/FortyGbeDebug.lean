@@ -1,3 +1,4 @@
+import CasperLean.Blocks.FrameLenCheckerValues
 import CasperLean.Blocks.FortyGbeContract
 import CasperLean.Blocks.FortyGbeConfig
 
@@ -86,15 +87,26 @@ def frameCount (n : Nat) (valid eof : Nat → Bool) : Nat → Nat :=
   counterRun (frameWidth n) (fun t => valid t && eof t) valid
 
 def frameError (n : Nat) (valid eof : Nat → Bool) (t : Nat) : Bool :=
-  (valid t && eof t) && (frameCount n valid eof t != n-1)
+  (valid t && eof t) && FrameLenChecker.lengthMismatch (n-1) (frameCount n valid eof)
+    valid (fun j => valid j && eof j) t
 
 def frameErrorSpec (n : Nat) (valid eof : Nat → Bool) (t : Nat) : Bool :=
-  (valid t && eof t) &&
-    ((eventLog (fun k => valid k && eof k) valid t).length % 2^frameWidth n != n-1)
+  (valid t && eof t) && decide ((eventLog (fun k => valid k && eof k) valid t).length ≠ n-1 ∨
+    2^frameWidth n ≤ n-1)
 
 theorem frame_error_contract (n : Nat) (valid eof : Nat → Bool) (t : Nat) :
     frameError n valid eof t = frameErrorSpec n valid eof t := by
-  simp [frameError,frameErrorSpec,frameCount,counter_event_contract]
+  unfold frameError frameErrorSpec
+  congr 1
+  apply FrameLenChecker.lengthMismatch_contract (frameWidth n) _ _
+    (fun j => (eventLog (fun k => valid k && eof k) valid j).length)
+  · rfl
+  · intro j
+    cases h : valid j <;> cases he : eof j <;> simp [eventLog, h, he]
+  · exact counter_event_contract _ _ _
+
+theorem six_word_frame_rejected :
+    frameError 2 (fun _ => true) (fun t => t == 5) 5 = true := by decide
 
 theorem frame_invalid (n : Nat) (valid eof : Nat → Bool) (t : Nat)
     (h : valid t = false) : frameError n valid eof t = false := by

@@ -197,7 +197,7 @@ structure FromLanePlan where
   reinterpretType : Option String
   reinterpretBinPt : Option Int
   simulationInputPort : Option Nat
-  simulationConstant : Option Int
+  simulationInitLowBit : Option Int
   simulationConversionSigned : Bool
   simulationRWVType : String
   simulationRWVMode : String
@@ -221,7 +221,7 @@ def makeFromLane (index : Nat) (sim : Bool) (remaining : Int) (f : SourceField) 
     reinterpretType := if f.kind = .boolean then none else some (kindName f.kind)
     reinterpretBinPt := if f.kind = .boolean then none else some f.binPt
     simulationInputPort := if sim then some index else none
-    simulationConstant := if sim then none else some 0
+    simulationInitLowBit := if sim then none else some (remaining - f.width)
     simulationConversionSigned := decide (f.kind = .signed)
     simulationRWVType := "fixdt('" ++ (if f.kind = .signed then "sfix" else "ufix") ++
       toString f.width ++ "_En" ++ toString f.binPt ++ "')"
@@ -254,7 +254,7 @@ def FromLaneContract (index : Nat) (sim : Bool) (f : SourceField)
   p.reinterpretType = (if f.kind = .boolean then none else some (kindName f.kind)) ∧
   p.reinterpretBinPt = (if f.kind = .boolean then none else some f.binPt) ∧
   p.simulationInputPort = (if sim then some index else none) ∧
-  p.simulationConstant = (if sim then none else some 0) ∧
+  p.simulationInitLowBit = (if sim then none else some (totalWidth suffix)) ∧
   p.simulationConversionSigned = decide (f.kind = .signed) ∧
   p.simulationRWVType = "fixdt('" ++ (if f.kind = .signed then "sfix" else "ufix") ++
       toString f.width ++ "_En" ++ toString f.binPt ++ "')" ∧
@@ -281,8 +281,8 @@ inductive FromStructure (sim : Bool) :
 theorem from_lane_contract (index : Nat) (sim : Bool) (f : SourceField)
     (suffix : List SourceField) :
     FromLaneContract index sim f suffix (makeFromLane index sim (totalWidth (f :: suffix)) f) := by
-  simp [FromLaneContract, makeFromLane, total_width_cons]
-  omega
+  have h : f.width + totalWidth suffix - f.width = totalWidth suffix := by omega
+  simp [FromLaneContract, makeFromLane, total_width_cons, h]
 
 theorem from_structure_contract (index : Nat) (sim : Bool) (fields : List SourceField) :
     FromStructure sim index fields (buildFromLanes sim index (totalWidth fields) fields) := by

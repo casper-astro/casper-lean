@@ -198,12 +198,35 @@ def fromSpecificationAt (c : Config) (input : Signal Bits) (t : Nat) :
 def runFromGatewayAt (c : Config) (input : Nat → Option Bits) (t : Nat) :
     Option (Packet Frame) := runFromSignalAt c (tagInput input) t
 
+/-- Resolved unsigned decimal register value. The stock dec2hex(n) mask
+also resolves to n. Other MATLAB expressions must first be evaluated by
+the host, as in gen_block_file.m. Unresolved values do not fabricate zero. -/
+def resolvedInit (raw : String) : Option Nat :=
+  let s := raw.trimAscii.toString
+  if s.startsWith "dec2hex(" && s.endsWith ")" then
+    ((s.drop 8).dropEnd 1).toString.toNat? else s.toNat?
+
+def initFrame (c : Config) : Option Frame :=
+  (resolvedInit c.initVal).bind fun n =>
+    if n < 2^32 then some (unpack c.fields ((List.range 32).map n.testBit)) else none
+
+theorem initFrame_shaped (c : Config) (f : Frame) (h : initFrame c = some f)
+    (hc : totalWidth c.fields ≤ 32) : Shaped c.fields f := by
+  obtain ⟨n, _, he⟩ := Option.bind_eq_some_iff.mp h
+  split at he
+  · cases he
+    exact unpack_shaped _ _ (by simpa using hc)
+  · contradiction
+
+def initSignal (c : Config) : Option (Packet Bits) :=
+  (initFrame c).bind fun f => initialPacket (encodeWord f)
+
 /-- Simulation inputs are the already resolved outputs of the RWV converters.
 The source's always-unsigned converter selection is recorded in the plan;
 raw floating-point conversion and vendor rounding remain outside this domain. -/
 def fromSimulationSignal (c : Config) (input : Nat → Option Frame) : Signal Bits :=
   fun t => if c.simPort then mapPacket encodeWord (tagInput input t)
-    else initialPacket (zeroBits 32)
+    else initSignal c
 
 def runFromSimulationAt (c : Config) (input : Nat → Option Frame) (t : Nat) :
     Option (Packet Frame) := runFromSignalAt c (fromSimulationSignal c input) t

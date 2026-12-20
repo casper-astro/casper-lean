@@ -416,10 +416,10 @@ def evalStoredSimulationAt (c : Config) (input : Nat → Option Frame) (t : Nat)
     (input t).bind (fun frame => (evalStoredLanes (sourcePlan c).lanes frame).map
       (fun value => ⟨some t, value⟩))
   else
-    (evalStoredLanes (sourcePlan c).lanes (zeroFrame c.fields)).map
-      (fun value => ⟨none, value⟩)
+    (initFrame c).bind fun f =>
+      (evalStoredLanes (sourcePlan c).lanes f).map (fun value => ⟨none, value⟩)
 
-/-- Both enabled stored-bit inputs and disabled zero sources yield exactly the
+/-- Both enabled stored-bit inputs and disabled init fields yield exactly the
 unsigned 32-bit word consumed by the public From runtime. -/
 theorem eval_from_stored_simulation_refines (c : Config) (input : Nat → Option Frame)
     (t : Nat) (hd : c.direction = .fromProcessor)
@@ -429,10 +429,13 @@ theorem eval_from_stored_simulation_refines (c : Config) (input : Nat → Option
   cases hs : c.simPort with
   | false =>
       simp only [evalStoredSimulationAt, fromSimulationSignal, hs, Bool.false_eq_true, ite_false]
-      change (evalStoredLanes ((layoutFrom 0 c.fields).map (lanePlan c)) (zeroFrame c.fields)).map _ = _
-      rw [eval_stored_lanes c 0 c.fields (zeroFrame c.fields) hd (zeroFrame_shaped c.fields),
-        stored_simulation_zero]
-      simp [mapPacket, initialPacket, unsigned_zeroBits]
+      unfold initSignal
+      cases h : initFrame c with
+      | none => rfl
+      | some f =>
+        simp only [Option.bind_some, eval_from_stored_simulation_numeric c f hd
+          (initFrame_shaped c f h hcap) hcap]
+        rfl
   | true =>
       cases hi : input t with
       | none => simp [evalStoredSimulationAt, fromSimulationSignal, hs, hi, tagInput, mapPacket]

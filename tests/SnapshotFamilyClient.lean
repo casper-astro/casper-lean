@@ -21,4 +21,10 @@ example (hi lo : Nat) (hh : hi < 2^64) (hl : lo < 2^64) :
 example (c : CircuitConfig) (u : Nat → Inputs) (t : Nat) (h : isDram c.raw = false) :
     (outputTrace c u (t+(plan c.raw).delayToStorage)).data.origins = [t] :=
   storage_identity c u t h
+example (c : CircuitConfig) (u : Nat → Inputs) (ha : c.raw.extArm = true)
+    (hc : c.raw.extCirc = true) (a : (u 0).arm = true) (b : (u 0).circular = true)
+    (ho : c.raw.offset = true) :
+    truth ((machineRun c u 7).bank .stopMode) = true := by
+  simpa [ho] using simultaneous_ext_arm_circ_latches_circular_mode c u 0 ha hc a b rfl
+
 end Casper.Blocks.SnapshotFamily.Client

@@ -236,7 +236,7 @@ def controlSuffixes (generation : Nat) : List String :=
   ["pl_event", "clear_or"] ++ if generation > 1 then ["clear_ov"] else []
 
 def mtsSuffixEnabled (p : Platform) (c : Config) : Bool :=
-  decide (p.generation > 1) && c.adcMts
+  decide (p.generation > 1) && c.adcMts 0
 
 structure RtsBundle where
   tile : Nat
@@ -262,11 +262,11 @@ def rtsBundles (p : Platform) (c : Config) (start : Nat) : List RtsBundle :=
 theorem rts_shape_contract (p : Platform) (c : Config) (n t : Nat) :
     (rtsBundle p c n t).statusWidth =
       (if p.generation > 1 then 6 else 4) * (enabledAdcSlices p c t).length +
-        (if p.generation > 1 ∧ c.adcMts = true then 1 else 0) ∧
+        (if p.generation > 1 ∧ c.adcMts 0 = true then 1 else 0) ∧
     (rtsBundle p c n t).controlWidth =
       (if p.generation > 1 then 3 else 2) * (enabledAdcSlices p c t).length +
-        (if p.generation > 1 ∧ c.adcMts = true then 1 else 0) := by
-  by_cases h : p.generation > 1 <;> cases hm : c.adcMts <;>
+        (if p.generation > 1 ∧ c.adcMts 0 = true then 1 else 0) := by
+  by_cases h : p.generation > 1 <;> cases hm : c.adcMts 0 <;>
     simp [rtsBundle, statusSuffixes, controlSuffixes, mtsSuffixEnabled, h, hm]
 
 structure Plan where
@@ -343,7 +343,7 @@ inductive Outcome where
   deriving DecidableEq
 
 def generateFresh (p : Platform) (c : Config) : Outcome :=
-  match validateMts c with
+  match validateMts p c with
   | some e => .failed e
   | none =>
     match adcStreams p c with
@@ -354,7 +354,7 @@ def runResolved (p : Platform) (c : Config) : Outcome :=
   match validateTiles p c with
   | some e => .failed e
   | none =>
-    match validateMts c with
+    match validateMts p c with
     | some e => .failed e
     | none => if shouldRebuild c then generateFresh p c else .skippedUnchanged
 
@@ -383,18 +383,18 @@ theorem precheck_before_cache (p : Platform) (c : Config) (e : Fault)
   simp [runResolved, h]
 
 theorem unchanged_requires_valid_mts (p : Platform) (c : Config)
-    (h : validateTiles p c = none) (hm : validateMts c = none)
+    (h : validateTiles p c = none) (hm : validateMts p c = none)
     (hs : c.sameState = true) (hf : c.force = false) :
     runResolved p c = .skippedUnchanged := by
   simp [runResolved, h, hm, shouldRebuild, hs, hf]
 
 theorem mts_checked_before_cache (p : Platform) (c : Config) (e : Fault)
-    (h : validateTiles p c = none) (hm : validateMts c = some e) :
+    (h : validateTiles p c = none) (hm : validateMts p c = some e) :
     runResolved p c = .failed e := by simp [runResolved, h, hm]
 
 theorem fresh_generation_contract (p : Platform) (c : Config) (adcs : List Stream)
     (hv : validateTiles p c = none) (hr : shouldRebuild c = true)
-    (hm : validateMts c = none) (ha : adcStreams p c = .ok adcs) :
+    (hm : validateMts p c = none) (ha : adcStreams p c = .ok adcs) :
     runResolved p c = .generated (connectPlan p c adcs) ∧
     Assembly (AdcJobContract p c) (adcJobs p) (.ok adcs) ∧
     (connectPlan p c adcs).adc.map NumberedPort.stream = adcs ∧
@@ -447,10 +447,10 @@ def RtsRecordContract (p : Platform) (c : Config) (number tile : Nat) (r : RtsBu
   r.tile = tile ∧ r.port = number ∧
   r.statusWidth = (if p.generation > 1 then 6 else 4) *
     (enabledAdcSlices p c tile).length +
-    (if p.generation > 1 ∧ c.adcMts = true then 1 else 0) ∧
+    (if p.generation > 1 ∧ c.adcMts 0 = true then 1 else 0) ∧
   r.controlWidth = (if p.generation > 1 then 3 else 2) *
     (enabledAdcSlices p c tile).length +
-    (if p.generation > 1 ∧ c.adcMts = true then 1 else 0)
+    (if p.generation > 1 ∧ c.adcMts 0 = true then 1 else 0)
 
 inductive RtsLayout (p : Platform) (c : Config) : Nat → List Nat → List RtsBundle → Prop where
   | empty (n) : RtsLayout p c n [] []
@@ -489,16 +489,16 @@ theorem plan_contract (p : Platform) (c : Config) (adcs : List Stream)
       rts_layout_contract p c (1 + adcs.length + (dacStreams p c).length) (enabledAdcTiles c)
 
 def FreshContract (p : Platform) (c : Config) (out : Outcome) : Prop :=
-  (∃ e, MtsContract c (some e) ∧ out = .failed e) ∨
-  (MtsContract c none ∧
+  (∃ e, MtsContract p c (some e) ∧ out = .failed e) ∨
+  (MtsContract p c none ∧
     ((∃ e, Assembly (AdcJobContract p c) (adcJobs p) (.error e) ∧ out = .failed e) ∨
      (∃ plan, PlanContract p c plan ∧ out = .generated plan)))
 
 def ResolvedContract (p : Platform) (c : Config) (out : Outcome) : Prop :=
   (∃ e, TileValidationContract p c (some e) ∧ out = .failed e) ∨
   (TileValidationContract p c none ∧
-    ((∃ e, MtsContract c (some e) ∧ out = .failed e) ∨
-     (MtsContract c none ∧
+    ((∃ e, MtsContract p c (some e) ∧ out = .failed e) ∨
+     (MtsContract p c none ∧
        ((c.sameState = true ∧ c.force = false ∧ out = .skippedUnchanged) ∨
         ((c.sameState = false ∨ c.force = true) ∧ FreshContract p c out)))))
 
@@ -511,12 +511,12 @@ def MaskContract (request : Request) (out : Outcome) : Prop :=
         ResolvedContract p request.config out)))
 
 theorem fresh_contract (p : Platform) (c : Config) : FreshContract p c (generateFresh p c) := by
-  cases hm : validateMts c with
+  cases hm : validateMts p c with
   | some e =>
-    exact Or.inl ⟨e, (mts_validation_contract c _).mp hm, by simp [generateFresh, hm]⟩
+    exact Or.inl ⟨e, (mts_validation_contract p c _).mp hm, by simp [generateFresh, hm]⟩
   | none =>
     apply Or.inr
-    refine ⟨(mts_validation_contract c _).mp hm, ?_⟩
+    refine ⟨(mts_validation_contract p c _).mp hm, ?_⟩
     cases ha : adcStreams p c with
     | error e =>
       exact Or.inl ⟨e, ha ▸ adc_planner_contract p c, by simp [generateFresh, hm, ha]⟩
@@ -531,12 +531,12 @@ theorem resolved_contract (p : Platform) (c : Config) : ResolvedContract p c (ru
   | none =>
     apply Or.inr
     refine ⟨hv ▸ tile_validation_contract p c, ?_⟩
-    cases hm : validateMts c with
+    cases hm : validateMts p c with
     | some e =>
-      exact Or.inl ⟨e, (mts_validation_contract c _).mp hm, by simp [runResolved, hv, hm]⟩
+      exact Or.inl ⟨e, (mts_validation_contract p c _).mp hm, by simp [runResolved, hv, hm]⟩
     | none =>
       apply Or.inr
-      refine ⟨(mts_validation_contract c _).mp hm, ?_⟩
+      refine ⟨(mts_validation_contract p c _).mp hm, ?_⟩
       cases hr : shouldRebuild c with
       | true =>
         exact Or.inr ⟨(rebuild_contract c).mp hr,
@@ -565,13 +565,13 @@ def oneAdc (samples : Int) : Config :=
   { tileEnabled := fun t => t == 0
     adcSlice := fun t a => ⟨t == 0 && a == 0, .real, false, .realReal, samples⟩
     dacSlice := fun _ _ => disabledSlice
-    adcMts := false, dacMts := false, realtime := false, sameState := false, force := false }
+    adcMts := fun _ => false, dacMts := fun _ => false, realtime := false, sameState := false, force := false }
 
 def oneDac (samples : Int) : Config :=
   { tileEnabled := fun t => t == 4
     adcSlice := fun _ _ => disabledSlice
     dacSlice := fun t a => ⟨t == 0 && a == 0, .real, false, .realReal, samples⟩
-    adcMts := false, dacMts := false, realtime := false, sameState := false, force := false }
+    adcMts := fun _ => false, dacMts := fun _ => false, realtime := false, sameState := false, force := false }
 
 def oneAdcExpected (samples : Int) : Plan :=
   ⟨[⟨1, ⟨.adc, 0, 0, 0, 16 * samples⟩⟩], [], []⟩
@@ -654,14 +654,14 @@ theorem mixed_realtime_request_witness : runResolved platform28 mixedRealtime =
       [⟨2, ⟨.dac, 0, 0, 0, 128⟩⟩]⟩ := by decide
 
 theorem gen3_mts_witness :
-    runResolved platform49 { oneAdc 8 with adcMts := true, realtime := true } =
+    runResolved platform49 { oneAdc 8 with adcMts := fun t => t == 0, realtime := true } =
       .generated ⟨[⟨1, ⟨.adc, 0, 0, 0, 128⟩⟩], [⟨0, 2, 7, 4⟩], []⟩ := by decide
 
 def unchangedBadMts : Config :=
   { oneAdc 8 with
     tileEnabled := fun t => t == 1,
     adcSlice := fun t a => ⟨t == 1 && a == 0, .real, false, .realReal, 8⟩,
-    adcMts := true, dacMts := true, sameState := true }
+    adcMts := fun _ => true, dacMts := fun _ => true, sameState := true }
 
 theorem unchanged_rejects_invalid_mts_witness :
     runResolved platform28 unchangedBadMts = .failed .adcMtsBase := by decide
@@ -669,9 +669,56 @@ theorem unchanged_rejects_invalid_mts_witness :
 theorem force_and_mts_priority_witness :
     runResolved platform28 { unchangedBadMts with force := true } = .failed .adcMtsBase := by decide
 
+
 theorem disabled_all_rejected :
     runResolved platform28 { oneAdc 8 with tileEnabled := fun _ => false, sameState := true } =
       .failed .noTile := by decide
+
+/-- Lifted PG269 Master-Tile MTS Invariant on `runResolved`: any accepted configuration
+(`.generated plan` or `.skippedUnchanged`) guarantees that enabling MTS on any enabled
+ADC tile `t < 4` implies master Tile 224 (`0`) is enabled with MTS on, and enabling MTS
+on any enabled DAC tile `d < p.dacTiles` implies master Tile 228 (`4`) is enabled with MTS on. -/
+theorem resolved_mts_master_invariant (p : Platform) (c : Config)
+    (hok : (∃ plan, runResolved p c = .generated plan) ∨ runResolved p c = .skippedUnchanged) :
+    (∀ t, t < 4 → c.tileEnabled t = true → c.adcMts t = true →
+      c.tileEnabled 0 = true ∧ c.adcMts 0 = true) ∧
+    (∀ d, d < p.dacTiles → c.tileEnabled (4 + d) = true → c.dacMts d = true →
+      c.tileEnabled 4 = true ∧ c.dacMts 0 = true) := by
+  have hm : validateMts p c = none := by
+    unfold runResolved at hok
+    cases hv : validateTiles p c with
+    | some e => simp [hv] at hok
+    | none =>
+        cases hvm : validateMts p c with
+        | some e => simp [hv, hvm] at hok
+        | none => rfl
+  exact ⟨adc_mts_master_invariant p c hm, dac_mts_master_invariant p c hm⟩
+
+def nonMasterAdcWithoutMaster : Config :=
+  { oneAdc 8 with
+    tileEnabled := fun t => t == 0 || t == 1,
+    adcSlice := fun t a => ⟨(t == 0 || t == 1) && a == 0, .real, false, .realReal, 8⟩,
+    adcMts := fun t => t == 1 }
+
+def nonMasterDacWithoutMaster : Config :=
+  { oneDac 8 with
+    tileEnabled := fun t => t == 4 || t == 5,
+    dacSlice := fun t a => ⟨(t == 0 || t == 1) && a == 0, .real, false, .realReal, 8⟩,
+    dacMts := fun d => d == 1 }
+
+def multiTileAdcMtsValid : Config :=
+  { nonMasterAdcWithoutMaster with
+    adcMts := fun t => t == 0 || t == 1 }
+
+theorem nonmaster_adc_mts_without_master_rejected :
+    runResolved platform28 nonMasterAdcWithoutMaster = .failed .adcMtsBase := by decide
+
+theorem nonmaster_dac_mts_without_master_rejected :
+    runResolved platform28 nonMasterDacWithoutMaster = .failed .dacMtsBase := by decide
+
+theorem multi_tile_adc_mts_accepted :
+    runResolved platform28 multiTileAdcMtsValid =
+      .generated ⟨[⟨1, ⟨.adc, 0, 0, 0, 128⟩⟩, ⟨2, ⟨.adc, 1, 0, 0, 128⟩⟩], [], []⟩ := by decide
 
 end Casper.Blocks.Rfdc
 

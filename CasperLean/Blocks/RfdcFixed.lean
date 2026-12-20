@@ -400,7 +400,7 @@ def sourceCheck (p : Platform) (c : Config) (facts : FrontendFacts) : SourceChec
     else none
   | .tile index =>
     if c.tileEnabled index && !(tileHasSlice p c index) then some (.core (.noSlice index)) else none
-  | .mts => (validateMts c).map SourceFailure.core
+  | .mts => (validateMts p c).map SourceFailure.core
 
 def SourceCheckContract (p : Platform) (c : Config) (facts : FrontendFacts)
     (check : SourceCheck) (out : Option SourceFailure) : Prop :=
@@ -422,7 +422,7 @@ def SourceCheckContract (p : Platform) (c : Config) (facts : FrontendFacts)
   | .tile index =>
     (ValidTile p c index ∧ out = none) ∨
     (¬ ValidTile p c index ∧ out = some (.core (.noSlice index)))
-  | .mts => ∃ result, MtsContract c result ∧ out = result.map SourceFailure.core
+  | .mts => ∃ result, MtsContract p c result ∧ out = result.map SourceFailure.core
 
 theorem source_check_contract (p : Platform) (c : Config) (facts : FrontendFacts) (check : SourceCheck) :
     SourceCheckContract p c facts check (sourceCheck p c facts check) := by
@@ -456,7 +456,7 @@ theorem source_check_contract (p : Platform) (c : Config) (facts : FrontendFacts
         have hn := mt (valid_tile_iff p c index).mpr hv
         cases h : (c.tileEnabled index && !(tileHasSlice p c index)) <;> simp_all
       exact Or.inr ⟨hv, by simp [sourceCheck, hb]⟩
-  | mts => exact ⟨_, (mts_validation_contract c _).mp rfl, rfl⟩
+  | mts => exact ⟨_, (mts_validation_contract p c _).mp rfl, rfl⟩
 
 /-- Slice validation precedes each tile's nonempty test, and all precede MTS/cache. -/
 def sourceChecks (p : Platform) : List SourceCheck :=

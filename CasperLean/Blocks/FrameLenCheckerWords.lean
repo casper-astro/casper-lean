@@ -38,16 +38,25 @@ def wordOpen (inp : Nat → Nat → Option TV) : Nat → Option Nat
     some (if last.bits.testBit 0 then 0
       else q + if valid.bits.testBit 0 then 1 else 0)
 
-/-- Complete independent public contract for arbitrary optional typed inputs.
-The final AND requires exactly the comparator's Boolean metadata. A missing
-prior count, missing terminal, or incompatible terminal metadata yields none. -/
+def atLimit (w : Nat) (k : Int) (inp : Nat → Nat → Option TV) (t : Nat) :=
+  (wordOpen inp t).map fun q => bit (decide (q % 2^w = limit w k))
+
+/-- Optional metadata is checked on both gates driving the sticky enable.
+Missing state remains missing even on a subsequent terminal. -/
+def wordSticky (w : Nat) (k : Int) (inp : Nat → Nat → Option TV) : Nat → Option TV
+  | 0 => some (bit false)
+  | t+1 => do
+    let prev ← wordSticky w k inp t
+    let hit ← atLimit w k inp t
+    let last ← wordTerminal inp t
+    let en ← wordOr (wordAnd (inp 1 t) (some hit)) (some last)
+    some (if last.bits % 2 = 1 then bit false else if en.bits % 2 = 1 then hit else prev)
+
 def wordContract (w : Nat) (threshold : Int) (inp : Nat → Nat → Option TV)
-    (t : Nat) : Option TV := do
-  let q ← wordOpen inp t
-  let last ← wordTerminal inp t
-  if last.ty = boolTy then
-    some (bit (last.bits.testBit 0 && decide (q % 2^w ≠ limit w threshold)))
-  else none
+    (t : Nat) : Option TV :=
+  wordAnd (wordTerminal inp t)
+    (wordOr ((wordOpen inp t).map fun q => bit (decide (q % 2^w ≠ limit w threshold)))
+      (wordSticky w threshold inp t))
 
 /-- Reassembling the low w bits equals exact modular truncation. -/
 theorem word_bit_fold (n w : Nat) :
@@ -138,22 +147,43 @@ theorem wordAnd_bit (a : TV) (b : Bool) :
       exact word_mod_two raw
     · simp [wordAnd, bit, h, Ne.symm h]
 
-/-- Every primitive-composition output agrees with the independent total public
-word specification, including missing, malformed and changing-metadata inputs. -/
+theorem equalTrace_word (w : Nat) (k : Int) (inp : Nat → Nat → Option TV) (t : Nat) :
+    equalTrace w k inp t = atLimit w k inp t := by
+  simp only [equalTrace, countTrace_word, constant_value, atLimit]
+  cases wordOpen inp t <;> simp [equal_words]
+
+theorem stickyTrace_word (w : Nat) (k : Int) (inp : Nat → Nat → Option TV) (t : Nat) :
+    stickyTrace w k inp t = wordSticky w k inp t := by
+  induction t with
+  | zero =>
+    simp [stickyTrace, equalTrace_word, atLimit, wordOpen, wordSticky]
+    rfl
+  | succ t ih =>
+    rw [stickyTrace, ih, enableTrace, hitTrace, equalTrace_word, terminalTrace_word,
+      gate_or_word, gate_and_word, wordSticky]
+    cases hp : wordSticky w k inp t with
+    | none => simp [sticky, Prim.stepState]
+    | some p =>
+      cases hq : wordOpen inp t with
+      | none => simp [atLimit, hq, sticky, Prim.stepState]
+      | some q =>
+        let b := bit (decide (q % 2^w = limit w k))
+        have hb : atLimit w k inp t = some b := by simp [atLimit, hq, b]
+        rw [hb]
+        cases hl : wordTerminal inp t with
+        | none => simp [sticky, Prim.stepState]
+        | some last =>
+          simp only [Option.bind_eq_bind, Option.bind_some]
+          cases he : wordOr (wordAnd (inp 1 t) (some b)) (some last) <;>
+            simp [sticky, Prim.stepState, b, bit, boolTy, Casper.Fixed.toBits]
+          split <;> first | rfl | split <;> rfl
+
 theorem outputTrace_word (w : Nat) (threshold : Int)
     (inp : Nat → Nat → Option TV) (t : Nat) :
     outputTrace w threshold inp t = wordContract w threshold inp t := by
-  rw [outputTrace, terminalTrace_word, gate_and_word]
-  simp only [mismatchTrace, countTrace_word, constant_value]
-  cases hq : wordOpen inp t with
-  | none => cases ht : wordTerminal inp t <;> simp [wordContract, hq, ht, wordAnd]
-  | some q =>
-    cases ht : wordTerminal inp t with
-    | none => simp [wordContract, hq, ht, wordAnd]
-    | some last =>
-      simpa only [Option.map_some, Option.bind_eq_bind, Option.bind_some, relation_words,
-        wordContract, hq, ht] using
-        wordAnd_bit last (decide (q%2^w ≠ limit w threshold))
+  rw [outputTrace, rejectTrace, terminalTrace_word, gate_and_word, gate_or_word, stickyTrace_word]
+  simp only [wordContract, mismatchTrace, countTrace_word, constant_value]
+  cases wordOpen inp t <;> simp [relation_words]
 
 theorem word_bit_low (b : Bool) : (bit b).bits.testBit 0 = b := by
   cases b <;> decide
@@ -175,19 +205,23 @@ theorem wordOpen_boolean (input : Nat → Input) (t : Nat) :
 theorem wordContract_boolean (w : Nat) (threshold : Int)
     (input : Nat → Input) (t : Nat) :
     wordContract w threshold (booleanInp input) t = some (bit (errorSpec w threshold input t)) := by
-  simp only [wordContract, wordOpen_boolean, wordTerminal_boolean, Option.bind_eq_bind,
-    Option.bind_some, word_bit_low]
-  simp [bit, errorSpec]
+  rw [← outputTrace_word, outputTrace_boolean]
 
-/-- Present public results always have exactly Boolean metadata and fit one bit. -/
 theorem wordContract_shape (w : Nat) (threshold : Int)
     (inp : Nat → Nat → Option TV) (t : Nat) (v : TV)
     (h : wordContract w threshold inp t = some v) : v.ty = boolTy ∧ v.bits < 2 := by
-  cases hq : wordOpen inp t <;> cases ht : wordTerminal inp t <;>
-    simp [wordContract, hq, ht] at h
-  rename_i q last
-  rcases h with ⟨_, rfl⟩
-  exact bit_metadata _
+  unfold wordContract at h
+  cases ht : wordTerminal inp t <;> cases hq : wordOpen inp t <;>
+    cases hs : wordSticky w threshold inp t <;>
+      simp [wordAnd, wordOr, ht, hq, hs, bit] at h
+  rename_i last q s
+  by_cases hty : s.ty = boolTy
+  · by_cases hl : boolTy = last.ty
+    · simp [hty, hl.symm] at h
+      subst v
+      exact ⟨rfl, Nat.mod_lt _ (by decide)⟩
+    · simp [hty, hl] at h
+  · simp [hty] at h
 
 theorem wordOpen_none_succ (inp : Nat → Nat → Option TV) (t : Nat)
     (h : wordOpen inp t = none) : wordOpen inp (t+1) = none := by
@@ -205,6 +239,6 @@ theorem wordContract_absorbing (w : Nat) (threshold : Int)
     (inp : Nat → Nat → Option TV) (t : Nat) (h : wordOpen inp t = none) :
     ∀ n, wordContract w threshold inp (t+n) = none := by
   intro n
-  simp [wordContract, wordOpen_absorbing inp t n h]
+  cases wordTerminal inp (t+n) <;> simp [wordContract, wordOpen_absorbing inp t n h, wordAnd, wordOr]
 
 end Casper.Blocks.FrameLenChecker

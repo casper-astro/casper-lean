@@ -2,6 +2,9 @@ import CasperLean.Candidates
 
 namespace Casper.Blocks.Ddr4.Client
 
+example : burstWidthAllowed (some (Hardware.parsedInteger 27)) = true := by decide
+example : burstWidthAllowed (some (Hardware.parsedInteger 28)) = false := by decide
+
 example (cfg : MaskConfig) (history : Nat → Sim.Inputs Nat)
     (users : Nat → Hardware.UserInput) (vendors : Nat → Hardware.VendorObservation)
     (t : Nat) :
@@ -21,8 +24,19 @@ example (users : Nat → Hardware.UserInput) (vendors : Nat → Hardware.VendorO
     Hardware.Contract (users t) (vendors t) (Hardware.run users vendors t) :=
   Hardware.trace_contract users vendors t
 
-example : (Hardware.executeControl {Hardware.serviceObservation 1 with receiveReady := false}).pop = true :=
-  Hardware.read_with_full_receive_fifo.2
+example : (Hardware.executeControl {Hardware.serviceObservation 1 with receiveReady := false}).pop = false :=
+  Hardware.read_stalled_when_receive_fifo_full.2.1
+
+example : (Hardware.executeControl {Hardware.serviceObservation 1 with receiveProgFull := true}).pop = false :=
+  Hardware.read_stalled_when_receive_fifo_full.2.2.2.2.1
+
+example (vs : Nat → Hardware.VendorObservation) (released : Nat → Nat)
+    (hw : ∀ t, Hardware.RxWellFormed (Hardware.rxCreditTrace vs released t) (vs t))
+    (t : Nat) : (vs t).returnedValid = true → (vs t).receiveReady = true :=
+  (Hardware.rx_lossless_backpressure_safety vs released hw t).2
+
+example : (Hardware.executeControl {Hardware.serviceObservation 1 with readsPending := 64}).pop =
+    false := by decide
 
 example (cfg : MaskConfig) (history : Nat → Sim.Inputs Bool) :
     ¬ ∃ t data, Sim.delivery (Sim.trace cfg history t) = some data :=

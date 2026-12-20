@@ -165,6 +165,11 @@ inductive Register where
   | offsetInit3
   | offsetInit4
   | offsetInit5
+  | offsetCirc1
+  | offsetCirc2
+  | offsetCirc3
+  | offsetCirc4
+  | offsetCirc5
   | stopData1
   | stopData2
   | stopValue1
@@ -241,6 +246,8 @@ def armSignal (c : CircuitConfig) : Expr :=
 def circularSignal (c : CircuitConfig) : Expr :=
   .disjunction (.slice 3 1 (.input .control))
     (if c.raw.extCirc then .input .circular else .constant 0)
+def stopCircularInput (c : CircuitConfig) : Expr :=
+  if c.raw.offset then .cell .offsetCirc5 else circularSignal c
 def initSignal : Expr := .conjunction (.cell .armD1) (.inversion (.cell .armD2))
 def selectedWrite : Expr := .select (.cell .validMode) (.constant 1) (.input .write)
 def selectedTrigger : Expr := .select (.cell .triggerMode) (.constant 1) (.input .trigger)
@@ -320,7 +327,7 @@ def nextExpr (c : CircuitConfig) (r : Register) : Expr :=
     (.conjunction (basicFrame c).go (basicFrame c).write)  -- .offsetEnable
     (.compare .greater (.cell .offsetCountD1) (.cell .offsetParamD1))  -- .offsetCompare
     (registerRE 0 (.cell .offsetInit4) (.cell .offsetCompare) (.constant 1) (.cell .offsetGo))  -- .offsetGo
-    (circularSignal c)  -- .stopModeD1
+    (stopCircularInput c)  -- .stopModeD1
     (.select (offsetFrame c).init (.cell .stopModeD1) (.cell .stopMode))  -- .stopMode
     (registerRE 0 (offsetFrame c).init  -- .stopSeen
       (.conjunction (offsetFrame c).go (offsetFrame c).stop) (.constant 1) (.cell .stopSeen))
@@ -377,6 +384,11 @@ def nextExpr (c : CircuitConfig) (r : Register) : Expr :=
     (.cell .offsetInit2)  -- .offsetInit3
     (.cell .offsetInit3)  -- .offsetInit4
     (.cell .offsetInit4)  -- .offsetInit5
+    (circularSignal c)  -- .offsetCirc1
+    (.cell .offsetCirc1)  -- .offsetCirc2
+    (.cell .offsetCirc2)  -- .offsetCirc3
+    (.cell .offsetCirc3)  -- .offsetCirc4
+    (.cell .offsetCirc4)  -- .offsetCirc5
     ((offsetFrame c).data)  -- .stopData1
     (.cell .stopData1)  -- .stopData2
     ((offsetFrame c).value)  -- .stopValue1

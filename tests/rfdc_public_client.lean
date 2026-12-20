@@ -50,7 +50,7 @@ example : WellFormedPlan (oneAdcExpected 8) :=
 example : runResolved platform49 suppressedQuad = .generated ⟨[], [], []⟩ :=
   successful_empty_configuration
 
-example : runResolved platform49 { oneAdc 8 with adcMts := true, realtime := true } =
+example : runResolved platform49 { oneAdc 8 with adcMts := fun t => t == 0, realtime := true } =
     .generated ⟨[⟨1, ⟨.adc, 0, 0, 0, 128⟩⟩], [⟨0, 2, 7, 4⟩], []⟩ :=
   gen3_mts_witness
 
@@ -186,5 +186,17 @@ example (mode : MixerMode) (analog : DataMode) (rates : RoundedDacRates)
 -- The separate tile230 dual-DAC1 callback defect remains deferred at this pin.
 example : dacAnalogCallbackClockTile .dual 230 1 = 229 :=
   deferred_tile230_dac1_callback
+
+-- Non-master MTS without master Tile 224 / Tile 228 is rejected, and master invariant holds.
+example : runResolved platform28 nonMasterAdcWithoutMaster = .failed .adcMtsBase :=
+  nonmaster_adc_mts_without_master_rejected
+
+example : runResolved platform28 nonMasterDacWithoutMaster = .failed .dacMtsBase :=
+  nonmaster_dac_mts_without_master_rejected
+
+example (p : Platform) (c : Config) (plan : Plan) (h : runResolved p c = .generated plan)
+    (t : Nat) (ht : t < 4) (hen : c.tileEnabled t = true) (hmts : c.adcMts t = true) :
+    c.tileEnabled 0 = true ∧ c.adcMts 0 = true :=
+  (resolved_mts_master_invariant p c (Or.inl ⟨plan, h⟩)).1 t ht hen hmts
 
 end Casper.Blocks.Rfdc.PublicClient

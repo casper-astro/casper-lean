@@ -24,10 +24,10 @@ def admitted (input : Nat → Input) (start : Nat) : Nat → Nat
 /-- Independent unsigned saturation of the resolved constant. -/
 def limit (w : Nat) (threshold : Int) : Nat := min threshold.toNat (2^w-1)
 
-/-- Independent public output: compare the finite-width residue of the event
+/-- Independent public output: compare the unbounded event
 count to the independently specified resolved constant, on terminal clocks. -/
 def errorSpec (w : Nat) (threshold : Int) (input : Nat → Input) (t : Nat) : Bool :=
-  terminal (input t) && decide (openWords input t % 2^w ≠ limit w threshold)
+  terminal (input t) && decide (openWords input t ≠ limit w threshold)
 
 theorem width_pos (n : Nat) : 0 < width n := by simp [width]
 
@@ -121,8 +121,8 @@ theorem errorSpec_nonterminal (input : Nat → Input) (t : Nat)
   simp [errorSpec, quiet]
 
 theorem errorSpec_zero_width (threshold : Int) (input : Nat → Input) (t : Nat) :
-    errorSpec 0 threshold input t = false := by
-  simp [errorSpec, limit, Nat.mod_one]
+    errorSpec 0 threshold input t = (terminal (input t) && decide (openWords input t ≠ 0)) := by
+  simp [errorSpec, limit]
 
 /-- Extending a history cannot change an already observed pre-edge event count. -/
 theorem openWords_prefix (input other : Nat → Input) (t : Nat)
@@ -188,36 +188,12 @@ theorem frame_positions (input : Nat → Input) (start n : Nat)
     rw [ih (fun j hj => quiet j (by omega))]
     simp [admitted, Nat.add_assoc]
 
-theorem residue_successor_iff (a m n : Nat) (hm : 0 < m) (hn : 0 < n) (hfit : n < m) :
-    (a+1) % m = n ↔ a % m = n-1 := by
-  have hr := Nat.mod_lt a hm
-  have hm1 : 1 < m := by omega
-  rw [Nat.add_mod, Nat.mod_eq_of_lt hm1]
-  by_cases hwrap : a % m + 1 = m
-  · rw [hwrap, Nat.mod_self]
-    omega
-  · rw [Nat.mod_eq_of_lt (show a % m + 1 < m by omega)]
-    omega
-
-/-- Complete positive-integer frame classification, counting the terminal word.
-All lengths differing by a whole counter modulus are intentionally aliases. -/
 theorem completed_frame (n : Nat) (hn : 0 < n) (input : Nat → Input) (t : Nat)
     (last : terminal (input t) = true) :
-    errorSpec (width n) ((n : Int)-1) input t = false ↔
-      (openWords input t + 1) % 2^width n = n := by
+    errorSpec (width n) ((n : Int)-1) input t = false ↔ openWords input t + 1 = n := by
   rw [errorSpec, last, limit_length n hn]
   simp only [Bool.true_and, decide_eq_false_iff_not, ne_eq, not_not]
-  exact (residue_successor_iff _ _ _ (Nat.pow_pos (by decide)) hn (length_lt_modulus n)).symm
-
-theorem completed_bounded (n : Nat) (hn : 0 < n) (input : Nat → Input) (t : Nat)
-    (last : terminal (input t) = true) (bound : openWords input t + 1 ≤ 2^width n) :
-    errorSpec (width n) ((n : Int)-1) input t = false ↔ openWords input t + 1 = n := by
-  rw [completed_frame n hn input t last]
-  by_cases heq : openWords input t + 1 = 2^width n
-  · rw [heq, Nat.mod_self]
-    have hfit := length_lt_modulus n
-    omega
-  · rw [Nat.mod_eq_of_lt (show openWords input t + 1 < 2^width n by omega)]
+  omega
 
 /-- Input-side service condition: exactly n-1 admitted nonterminals after a
 fresh boundary, then an admitted terminal, suffices for same-clock acceptance. -/
@@ -233,17 +209,7 @@ theorem productive_completion (n : Nat) (hn : 0 < n) (input : Nat → Input) (st
     simp
   refine ⟨?_, openWords_terminal input (start+ticks) last⟩
   rw [errorSpec, last, hc, limit_length n hn]
-  have hfit : n-1 < 2^width n := by have := length_lt_modulus n; omega
-  simp [Nat.mod_eq_of_lt hfit]
-
-/-- Preserve the actual overlength behavior instead of repairing it privately. -/
-theorem overlength_alias (n k : Nat) (hn : 0 < n) (input : Nat → Input) (t : Nat)
-    (count : openWords input t = n-1 + k * 2^width n)
-    (last : terminal (input t) = true) :
-    errorSpec (width n) ((n : Int)-1) input t = false := by
-  rw [errorSpec, last, count, limit_length n hn]
-  have hfit : n-1 < 2^width n := by have := length_lt_modulus n; omega
-  simp [Nat.add_mod, Nat.mod_eq_of_lt hfit]
+  simp
 
 /-- A concrete, parameterized useful input history, with a terminal after n
 admitted nonterminals. It is productive for every natural n, including zero. -/
@@ -268,7 +234,7 @@ theorem productive_witness (n : Nat) (hn : 0 < n) :
   have ht : terminal (witnessInput (n-1) (n-1)) = true := by simp [witness_terminal]
   have hc := witness_openWords (n-1) (n-1) (by omega)
   refine ⟨ht, hc, ?_, ?_⟩
-  · exact overlength_alias n 0 hn _ _ (by simpa using hc) ht
+  · exact (completed_frame n hn _ _ ht).mpr (by omega)
   · have hz := openWords_terminal (witnessInput (n-1)) (n-1) ht
     simpa [Nat.sub_add_cancel hn] using hz
 
@@ -282,18 +248,17 @@ theorem resolved_productive_witness (w : Nat) (threshold : Int) :
     simp [witness_terminal]
   refine ⟨ht, ?_, openWords_terminal _ _ ht⟩
   rw [errorSpec, ht, witness_openWords _ _ (by omega)]
-  simp [Nat.mod_eq_of_lt (limit_lt_modulus w threshold)]
+  simp
 
 /-- Nonzero resolved widths also admit an observable error: the legal input
 domain is not restricted to zero/error-free executions. -/
-theorem resolved_error_witness (w : Nat) (threshold : Int) (hw : 0 < w) :
+theorem resolved_error_witness (w : Nat) (threshold : Int) (_hw : 0 < w) :
     ∃ input : Nat → Input, ∃ t : Nat,
       terminal (input t) = true ∧ errorSpec w threshold input t = true := by
-  have hm : 1 < 2^w := Nat.one_lt_two_pow (by omega)
   by_cases h : limit w threshold = 0
   · refine ⟨witnessInput 1, 1, by simp [witness_terminal], ?_⟩
     rw [errorSpec, witness_terminal, witness_openWords _ _ (by omega), h]
-    simp [Nat.mod_eq_of_lt hm]
+    simp
   · refine ⟨witnessInput 0, 0, by simp [witness_terminal], ?_⟩
     simp [errorSpec, witness_terminal, openWords, Ne.symm h]
 
@@ -330,8 +295,7 @@ theorem periodic_correct (n : Nat) (hn : 0 < n) (t : Nat) :
     errorSpec (width n) ((n : Int)-1) (periodicInput n) t = false := by
   rw [errorSpec, periodic_terminal, periodic_openWords n hn t, limit_length n hn]
   by_cases h : t%n = n-1
-  · have hfit : n-1 < 2^width n := by have := length_lt_modulus n; omega
-    simp [h, Nat.mod_eq_of_lt hfit]
+  · simp [h]
   · simp [h]
 
 /-- Every period has a delivered same-clock terminal classification, with no

@@ -22,7 +22,7 @@ open Casper.Blocks.FrameLenChecker
 #check @Casper.Blocks.FrameLenChecker.resolved_run_witness
 #check @Casper.Blocks.FrameLenChecker.wrong_length_witness
 #check @Casper.Blocks.FrameLenChecker.periodic_run_witness
-#check @Casper.Blocks.FrameLenChecker.wraparound_alias
+#check @Casper.Blocks.FrameLenChecker.error_iff_wrong_length
 #check @Casper.Blocks.FrameLenChecker.prefix_consistency
 #check @Casper.Blocks.FrameLenChecker.optional_complete
 #check @Casper.Blocks.FrameLenChecker.wordContract
@@ -54,7 +54,7 @@ example (w : Nat) (threshold : Int) (ins : Array (Array (Option TV))) (T : Nat) 
 example (n : Int) (hn : 0 < n) (fuel T : Nat) (input : Nat → Input) :
     Netlist.sem fuel (frameLenChecker n) (inputs input T) T =
       #[stream T (fun t => some (bit (terminal (input t) &&
-        decide (openWords input t % 2^width n.toNat ≠ n.toNat-1))))] :=
+        decide (openWords input t ≠ n.toNat-1))))] :=
   integer_complete n hn fuel T input
 
 example (w : Nat) (threshold : Int) (ins : Array (Array (Option TV))) (T : Nat) :
@@ -69,6 +69,6 @@ example : frameLenChecker 0 =
 example (n : Nat) (hn : 0 < n) (input : Nat → Input) (t : Nat)
     (last : terminal (input t) = true) :
     errorSpec (width n) ((n : Int)-1) input t = false ↔
-      (openWords input t + 1) % 2^width n = n :=
+      openWords input t + 1 = n :=
   completed_frame n hn input t last
 

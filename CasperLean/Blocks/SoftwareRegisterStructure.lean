@@ -122,7 +122,7 @@ inductive Primitive where
   | gatewayOut (hdlPort : Bool)
   | gatewayInUnsigned32 (samplePeriod : String)
   | terminator
-  | zeroConstant
+  | initConstant (lowBit : Nat)
   | convertSimulationUnsigned (width : Nat) (binPoint : Int)
   | convertSimulationSigned (width : Nat) (binPoint : Int)
   | storedUnsignedInteger (width : Nat) (saturates : Bool)
@@ -203,7 +203,7 @@ def lanePlan (c : Config) (l : LayoutEntry) : LanePlan :=
             [fromReinterpret l.field.arith l.field.binPoint]) ++
           [.fieldOutput (l.index + 1)]
         simulation :=
-          [if c.simPort then .fieldInput (l.index + 1) else .zeroConstant,
+          [if c.simPort then .fieldInput (l.index + 1) else .initConstant l.lowBit,
            simulationConversion l.field.arith l.field.width l.field.binPoint,
            .storedUnsignedInteger l.field.width storedConversionSaturates, .shiftGain l.lowBit]
         declaredOutputPort := some (l.index + 1) }
@@ -299,10 +299,10 @@ theorem to_source_distinct_outports (c : Config) (a b : LayoutEntry)
   have hi : a.index = b.index := by simpa using heq
   exact hne (layout_index_unique 0 c.fields a b ha hb hi)
 
-theorem from_sim_disabled_uses_zero (c : Config) (l : LayoutEntry)
+theorem from_sim_disabled_uses_init (c : Config) (l : LayoutEntry)
     (hd : c.direction = .fromProcessor) (hs : c.simPort = false) :
     (lanePlan c l).simulation =
-      [.zeroConstant, simulationConversion l.field.arith l.field.width l.field.binPoint,
+      [.initConstant l.lowBit, simulationConversion l.field.arith l.field.width l.field.binPoint,
        .storedUnsignedInteger l.field.width storedConversionSaturates, .shiftGain l.lowBit] := by
   simp [lanePlan, hd, hs, simulationConversion]
 
@@ -472,7 +472,7 @@ def specifiedLaneNodes (c : Config) (l : LayoutEntry) : List GraphNode :=
        else
         [(.hardware l.index, 1, .reinterpret l.field.arith l.field.binPoint),
          (.hardware l.index, 2, .fieldOutput (l.index + 1))]) ++
-      [(.simulation l.index, 0, if c.simPort then .fieldInput (l.index + 1) else .zeroConstant),
+      [(.simulation l.index, 0, if c.simPort then .fieldInput (l.index + 1) else .initConstant l.lowBit),
        (.simulation l.index, 1, simulationConversion l.field.arith l.field.width l.field.binPoint),
        (.simulation l.index, 2, .storedUnsignedInteger l.field.width false),
        (.simulation l.index, 3, .shiftGain l.lowBit)]

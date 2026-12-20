@@ -65,4 +65,6 @@ example (index : Nat) (sim : Bool) (remaining binPt : Int) (width bits : Nat)
       Int.ofNat bits % Int.ofNat (modulus width) :=
   signed_simulation_wrap_contract index sim remaining binPt width bits name positive
 
+example (xs : List Lane) : simulationWord false xs 42 = 42 := rfl
+
 end Casper.Blocks.RawAxiRegister.Client

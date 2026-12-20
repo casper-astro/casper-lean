@@ -150,7 +150,7 @@ def fromGateway (ioDelay : Nat) (fields : List Format) (input : Nat → Nat) :
 
 /- Simulation begins after vendor RWV/SI conversion has resolved each lane's
    unsigned stored integer. Multiplication and addition model Gain and Add.
-   Disabled simulation supplies all-zero lanes independently of init_val. -/
+   With sim_port off, the resolved packed init word supplies the field slices. -/
 def zeroLane (lane : Lane) : Lane := { lane with bits := 0 }
 
 def gainAddStep (lane : Lane) (suffix : Nat × Nat) : Nat × Nat :=
@@ -161,12 +161,12 @@ def gainAddState (lanes : List Lane) : Nat × Nat :=
 
 def gainAddEval (lanes : List Lane) : Nat := (gainAddState lanes).2
 
-def simulationWord (enabled : Bool) (lanes : List Lane) : Nat :=
-  cast32 (gainAddEval (if enabled then lanes else lanes.map zeroLane))
+def simulationWord (enabled : Bool) (lanes : List Lane) (initWord : Nat) : Nat :=
+  cast32 (if enabled then gainAddEval lanes else initWord)
 
 def fromSimulation (ioDelay : Nat) (enabled : Bool) (fields : List Format)
-    (convertedInput : Nat → List Lane) : Trace (Event (List Dyadic)) :=
-  fromGateway ioDelay fields (fun time => simulationWord enabled (convertedInput time))
+    (convertedInput : Nat → List Lane) (initWord : Nat) : Trace (Event (List Dyadic)) :=
+  fromGateway ioDelay fields (fun time => simulationWord enabled (convertedInput time) initWord)
 
 theorem modulus_pos (width : Nat) : 0 < modulus width := by
   exact Nat.pow_pos (by decide)
@@ -307,11 +307,11 @@ theorem packed_zero (lanes : List Lane) : packedSpec (lanes.map zeroLane) = 0 :=
   | nil => rfl
   | cons lane rest ih => simp [packedSpec, zeroLane, ih]
 
-theorem simulation_disabled (lanes : List Lane) : simulationWord false lanes = 0 := by
-  simp [simulationWord, gain_add_correct, packed_zero, cast32]
+theorem simulation_disabled (lanes : List Lane) (initWord : Nat) :
+    simulationWord false lanes initWord = cast32 initWord := rfl
 
-theorem simulation_enabled_value (lanes : List Lane) :
-    simulationWord true lanes = cast32 (packedSpec lanes) := by
+theorem simulation_enabled_value (lanes : List Lane) (initWord : Nat) :
+    simulationWord true lanes initWord = cast32 (packedSpec lanes) := by
   simp [simulationWord, gain_add_correct]
 
 theorem signed_msb_witness : signedInteger 8 255 = -1 := by decide

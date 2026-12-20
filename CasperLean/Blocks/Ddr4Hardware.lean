@@ -253,6 +253,9 @@ structure VendorObservation where
   returnedValid : Bool
   returnedLast : Bool
   receiveReady : Bool
+  receiveProgFull : Bool := false
+  /-- Local UI credit counter (wrapper default RX_FIFO_DEPTH=256). -/
+  readsPending : Nat := 0
   outputData : BitVec 512
   outputValid : Bool
   synchronizedReceiveReady : Bool
@@ -270,10 +273,11 @@ structure Control where
   deriving DecidableEq
 
 def uiReady (v : VendorObservation) : Bool := !v.uiReset && v.calibrated
+def rxCanAccept (v : VendorObservation) : Bool := v.receiveReady && !v.receiveProgFull && decide (v.readsPending < 64)
 def writeGate (v : VendorObservation) : Bool :=
   uiReady v && v.headValid && (v.head.command == 0) && v.appReady && v.writeReady
 def readGate (v : VendorObservation) : Bool :=
-  uiReady v && v.headValid && (v.head.command == 1) && v.appReady
+  uiReady v && v.headValid && (v.head.command == 1) && v.appReady && rxCanAccept v
 def acceptGate (v : VendorObservation) : Bool := writeGate v || readGate v
 def shiftedAddress (a : BitVec 32) : BitVec 32 := a <<< 3
 
@@ -288,7 +292,8 @@ def WriteAllowed (v : VendorObservation) : Prop :=
 
 def ReadAllowed (v : VendorObservation) : Prop :=
   v.uiReset = false ∧ v.calibrated = true ∧ v.headValid = true ∧
-  v.head.command = 1 ∧ v.appReady = true
+  v.head.command = 1 ∧ v.appReady = true ∧
+  v.receiveReady = true ∧ v.receiveProgFull = false ∧ v.readsPending < 64
 
 def IssueAllowed (v : VendorObservation) : Prop := WriteAllowed v ∨ ReadAllowed v
 
@@ -296,7 +301,7 @@ theorem write_gate_contract (v : VendorObservation) : writeGate v = true ↔ Wri
   simp [writeGate, uiReady, WriteAllowed, and_assoc]
 
 theorem read_gate_contract (v : VendorObservation) : readGate v = true ↔ ReadAllowed v := by
-  simp [readGate, uiReady, ReadAllowed, and_assoc]
+  simp [readGate, uiReady, rxCanAccept, ReadAllowed, and_assoc]
 
 theorem issue_gate_contract (v : VendorObservation) : acceptGate v = true ↔ IssueAllowed v := by
   simp [acceptGate, IssueAllowed, write_gate_contract, read_gate_contract]
@@ -341,8 +346,36 @@ theorem unsupported_command_blocks (v : VendorObservation)
 theorem read_ignores_write_ready (v : VendorObservation) (b : Bool) :
     readGate {v with writeReady := b} = readGate v := rfl
 
-theorem receive_readiness_omitted (v : VendorObservation) (b : Bool) :
-    executeControl {v with receiveReady := b} = executeControl v := rfl
+theorem read_blocked_when_rx_not_ready (v : VendorObservation) (h : v.receiveReady = false) :
+    readGate v = false ∧
+    (v.head.command = 1 → (executeControl v).pop = false ∧ (executeControl v).appEnable = false) := by
+  refine ⟨by simp [readGate, rxCanAccept, h], ?_⟩
+  intro hcmd
+  change v.head.command = BitVec.ofNat 3 1 at hcmd
+  have hnotw : writeGate v = false := by simp [writeGate, hcmd]
+  simp [executeControl, acceptGate, readGate, rxCanAccept, h, hnotw]
+
+theorem read_blocked_when_rx_prog_full (v : VendorObservation) (h : v.receiveProgFull = true) :
+    readGate v = false ∧
+    (v.head.command = 1 → (executeControl v).pop = false ∧ (executeControl v).appEnable = false) := by
+  refine ⟨by simp [readGate, rxCanAccept, h], ?_⟩
+  intro hcmd
+  change v.head.command = BitVec.ofNat 3 1 at hcmd
+  have hnotw : writeGate v = false := by simp [writeGate, hcmd]
+  simp [executeControl, acceptGate, readGate, rxCanAccept, h, hnotw]
+
+theorem write_independent_of_rx_backpressure (v : VendorObservation) (r pf : Bool) :
+    writeGate {v with receiveReady := r, receiveProgFull := pf} = writeGate v ∧
+    (v.head.command = 0 →
+      executeControl {v with receiveReady := r, receiveProgFull := pf} = executeControl v) := by
+  refine ⟨rfl, ?_⟩
+  intro hcmd
+  change v.head.command = BitVec.ofNat 3 0 at hcmd
+  have hr1 : readGate {v with receiveReady := r, receiveProgFull := pf} = false := by
+    simp [readGate, hcmd]
+  have hr2 : readGate v = false := by
+    simp [readGate, hcmd]
+  simp [executeControl, acceptGate, uiReady, writeGate, hr1, hr2]
 
 theorem write_strobes_and_pop (v : VendorObservation) :
     (executeControl v).writeEnable = (executeControl v).writeEnd ∧
@@ -374,6 +407,27 @@ theorem extended_address_formula (a : BitVec 30) :
 theorem generated_address_alias :
     shiftedAddress (extendUserAddress (BitVec.ofNat 30 (2^29))) =
     shiftedAddress (extendUserAddress 0) := by decide
+
+/-- Every 27-bit 64-byte burst user_addr (`< 2^27`, covering the entire 8 GiB 30-bit MIG
+column-address space and the 4 GiB `< 2^26` RFSoC 4x2 physical DRAM) maps injectively
+into `< 2^30` without wraparound or aliasing. -/
+theorem valid_burst_address_injective (a b : BitVec 30)
+    (ha : a.toNat < 2^27) (hb : b.toNat < 2^27) :
+    (shiftedAddress (extendUserAddress a)).toNat = a.toNat * 8 ∧
+    (shiftedAddress (extendUserAddress a)).toNat < 2^30 ∧
+    (shiftedAddress (extendUserAddress a) = shiftedAddress (extendUserAddress b) → a = b) := by
+  have ha32 : a.toNat * 8 < 2^32 := by omega
+  have hb32 : b.toNat * 8 < 2^32 := by omega
+  have haeq : (shiftedAddress (extendUserAddress a)).toNat = a.toNat * 8 := by
+    rw [extended_address_formula, Nat.mod_eq_of_lt ha32]
+  have hbeq : (shiftedAddress (extendUserAddress b)).toNat = b.toNat * 8 := by
+    rw [extended_address_formula, Nat.mod_eq_of_lt hb32]
+  refine ⟨haeq, by omega, ?_⟩
+  intro heq
+  have hnat : (shiftedAddress (extendUserAddress a)).toNat =
+      (shiftedAddress (extendUserAddress b)).toNat := congrArg BitVec.toNat heq
+  rw [haeq, hbeq] at hnat
+  exact BitVec.eq_of_toNat_eq (by omega)
 
 structure FixedConnections where
   migReset : Bool
@@ -555,7 +609,7 @@ theorem indefinite_unsupported_stall (vs : Nat → VendorObservation)
 def exampleHead (cmd : BitVec 3) : Command := ⟨42, 1, cmd, 5⟩
 def serviceObservation (cmd : BitVec 3) : VendorObservation :=
   ⟨true, exampleHead cmd, true, false, true, true, true,
-   17, true, true, true, 17, true, true⟩
+   17, true, true, true, false, 0, 17, true, true⟩
 
 theorem write_productive : WriteAllowed (serviceObservation 0) := by
   unfold WriteAllowed
@@ -563,11 +617,75 @@ theorem write_productive : WriteAllowed (serviceObservation 0) := by
 theorem read_productive : ReadAllowed (serviceObservation 1) := by
   unfold ReadAllowed
   decide
-theorem read_with_full_receive_fifo :
-    ReadAllowed {serviceObservation 1 with receiveReady := false} ∧
-    (executeControl {serviceObservation 1 with receiveReady := false}).pop = true := by
+theorem read_stalled_when_receive_fifo_full :
+    ¬ ReadAllowed {serviceObservation 1 with receiveReady := false} ∧
+    (executeControl {serviceObservation 1 with receiveReady := false}).pop = false ∧
+    (executeControl {serviceObservation 1 with receiveReady := false}).appEnable = false ∧
+    ¬ ReadAllowed {serviceObservation 1 with receiveProgFull := true} ∧
+    (executeControl {serviceObservation 1 with receiveProgFull := true}).pop = false ∧
+    (executeControl {serviceObservation 1 with receiveProgFull := true}).appEnable = false := by
   unfold ReadAllowed
   decide
+
+/-- One reset-free epoch of the 64-bit BL8, 512-bit UI. Occupancy is
+write-side usage: a user drain releases space only when visible across CDC.
+Reads reserve one entry on issue and consume it on return. -/
+structure RxCreditState where
+  occupancy : Nat
+  inFlight : Nat
+  deriving DecidableEq
+
+def rxCreditStep (s : RxCreditState) (v : VendorObservation) (released : Nat) : RxCreditState :=
+  let issue := (executeControl {v with readsPending := s.inFlight}).acceptRead
+  let beat := v.returnedValid.toNat
+  ⟨s.occupancy + beat - released, s.inFlight + issue.toNat - beat⟩
+
+def rxCreditTrace (vs : Nat → VendorObservation) (released : Nat → Nat) : Nat → RxCreditState
+  | 0 => ⟨0, 0⟩
+  | t+1 => rxCreditStep (rxCreditTrace vs released t) (vs t) (released t)
+
+/-- Vendor interface assumptions, independent of MIG queue depth and app_rdy.
+XPM asserts prog_full at 188. Allow up to three extra occupied entries on
+a low flag and use only 255 entries. Before XPM leaves reset, readiness
+may be low at zero occupancy, so require a started FIFO for this epoch. -/
+def RxWellFormed (s : RxCreditState) (v : VendorObservation) : Prop :=
+  (v.returnedValid = true → 0 < s.inFlight) ∧
+  (v.receiveProgFull = false → s.occupancy < 191) ∧
+  (s.occupancy < 255 → v.receiveReady = true)
+
+def RxSafe (s : RxCreditState) : Prop :=
+  s.inFlight ≤ 64 ∧ s.occupancy + s.inFlight ≤ 255
+
+theorem rx_credit_step_preserves_safety (s : RxCreditState) (v : VendorObservation)
+    (released : Nat) (hw : RxWellFormed s v) (hs : RxSafe s) :
+    RxSafe (rxCreditStep s v released) := by
+  rcases hw with ⟨hbeat, hpf, _⟩
+  rcases hs with ⟨hcap, hsum⟩
+  unfold RxSafe rxCreditStep
+  dsimp only
+  cases hi : (executeControl {v with readsPending := s.inFlight}).acceptRead with
+  | false => cases hr : v.returnedValid <;> simp [hr, Bool.toNat] at hbeat ⊢ <;> omega
+  | true =>
+    obtain ⟨_, _, _, _, _, _, hp, hc⟩ := (read_gate_contract _).mp hi
+    have ho := hpf hp
+    change s.inFlight < 64 at hc
+    cases hr : v.returnedValid <;> simp [hr, Bool.toNat] at hbeat ⊢ <;> omega
+
+/-- Any returned beat has a reserved slot and is accepted on that very
+edge, even if the consumer never drains. No latency bound on MIG reads. -/
+theorem rx_lossless_backpressure_safety (vs : Nat → VendorObservation) (released : Nat → Nat)
+    (hw : ∀ t, RxWellFormed (rxCreditTrace vs released t) (vs t)) (t : Nat) :
+    RxSafe (rxCreditTrace vs released t) ∧
+    ((vs t).returnedValid = true → (vs t).receiveReady = true) := by
+  have hs : RxSafe (rxCreditTrace vs released t) := by
+    induction t with
+    | zero => simp [RxSafe, rxCreditTrace]
+    | succ k ih => exact rx_credit_step_preserves_safety _ _ _ (hw k) ih
+  refine ⟨hs, fun h => (hw t).2.2 ?_⟩
+  have := (hw t).1 h
+  have := hs.2
+  omega
+
 theorem read_without_write_ready :
     (executeControl {serviceObservation 1 with writeReady := false}).pop = true := by decide
 theorem write_requires_write_ready :

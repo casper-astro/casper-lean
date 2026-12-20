@@ -183,7 +183,7 @@ theorem productive_parameterized (c : CircuitConfig)
     cases ho : c.raw.offset <;> cases hc : effectiveCircular c.raw <;>
       simp [boolNat, ho, hc, equationRun, equationNext, productiveInput,
         sourceAddressInput, sourceOffset, sourceBasic, sourceWrite, sourceTrigger,
-        sourceInit, sourceArm, sourceCirc, controlBit, sourceRequest, sourceWrap,
+        sourceInit, sourceArm, sourceCirc, sourceStopCirc, controlBit, sourceRequest, sourceWrap,
         truth, flag, scalar, hd, hm, hn, hstep]
   · have ht : 5 + 5 * boolNat c.raw.offset + 2 * boolNat (effectiveCircular c.raw) =
         3 + (plan c.raw).delayToStorage := by
@@ -256,7 +256,7 @@ theorem dram_productive_parameterized (c : CircuitConfig)
     cases ho : c.raw.offset <;> cases hc : effectiveCircular c.raw <;>
       simp [boolNat,ho,hc,equationRun,equationNext,productiveInput,
         sourceAddressInput,sourceOffset,sourceBasic,sourceWrite,sourceTrigger,
-        sourceInit,sourceArm,sourceCirc,controlBit,sourceRequest,sourceWrap,
+        sourceInit,sourceArm,sourceCirc,sourceStopCirc,controlBit,sourceRequest,sourceWrap,
         truth,flag,scalar,hd,hb]
   · change ((machineRun c productiveInput
       (9 + 5 * boolNat c.raw.offset + 2 * boolNat (effectiveCircular c.raw))).bank
@@ -265,7 +265,40 @@ theorem dram_productive_parameterized (c : CircuitConfig)
     cases ho : c.raw.offset <;> cases hc : effectiveCircular c.raw <;>
       simp [boolNat,ho,hc,equationRun,equationNext,productiveInput,
         sourceAddressInput,sourceOffset,sourceBasic,sourceWrite,sourceTrigger,
-        sourceInit,sourceArm,sourceCirc,controlBit,sourceData,sourceControllerData,narrow,
+        sourceInit,sourceArm,sourceCirc,sourceStopCirc,controlBit,sourceData,sourceControllerData,narrow,
         truth,flag,scalar,hd]
+
+
+/-- The mode bit sampled on a rising arm edge reaches the stop register with
+the corresponding init, even if the next cycle's controls change. -/
+theorem arm_circ_latch (c : CircuitConfig) (u : Nat → Inputs) (t : Nat)
+    (rise : sourceArm c (u t) = true)
+    (prev : truth ((machineRun c u t).bank .armD1) = false) :
+    truth ((machineRun c u (t + (if c.raw.offset then 7 else 2))).bank .stopMode) =
+      sourceCirc c (u t) := by
+  rw [bank_contract] at prev ⊢
+  have hi : sourceInit (equationRun c u (t+1)) = true := by
+    change (truth (flag (sourceArm c (u t))) && !truth (equationRun c u t .armD1)) = true
+    rw [truth_flag, rise, prev]; rfl
+  cases ho : c.raw.offset <;>
+    simp only [ho, Bool.false_eq_true, ↓reduceIte, equationRun, equationNext,
+      sourceOffset, sourceBasic, sourceStopCirc, truth_flag] at hi ⊢ <;>
+    simp [hi, truth_flag]
+
+theorem simultaneous_ext_arm_circ_latches_circular_mode (c : CircuitConfig)
+    (u : Nat → Inputs) (t : Nat) (ha : c.raw.extArm = true) (hc : c.raw.extCirc = true)
+    (a : (u t).arm = true) (b : (u t).circular = true)
+    (prev : truth ((machineRun c u t).bank .armD1) = false) :
+    truth ((machineRun c u (t + (if c.raw.offset then 7 else 2))).bank .stopMode) = true := by
+  rw [arm_circ_latch c u t (by simp [sourceArm, ha, a]) prev]
+  simp [sourceCirc, hc, b]
+
+theorem dc_held_cpu_circ_latches_circular_mode (c : CircuitConfig)
+    (u : Nat → Inputs) (t : Nat) (held : ∀ k, controlBit (u k) 3 = 1)
+    (a : controlBit (u t) 0 = 1)
+    (prev : truth ((machineRun c u t).bank .armD1) = false) :
+    truth ((machineRun c u (t + (if c.raw.offset then 7 else 2))).bank .stopMode) = true := by
+  rw [arm_circ_latch c u t (by simp [sourceArm, a]) prev]
+  simp [sourceCirc, held]
 
 end Casper.Blocks.SnapshotFamily

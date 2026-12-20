@@ -29,4 +29,14 @@ example (names : List String) (hn : names ≠ []) (hd : names.Nodup) :
       .ok (normalized {names := names, widths := [1], bps := [0], types := [0]}) :=
   arbitrary_distinct_field_count_witness names hn hd
 
+example (master : CircuitConfig) (u : Nat → Inputs)
+    (slave : Fin 5 → CircuitConfig) (v : Fin 5 → Nat → Inputs)
+    (ext : ∀ i, (childRaw (slave i).raw).extArm = true)
+    (quiet : ∀ i t, SnapshotFamily.controlBit (inputSpec (slave i) (v i) t) 0 = 0)
+    (wire : ∀ i t, (v i t).arm = armOut master u t) (i : Fin 5) (t : Nat) :
+    armOut (slave i) (v i) t = armOut master u t ∧
+    SnapshotFamily.sourceInit (run (slave i) (v i) t).bank =
+      SnapshotFamily.sourceInit (run master u t).bank :=
+  multi_bank_zero_skew_slave_arming master u slave v ext quiet wire i t
+
 end Casper.Blocks.BitfieldSnapshot.Client

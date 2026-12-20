@@ -305,6 +305,8 @@ fn combined_pipeline_elaborates() {
     let defaults = FAMILIES.iter().map(|&(family, _)| (family, [].as_slice()));
     let variants = [
         ("adder_tree", [("dvalid_en", "on")].as_slice()),
+        ("frame_len_checker", &[("frame_len", "1")]),
+        ("snapshot", &[("offset", "off"), ("circap", "on")]),
         ("adder_tree", &[("floating_point", "on"), ("n_inputs", "5")]),
         ("adder_tree", &[("floating_point", "on"), ("n_inputs", "1")]),
         ("munge", &[("divisions", "128"), ("order", "[127:-1:0]")]),

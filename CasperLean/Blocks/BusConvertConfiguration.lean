@@ -1,7 +1,7 @@
 import CasperLean.Blocks.BusConvertNumeric
 
 /-!
-# Configuration, MATLAB Mask/Cache Semantics, and Callback Lifecycle for `bus_convert` (`6989d899`)
+# Configuration, MATLAB Mask/Cache Semantics, and Callback Lifecycle for `bus_convert`
 
 At `xzackli/mlib_devel@6989d899ee09873333fdad1b6c182869bcfa027f`, `bus_convert_init.m`
 was hardened across all lane validation, popup routing, and redraw cache stages:
@@ -10,7 +10,7 @@ was hardened across all lane validation, popup routing, and redraw cache stages:
   vectors interleave identically to row vectors and matrices are rejected upfront.
 * `CASPER-083`: `type_out = 0` (`Unsigned`) is honored via `xbsIndex_r4/Convert`
   (`Unsigned`) plus `unsigned_overflow` when `of = 'on'`.
-* `CASPER-177`: when `of = 'on'` and `type_out = 1`, `bus_convert_init.m` translates
+* `CASPER-177`: when both formats are signed and `of = 'on'`, `bus_convert_init.m` translates
   `quantization = 2` to `'Round  (unbiased: even values)'` and `overflow = 2` to
   `'Error'` to match the saved `convert_of` mask popups, while `convert_of_init.m`
   normalizes them back to Xilinx labels (`'Round  (unbiased: Even Values)'` and
@@ -62,6 +62,9 @@ structure Configuration where
   complex : Bool
   deriving DecidableEq, Repr
 
+def LaneConfig.usesConvertOf (l : LaneConfig) : Bool :=
+  l.requestedTypeOut && decide (l.inputArithmetic = .signed)
+
 def LaneConfig.Valid (c : LaneConfig) : Prop :=
   0 < c.nIn ∧ 0 < c.nOut ∧ c.bpIn ≤ (c.nIn : Int) ∧
     (c.inputArithmetic = .boolean → c.nIn = 1 ∧ c.bpIn = 0)
@@ -70,7 +73,7 @@ instance (c : LaneConfig) : Decidable c.Valid := by
   unfold LaneConfig.Valid
   infer_instance
 
-/-- Format domain enforced by `convert_of_init.m:70-77` when `of = 'on'` and `type_out = 1`. -/
+/-- Format domain shared by both signed-destination detectors when `of = 'on'` and `type_out = 1`. -/
 def ConvertOfLaneValid (l : LaneConfig) : Prop :=
   l.nIn ≤ 4096 ∧ l.nOut ≤ 4096 ∧
     0 ≤ l.bpIn ∧ l.bpIn ≤ (l.nIn : Int) ∧
@@ -903,7 +906,7 @@ def getVar (name : String) (args : List MatlabValue) : Option MatlabValue :=
 
 /-- Exact 15-entry `defaults` cell from `bus_convert_init.m:10-26`. -/
 def busConvertDefaultsCell : List MatlabValue :=
-  [ matlabChar "drawing_revision", matlabReal .double 5,
+  [ matlabChar "drawing_revision", matlabReal .double 6,
     matlabChar "drawing_version", matlabReal .double 2,
     matlabChar "n_bits_in", matlabRealRow .double [8, 8, 8],
     matlabChar "bin_pt_in", matlabReal .double 8,
@@ -948,8 +951,8 @@ theorem strcmp_and_get_var_contracts :
     getVar "csp_latency" [matlabChar "csp_latency", matlabReal .double 5,
                           matlabChar "csp_latency", matlabReal .double 1] =
       some (matlabReal .double 5) ∧
-    -- Fallback defaults match bus_convert_init.m exact values including drawing_revision=5, drawing_version=2
-    getVar "drawing_revision" (busConvertStateArgs []) = some (matlabReal .double 5) ∧
+    -- Fallback defaults match bus_convert_init.m exact values including drawing_revision=6, drawing_version=2
+    getVar "drawing_revision" (busConvertStateArgs []) = some (matlabReal .double 6) ∧
     getVar "drawing_version" (busConvertStateArgs []) = some (matlabReal .double 2) ∧
     getVar "n_bits_in" (busConvertStateArgs []) = some (matlabRealRow .double [8, 8, 8]) ∧
     getVar "reg_retiming" (busConvertStateArgs []) = some (matlabChar "on") ∧
@@ -1174,7 +1177,7 @@ def plannedChildSteps (c : Configuration) : List ChildStep :=
   [.debus] ++
   (List.range c.lanes.length).flatMap (fun i =>
     let isUnsigned := match c.lanes[i]? with
-      | some l => !l.requestedTypeOut
+      | some l => !l.usesConvertOf
       | none => false
     [.convertLane i] ++ (if c.of && isUnsigned then [.unsignedOverflow i] else [])) ++
   (if c.misc then [.dmisc] else []) ++

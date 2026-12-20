@@ -21,7 +21,7 @@ theorem drawing_primitive (c : CoreConfig) (n : Node) :
 
 theorem drawing_state_cells (n : Node) :
     (∃ cell, cellAt n = some cell) ↔
-      n = .counter ∨ n = .comparison ∨ n = .manualDelay ∨ n = .outputDelay := by
+      n = .counter ∨ n = .compReg ∨ n = .manualDelay ∨ n = .outputDelay := by
   cases n <;> simp [cellAt]
 
 theorem drawing_cell_identity (cell : Cell) : cellAt (cellNode cell) = some cell := by
@@ -62,6 +62,15 @@ theorem comb_mux (c : CoreConfig) (x : Inputs) (st : Cells) (f : Nat) :
     (Prim.mux 2 0).evalComb [select, constantTV c.rawConstant, wordTV x.syncPeriodVar]) = _
   rw [slice_word]
   exact mux_threshold c.rawConstant x
+
+theorem comb_comparison (c : CoreConfig) (x : Inputs) (r : Regs)
+    (past : Word) (oldReset : Bool) (f : Nat) :
+    comb c x (representedCells r past oldReset) (f + 4) .comparison =
+      some (bit (decide (threshold c.rawConstant x ≤ (r.q : Int)))) := by
+  change (((comb c x (representedCells r past oldReset) (f + 3) .mux).bind fun th =>
+    some [countTV r.q, th]).bind (Prim.relational "a>=b" 0).evalComb) = _
+  rw [comb_mux]
+  exact comparison_eval c.rawConstant x r.q
 
 theorem comb_manualSlice (c : CoreConfig) (x : Inputs) (r : Regs)
     (past : Word) (oldReset : Bool) (f : Nat) :
@@ -124,6 +133,24 @@ theorem comb_output (c : CoreConfig) (x : Inputs) (r : Regs)
   rw [comb_outputNor]
   rfl
 
+theorem comb_inhibit (c : CoreConfig) (x : Inputs) (r : Regs)
+    (past : Word) (oldReset : Bool) (f : Nat) :
+    comb c x (representedCells r past oldReset) (f + 6) .inhibit =
+      some (bit ((r.bcmp || manualNow x past) &&
+        decide (threshold c.rawConstant x < (r.q : Int)))) := by
+  have hg : comb c x (representedCells r past oldReset) (f + 5) .overshoot =
+      some (bit (decide (threshold c.rawConstant x < (r.q : Int)))) := by
+    change (((comb c x (representedCells r past oldReset) (f + 1 + 3) .mux).bind fun th =>
+      some [countTV r.q, th]).bind (Prim.relational "a>b" 0).evalComb) = _
+    rw [comb_mux]
+    exact overshoot_eval c.rawConstant x r.q
+  change (do
+    let ins ← [comb c x (representedCells r past oldReset) (f + 5) .resetOr,
+        comb c x (representedCells r past oldReset) (f + 5) .overshoot].mapM id
+    (Prim.logical .and 2 0).evalComb ins) = _
+  rw [comb_resetOr, hg]
+  exact inhibit_eval _ _
+
 theorem advance_represented (c : CoreConfig) (x : Inputs) (r : Regs)
     (past : Word) (oldReset : Bool) :
     advance c x (representedCells r past oldReset) =
@@ -137,13 +164,12 @@ theorem advance_represented (c : CoreConfig) (x : Inputs) (r : Regs)
     rw [comb_resetOr]
     exact counter_step r.q (r.bcmp || manualNow x past)
   | comparison =>
-    change (do
-      let values ←
-        [comb c x (representedCells r past oldReset) (7 + 3) .mux,
-         some (countTV r.q)].mapM id
-      (Prim.relational "a=b" 1).evalComb values) = _
-    rw [comb_mux]
-    exact comparison_eval c.rawConstant x r.q
+    change (Prim.regRE true false 0).stepState (some (bit r.bcmp))
+      [comb c x (representedCells r past oldReset) (6 + 4) .comparison,
+       comb c x (representedCells r past oldReset) (4 + 6) .inhibit] = _
+    rw [comb_comparison, comb_inhibit]
+    exact compReg_step r.bcmp (decide (threshold c.rawConstant x ≤ (r.q : Int)))
+      ((r.bcmp || manualNow x past) && decide (threshold c.rawConstant x < (r.q : Int)))
   | manualDelay => exact advance_manual_delay c x (representedCells r past oldReset)
   | outputDelay =>
     change comb c x (representedCells r past oldReset) (5 + 5) .outputOr = _

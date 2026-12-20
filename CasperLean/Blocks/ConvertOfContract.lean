@@ -375,6 +375,15 @@ theorem delivered_overflow_iff (c : Config) (hp : Productive c) (ins : Inputs) (
   rw [(progress_delivery c hp ins x T s hx hs).2, ← stockFlag_iff c hp (x s) hb]
   cases stockFlag c (x s) <;> simp [flagWord]
 
+/-- Signed input words routed to the standalone converter. The delivered
+flag is exact on the dense run, including a carry introduced by rounding. -/
+theorem dense_delivered_overflow_iff (c : Config) (hp : Productive c) (x : Nat → Nat)
+    (s : Nat) (hb : x s < 2^c.wi.toNat) :
+    let t := s + c.latency.toNat
+    sample ((generated c).run (denseInputs c x t) t) 1 t = some (flagWord true) ↔
+      quantized c (x s) < lower c ∨ upper c < quantized c (x s) :=
+  delivered_overflow_iff c hp _ x _ s (denseInputs_prefix c x _) (Nat.le_refl _) hb
+
 end Casper.ConvertOfFamily
 namespace Casper.ConvertOfFamily.Mask
 

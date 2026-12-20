@@ -93,7 +93,7 @@ theorem event_identity (c : CoreConfig) (xs : Nat → Inputs) (t : Nat) :
 
 theorem successor_event_origin (c : CoreConfig) (xs : Nat → Inputs) (t : Nat) :
     execute c xs (t + 1) = some (bit true) ↔
-      ((((specRegs c.rawConstant xs t).q : Int) = threshold c.rawConstant (xs t)) ∨
+      ((threshold c.rawConstant (xs t) ≤ ((specRegs c.rawConstant xs t).q : Int)) ∨
         manualEdges xs (t + 1) = true) ∧ specReset c.rawConstant xs t = false := by
   rw [execute_eq_bit_iff]
   exact pulse_origin _ _ _
@@ -125,8 +125,10 @@ theorem counter_bound (c : CoreConfig) (xs : Nat → Inputs) (t : Nat) :
 
 theorem comparison_latency (c : CoreConfig) (xs : Nat → Inputs) (t : Nat) :
     cells c xs (t + 1) .comparison =
-      some (bit (decide (((specRegs c.rawConstant xs t).q : Int) =
-        threshold c.rawConstant (xs t)))) := by
+      some (bit (!(specReset c.rawConstant xs t &&
+        decide (threshold c.rawConstant (xs t) < ((specRegs c.rawConstant xs t).q : Int))) &&
+        decide (threshold c.rawConstant (xs t) ≤
+          ((specRegs c.rawConstant xs t).q : Int)))) := by
   rw [state_complete]
   rfl
 
@@ -402,7 +404,7 @@ theorem every_config_productive (c : CoreConfig) :
 
 /-- The installed Constant and the direct software register both implement
 the requested quiet period when programmed with P-2. -/
-theorem requested_period (p : Nat) (lo : 3 ≤ p) (hi : p ≤ 4294967297)
+theorem requested_period (p : Nat) (lo : 2 ≤ p) (hi : p ≤ 4294967297)
     (c : CoreConfig) (k : Word) (write : k.val = p - 2) (t : Nat) :
     execute c (variableQuiet k) t = some (bit (decide (t % p = p - 1))) ∧
     execute ⟨(p : Int) - 2⟩ constantQuiet t = some (bit (decide (t % p = p - 1))) ∧
@@ -465,6 +467,45 @@ theorem frontend_every_config_productive (hash : Frontend.Hash) (c : CoreConfig)
       some c ∧
     ∃ xs : Nat → Inputs, ∀ start, ∃ t, start < t ∧ execute c xs t = some (bit true) :=
   ⟨every_config_reachable hash c lo hi, every_config_productive c⟩
+
+/-- Immediate next-clock wrap when `sync_period_var` is dynamically lowered at or
+below the running `Counter3` value during normal counting (`specReset = false`). -/
+theorem execute_dynamic_reduction_immediate (c : CoreConfig) (xs : Nat → Inputs)
+    (k : Word) (s : Nat)
+    (selected : lsb (xs s).syncPeriodSel = true)
+    (varEq : (xs s).syncPeriodVar = k)
+    (belowCounter : k.val ≤ (specRegs c.rawConstant xs s).q)
+    (noReset : specReset c.rawConstant xs s = false) :
+    execute c xs (s + 1) = some (bit true) ∧
+    cells c xs (s + 2) .counter = some (countTV 0) := by
+  have hth : thresholds c.rawConstant xs s = (k.val : Int) := by
+    simp [thresholds, threshold, selected, varEq]
+  have himm := dynamic_reduction_immediate (thresholds c.rawConstant xs) (manualEdges xs) s
+    noReset (by rw [hth]; exact_mod_cast belowCounter)
+  refine ⟨(execute_eq_bit_iff c xs (s + 1) true).mpr himm.1, ?_⟩
+  rw [state_complete]
+  change some (countTV (regs (thresholds c.rawConstant xs) (manualEdges xs) (s + 2)).q) = _
+  rw [himm.2]
+
+/-- Bounded recovery for every positive threshold, from arbitrary prior history. -/
+theorem execute_dynamic_variable_recovery (c : CoreConfig) (xs : Nat → Inputs)
+    (k : Word) (s : Nat) (positive : 0 < k.val)
+    (selected : ∀ t, s ≤ t → t ≤ s + k.val + 3 → lsb (xs t).syncPeriodSel = true)
+    (stable : ∀ t, s ≤ t → t ≤ s + k.val + 3 → (xs t).syncPeriodVar = k)
+    (quiet : ∀ t, s ≤ t → t ≤ s + k.val + 3 → lsb (xs t).sync = false) :
+    ∃ t, s < t ∧ t ≤ s + k.val + 3 ∧ execute c xs t = some (bit true) := by
+  obtain ⟨t, later, bound, high⟩ :=
+    variable_dynamic_recovery c.rawConstant xs k s positive selected stable quiet
+  exact ⟨t, later, bound, (execute_eq_bit_iff c xs t true).mpr high⟩
+
+theorem execute_dynamic_bounded_recovery (c : CoreConfig) (xs : Nat → Inputs)
+    (k s : Nat) (positive : 0 < k) (legal : k < modulus)
+    (stable : ∀ t, s ≤ t → t ≤ s + k + 3 → thresholds c.rawConstant xs t = (k : Int))
+    (quiet : ∀ t, s ≤ t → t ≤ s + k + 3 → lsb (xs t).sync = false) :
+    ∃ t, s < t ∧ t ≤ s + k + 3 ∧ execute c xs t = some (bit true) := by
+  obtain ⟨t, later, bound, high⟩ :=
+    spec_dynamic_recovery c.rawConstant xs k s positive legal stable quiet
+  exact ⟨t, later, bound, (execute_eq_bit_iff c xs t true).mpr high⟩
 
 theorem execute_bounded_recovery (c : CoreConfig) (xs : Nat → Inputs) (k s : Nat)
     (positive : 0 < k) (legal : k < modulus)
@@ -545,8 +586,7 @@ theorem library_simulation_spec (t : Nat) :
     cases u with
     | zero => rfl
     | succ u => simp [manualEdges, rise, previous, simulationInputs, lsb, startupManual]
-  simp only [specPulse, ht, hm, startupPulse]
-  rfl
+  simp [specPulse, ht, hm, startupPulse]
 
 /-- Unlike quiet initialization, the stored simulation sync=1 causes an output
 at clock zero and shifts the positive-threshold train to multiples of 8960. -/
@@ -563,7 +603,6 @@ theorem library_simulation_count (T : Nat) :
     funext library_simulation_spec
   rw [same]
   simpa using startup_count_through 8958 (by decide) (by norm_num [modulus]) T
-
 
 /-- Validation through actual clocked output, for either numeric path, any
 argument ordering and any cache, including matching and stale constants. -/

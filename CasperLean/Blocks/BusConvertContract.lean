@@ -2,7 +2,7 @@ import CasperLean.Blocks.BusConvertExecution
 import CasperLean.Core.Ports
 
 /-!
-# Independent all-history specification and execution bridge for `bus_convert` (`6989d899`)
+# Independent all-history specification and execution bridge for `bus_convert`
 
 All numerical and overflow-flag clauses are relations on the source event's input bits.
 No public sample contract invokes `transition`, `stateAt`, `outputAt`, `laneConversion`,
@@ -128,9 +128,10 @@ theorem flag_output_exact (c : Configuration) (ty : BusType)
           Nat.sub_zero, firstFlagOutput, hfl]
         by_cases ht : c.latency ≤ time
         · simp only [ho, ht, decide_true, Bool.and_self, ite_true]
-          have hreq : (laneAt c i).requestedTypeOut = true := by
-            unfold flagUsesFirstStage at hfirst
-            cases hrt : (laneAt c i).requestedTypeOut <;> simp [hrt] at hfirst ⊢
+          have hreq := hfirst
+          simp only [flagUsesFirstStage, LaneConfig.usesConvertOf, Bool.and_eq_true,
+            decide_eq_true_eq] at hreq
+          obtain ⟨⟨_, hreq, hsigned⟩, _⟩ := hreq
           have hround : signedUsesRounding (laneAt c i).quantization (laneAt c i).nIn
               (laneAt c i).nOut (laneAt c i).bpIn (laneAt c i).bpOut = true := by
             unfold flagUsesFirstStage at hfirst
@@ -144,7 +145,7 @@ theorem flag_output_exact (c : Configuration) (ty : BusType)
           have hnotle : ¬ signedWbLost (laneAt c i).quantization (laneAt c i).nIn
               (laneAt c i).nOut (laneAt c i).bpIn (laneAt c i).bpOut ≤ 0 := by omega
           unfold flagCombinationalEval flagInputWord laneOverflowFlag signedOverflowFlag
-          simp [hfirst, hreq, hround, hnotle, sourceCircuit, sourceRouting]
+          simp [hfirst, hreq, hsigned, hround, hnotle, sourceCircuit, sourceRouting]
         · simp only [ho, ht, decide_false, Bool.and_false, Bool.false_eq_true, ite_false]
           exact flagCombinationalEval_zero c i
       · have hfl : flagFirstLatency c i = 0 := by simp [flagFirstLatency, hfirst]
@@ -167,18 +168,14 @@ theorem flag_output_exact (c : Configuration) (ty : BusType)
         · simp [ho, ht]
     · have hact0 : flagActive c i = false := by cases h : flagActive c i <;> simp_all
       simp only [hact0, Bool.false_eq_true, ite_false]
-      -- Since c.of = true and flagActive = false, requestedTypeOut = true and signedWbLost <= 0
       unfold flagActive at hact0
-      simp only [ho, Bool.true_and] at hact0
-      cases hrt : (laneAt c i).requestedTypeOut with
-      | false => simp [hrt] at hact0
+      cases hu : (laneAt c i).usesConvertOf with
+      | false => simp [ho, hu] at hact0
       | true =>
-          simp only [hrt, ite_true, decide_eq_false_iff_not] at hact0
-          have hle : signedWbLost (laneAt c i).quantization (laneAt c i).nIn
-              (laneAt c i).nOut (laneAt c i).bpIn (laneAt c i).bpOut ≤ 0 := by omega
-          by_cases ht : c.latency ≤ time
-          · simp [ho, ht, laneOverflowFlag, signedOverflowFlag, hle]
-          · simp [ho, ht]
+          simp only [ho, hu, Bool.true_and, ite_true, decide_eq_false_iff_not] at hact0
+          simp only [LaneConfig.usesConvertOf, Bool.and_eq_true, decide_eq_true_eq] at hu
+          have hle := Int.le_of_not_gt hact0
+          simp [ho, laneOverflowFlag, hu.1, hu.2, signedOverflowFlag, hle]
   · have ho0 : c.of = false := by cases h : c.of <;> simp_all
     simp [flagActive, ho0]
 
@@ -330,6 +327,22 @@ theorem complete_contract (c : Configuration) (ty : BusType)
       exact laneOverflowFlag_contract _ _ _ _ _ _ _ _ hl.1 hl.2.1 hl.2.2.1 hl.2.2.2 hbits
     next h => rfl
 
+/-- End-to-end signed range test on a delivered unsigned lane. The
+comparison uses the unsigned magnitude before output wrapping or saturation. -/
+theorem unsigned_to_signed_delivery_iff (c : Configuration) (ty : BusType)
+    (hc : Valid c) (input : Nat → Input ty) (event : Nat) (i : LaneIndex c)
+    (ho : c.of = true) (hi : (laneAt c i).inputArithmetic = .unsigned)
+    (hs : (laneAt c i).requestedTypeOut = true) :
+    let l := laneAt c i
+    (outputAt (sourceCircuit c ty) input (event + c.latency)).flags i = true ↔
+      ¬ Casper.ComplexConvert.InSignedRange l.nOut
+        (Casper.ComplexConvert.requantize l.quantization
+          (sliceLane c ty i (input event).data : Int) l.bpIn l.bpOut) := by
+  have h := (complete_contract c ty hc input (event + c.latency)).2.1 i
+  simp only [FlagSampleContract, ho, Nat.le_add_left, decide_true, Bool.and_self, ↓reduceIte,
+    Nat.add_sub_cancel, LaneOverflowFlagContract, hs, hi, inputInteger] at h
+  exact h
+
 theorem data_state_cell (c : Configuration) (ty : BusType) (input : Nat → Input ty)
     (time : Nat) (i : LaneIndex c) (cell : Fin c.latency) :
     (stateAt (sourceCircuit c ty) input time).data i cell =
@@ -464,7 +477,7 @@ theorem source_lane_edges (c : Configuration) (i : LaneIndex c) :
     (⟨laneConverterNode c i.val, 1⟩, ⟨.bussify, i.val + 1⟩) ∈ sourceEdges c ∧
     (c.of = true → .overflowJoin ∈ sourceNodes c ∧ .overflowOut ∈ sourceNodes c ∧
       (⟨.overflowJoin, 1⟩, ⟨.overflowOut, 1⟩) ∈ sourceEdges c ∧
-      (if (laneAt c i).requestedTypeOut then
+      (if (laneAt c i).usesConvertOf then
         (⟨.convOf i.val, 2⟩, ⟨.overflowJoin, i.val + 1⟩) ∈ sourceEdges c
       else
         .unsignedNonzero i.val ∈ sourceNodes c ∧
@@ -482,7 +495,7 @@ theorem source_lane_edges (c : Configuration) (i : LaneIndex c) :
     refine ⟨i.val, i.isLt, ?_⟩
     unfold laneConverterNode
     rw [hget]
-    cases hc : c.of <;> cases hrt : (laneAt c i).requestedTypeOut <;> simp [hc, hrt]
+    cases hc : c.of <;> cases hrt : (laneAt c i).usesConvertOf <;> simp [hc, hrt]
   · simp only [sourceEdges, List.mem_append, List.mem_flatMap, List.mem_range]
     left; left; right
     exact ⟨i.val, i.isLt, by simp⟩
@@ -491,7 +504,7 @@ theorem source_lane_edges (c : Configuration) (i : LaneIndex c) :
     exact ⟨i.val, i.isLt, by simp⟩
   · intro hof
     refine ⟨by simp [sourceNodes, hof], by simp [sourceNodes, hof], by simp [sourceEdges, hof], ?_⟩
-    cases hrt : (laneAt c i).requestedTypeOut with
+    cases hrt : (laneAt c i).usesConvertOf with
     | true =>
         simp only [ite_true, sourceEdges, List.mem_append, List.mem_flatMap, List.mem_range]
         left; left; right

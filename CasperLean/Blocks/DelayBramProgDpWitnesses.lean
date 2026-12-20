@@ -18,14 +18,10 @@ def asynchronousSmall : Config := ⟨1, 0, true⟩
 
 def collisionInputs (time : Nat) : Input Nat := ⟨time + 10, 1, true⟩
 
-/-- The smallest nonempty RAM has two addresses. A cross-port collision at
-clock two returns the previous cell under the explicitly resolved old-memory rule. -/
-theorem smallest_ram_old_read_collision :
-    (run synchronousSmall 0 collisionInputs 2).wrAddr = 0 ∧
-    (run synchronousSmall 0 collisionInputs 2).rdAddr = 0 ∧
-    observe synchronousSmall 0 collisionInputs 2 = some ⟨some 0, 10⟩ ∧
-    (step synchronousSmall (run synchronousSmall 0 collisionInputs 2)
-      (collisionInputs 2)).memory 0 = ⟨some 2, 12⟩ := by
+theorem smallest_ram_max_delay :
+    (run synchronousSmall 0 collisionInputs 2).wrAddr = 3 ∧
+    (run synchronousSmall 0 collisionInputs 2).rdAddr = 1 ∧
+    observe synchronousSmall 0 collisionInputs 2 = some ⟨some 0, 10⟩ := by
   decide
 
 /-- One address register and two RAM output registers produce three clocks
@@ -39,13 +35,13 @@ theorem address_cycle_is_not_elided :
     observe cfg 0 inputs 3 = some ⟨some 0, 10⟩ := by
   decide
 
-/-- A permanently low async enable still allows physical-clock writes and reads. -/
-theorem stalled_counter_does_not_stall_data :
-    let inputs := zeroDelayInputs (fun t => t + 10) (fun _ => false)
-    (run asynchronousSmall 0 inputs 2).wrAddr = 0 ∧
-    (run asynchronousSmall 0 inputs 2).memory 0 = ⟨some 1, 11⟩ ∧
-    observe asynchronousSmall 0 inputs 1 = some ⟨some 0, 10⟩ ∧
-    observe asynchronousSmall 0 inputs 2 = some ⟨some 1, 11⟩ := by
+theorem stalled_memory_and_pipeline :
+    let cfg : Config := ⟨2, 1, true⟩
+    let inputs := zeroDelayInputs (fun t => t + 10) (fun t => decide (t ≠ 8))
+    (run cfg 0 inputs 9).wrAddr = 1 ∧
+    (run cfg 0 inputs 9).memory 1 = ⟨some 0, 10⟩ ∧
+    observe cfg 0 inputs 9 = some ⟨some 6, 16⟩ ∧
+    observe cfg 0 inputs 10 = some ⟨some 7, 17⟩ := by
   decide
 
 def retuningConfig : Config := ⟨2, 0, false⟩
@@ -61,45 +57,38 @@ theorem retuning_duplicates_and_reorders :
     observe retuningConfig 0 retuningInputs 4 = some ⟨some 1, 7⟩ := by
   decide
 
-/-- Select address one until the first event has been overwritten at clock four. -/
-def avoidingInputs (time : Nat) : Input Nat := ⟨time + 10, (time + 3) % 4, true⟩
+/-- Skip event zero by first reading an unwritten address, then requesting zero delay. -/
+def avoidingInputs (time : Nat) : Input Nat := ⟨time + 10, if time = 0 then 1 else 0, true⟩
 
-/-- An explicit unbounded loss counterexample: event zero is never delivered.
-The proof uses the later write at address zero, not any assumption about outputs. -/
 theorem retuning_can_lose_an_event_forever (time : Nat) :
     observe retuningConfig 0 avoidingInputs time ≠ some (eventCell avoidingInputs 0) := by
-  intro h
-  by_cases ht : time ≤ 4
-  · have hp : time = 0 ∨ time = 1 ∨ time = 2 ∨ time = 3 ∨ time = 4 := by omega
-    rcases hp with hp | hp | hp | hp | hp <;> subst time <;> revert h <;> decide
-  · have selected := (delivered_event_iff retuningConfig 0 avoidingInputs time 0).mp h
-    have latest : LatestAt retuningConfig avoidingInputs time
-        (readAddress retuningConfig avoidingInputs time) 0 := by
-      simpa [retuningConfig] using selected.2
-    have hzero : writeAddress retuningConfig avoidingInputs 0 = 0 := by decide
-    have hfour : writeAddress retuningConfig avoidingInputs 4 = 0 := by decide
-    have atZero : readAddress retuningConfig avoidingInputs time = 0 := by
-      simpa [hzero] using latest.2.1
-    exact latest.2.2 4 (by decide) (by omega) (by simpa [hfour] using atZero)
+  match time with
+  | 0 | 1 => decide
+  | t + 2 =>
+    have h := zero_delay_delivery retuningConfig 0 avoidingInputs (t+1)
+      (by simp [avoidingInputs]) (fun _ => rfl)
+    intro he
+    have bad := eventCell_injective avoidingInputs (Option.some.inj (h.symm.trans he))
+    omega
 
 /-- The zero-delay useful-operation theorem preserves words at every width,
 including the degenerate zero-bit payload type, without interpreting signedness. -/
 theorem all_payload_widths_preserved (cfg : Config) (width : Nat)
-    (data : Nat → BitVec width) (enable : Nat → Bool) (time : Nat) :
-    dout cfg (0 : BitVec width) (zeroDelayInputs data enable)
+    (data : Nat → BitVec width) (time : Nat) :
+    dout cfg (0 : BitVec width) (fixedDelayInputs data 0)
       (time + 1 + cfg.latency) = some (data time) := by
   unfold dout
-  rw [zero_delay_stream_contract]
+  rw [fixed_delay_stream_contract _ _ _ _ (depth_positive cfg)]
   rfl
 
 /-- Packing is a data-path invariant: both lanes, metadata and their identity
-are copied together for arbitrary values and arbitrary enable histories. -/
+are copied together for arbitrary values and continuous service. -/
 theorem pair_and_metadata_preserved (cfg : Config) (zero : α × β × γ)
-    (data : Nat → α × β × γ) (enable : Nat → Bool) (time : Nat) :
-    dout cfg zero (zeroDelayInputs data enable) (time + 1 + cfg.latency) =
+    (data : Nat → α × β × γ) (time : Nat) :
+    dout cfg zero (fixedDelayInputs data 0) (time + 1 + cfg.latency) =
       some (data time) := by
   unfold dout
-  rw [zero_delay_stream_contract]
+  rw [fixed_delay_stream_contract _ _ _ _ (depth_positive cfg)]
   rfl
 
 /-- Zero RAM width is a successful empty interface, including negative latency
@@ -113,7 +102,7 @@ theorem empty_branch_priority_witness :
 theorem smallest_positive_parameter_witness :
     Source.classify ⟨1, 0, "on"⟩ = .runtime ⟨1, 0, true⟩ ∧
     Source.classify ⟨1, 0, "off"⟩ = .runtime ⟨1, 0, false⟩ ∧
-    asynchronousSmall.depth = 2 := by
+    asynchronousSmall.depth = 4 := by
   decide
 
 end CasperLean.DelayBramProgDp

@@ -23,11 +23,7 @@ def quietPulse (k : Nat) (t : Nat) : Bool :=
   pulse (fun _ => (k : Int)) (fun _ => false) t
 
 theorem regs_ext {a b : Regs} (hq : a.q = b.q) (hb : a.bcmp = b.bcmp) : a = b := by
-  cases a
-  cases b
-  cases hq
-  cases hb
-  rfl
+  cases a; cases b; cases hq; cases hb; rfl
 
 theorem rise_no_consecutive (a : Nat → Bool) (t : Nat) (high : rise a t = true) :
     rise a (t + 1) = false := by
@@ -101,16 +97,18 @@ theorem reset_cause (threshold : Nat → Int) (manual : Nat → Bool) (t : Nat) 
 
 theorem comparison_cause (threshold : Nat → Int) (manual : Nat → Bool) (t : Nat) :
     (regs threshold manual (t + 1)).bcmp = true ↔
-      ((regs threshold manual t).q : Int) = threshold t := by
-  simp [bcmp_succ]
+      ¬ (resetAt threshold manual t = true ∧ threshold t < ((regs threshold manual t).q : Int)) ∧
+      threshold t ≤ ((regs threshold manual t).q : Int) := by
+  cases h : resetAt threshold manual t <;> simp [bcmp_succ, h]
 
 /-- Every successor-clock output has a named cause and a low preceding cause.
 The automatic cause refers to the preceding counter/threshold sample. -/
 theorem pulse_origin (threshold : Nat → Int) (manual : Nat → Bool) (t : Nat) :
     pulse threshold manual (t + 1) = true ↔
-      ((((regs threshold manual t).q : Int) = threshold t) ∨ manual (t + 1) = true) ∧
+      ((threshold t ≤ ((regs threshold manual t).q : Int)) ∨ manual (t + 1) = true) ∧
       resetAt threshold manual t = false := by
-  simp [pulse, rise, previous, resetAt, bcmp_succ]
+  rw [pulse_iff, previous, reset_cause, bcmp_succ]
+  cases resetAt threshold manual t <;> simp
 
 theorem manual_delivery (threshold : Nat → Int) (manual : Nat → Bool) (t : Nat)
     (event : manual t = true) (separate : previous (resetAt threshold manual) t = false) :
@@ -124,35 +122,17 @@ theorem merged_cause_not_duplicate (threshold : Nat → Int) (manual : Nat → B
     pulse threshold manual (t + 1) = false := by
   simp [pulse, rise, previous, earlier]
 
-theorem negative_comparison (threshold : Nat → Int) (manual : Nat → Bool)
-    (negative : ∀ t, threshold t < 0) (t : Nat) :
-    (regs threshold manual t).bcmp = false := by
-  cases t with
-  | zero => rfl
-  | succ t =>
-      rw [bcmp_succ]
-      apply decide_eq_false_iff_not.mpr
-      have nonnegative : 0 ≤ ((regs threshold manual t).q : Int) := Int.natCast_nonneg _
-      have hn := negative t
-      omega
-
-theorem negative_reset (threshold : Nat → Int) (manual : Nat → Bool)
-    (negative : ∀ t, threshold t < 0) (t : Nat) :
-    resetAt threshold manual t = manual t := by
-  simp [resetAt, negative_comparison threshold manual negative t]
-
-theorem negative_pulse (threshold : Nat → Int) (manual : Nat → Bool)
-    (negative : ∀ t, threshold t < 0) (t : Nat) :
-    pulse threshold manual t = rise manual t := by
-  have same : resetAt threshold manual = manual :=
-    funext (negative_reset threshold manual negative)
-  simp only [pulse, same]
-
-theorem negative_no_automatic_pulse (threshold : Nat → Int)
-    (negative : ∀ t, threshold t < 0) (t : Nat) :
-    pulse threshold (fun _ => false) t = false := by
-  rw [negative_pulse threshold (fun _ => false) negative t]
-  simp [rise]
+/-- Immediate wrap when `sync_period_var` is dynamically lowered at or below `q`. -/
+theorem dynamic_reduction_immediate (threshold : Nat → Int) (manual : Nat → Bool) (t : Nat)
+    (noReset : resetAt threshold manual t = false)
+    (belowCounter : threshold t ≤ ((regs threshold manual t).q : Int)) :
+    pulse threshold manual (t + 1) = true ∧
+    (regs threshold manual (t + 2)).q = 0 := by
+  have hp : pulse threshold manual (t + 1) = true :=
+    (pulse_origin threshold manual t).mpr ⟨Or.inl belowCounter, noReset⟩
+  have hr1 : resetAt threshold manual (t + 1) = true :=
+    ((pulse_iff threshold manual (t + 1)).mp hp).1
+  exact ⟨hp, reset_priority threshold manual (t + 1) hr1⟩
 
 /-- Zero threshold plus an initial manual cause latches the delayed comparison
 high.  Later manual controls may be arbitrary. -/
@@ -180,6 +160,66 @@ theorem zero_initial_manual_only_pulse (threshold : Nat → Int) (manual : Nat �
   have same : resetAt threshold manual = fun _ => true :=
     funext (zero_initial_manual_reset threshold manual zero initialManual)
   cases t <;> simp [pulse, same, rise, previous, initialManual]
+
+/-- State transition of the original registered equality detector. -/
+def equalityTick (k : Int) (manual : Bool) (s : Regs) : Regs :=
+  ⟨if s.bcmp || manual then 0 else (s.q + 1) % modulus, decide ((s.q : Int) = k)⟩
+
+/-- On reset the new comparator captures equality only. This includes a
+manual edge asserted in the second step of a period update. -/
+theorem reset_matches_equality (k : Int) (manual : Bool) (s : Regs)
+    (reset : (s.bcmp || manual) = true) :
+    tick k manual s = equalityTick k manual s := by
+  refine regs_ext rfl ?_
+  simp only [tick, equalityTick, reset, Bool.true_and]
+  by_cases he : (s.q : Int) = k
+  · simp [he]
+  · by_cases hl : k < (s.q : Int)
+    · simp [he, hl]
+    · have hn : ¬ k ≤ (s.q : Int) := by omega
+      simp [he, hn]
+
+/-- If a period write is followed by a manual edge, both machines reset on
+that second clock, with identical cause and identical following state. -/
+theorem two_step_reset (k next : Int) (s : Regs) (manual : Bool) :
+    ((tick k manual s).bcmp || true) = ((equalityTick k manual s).bcmp || true) ∧
+    tick next true (tick k manual s) = equalityTick next true (equalityTick k manual s) := by
+  rw [reset_matches_equality _ true _ (by simp)]
+  simp [equalityTick, tick]
+
+/-- For constant thresholds the state stays at or below k unless already
+resetting. Hence every cycle, including any manual edge, is bit-identical. -/
+theorem constant_matches_equality (k : Nat) (manual : Nat → Bool) (t : Nat) :
+    let r := regs (fun _ => (k : Int)) manual t
+    (r.bcmp = false → r.q ≤ k) ∧
+    tick k (manual t) r = equalityTick k (manual t) r := by
+  have eq : ∀ (r : Regs) (m : Bool), (r.bcmp = false → r.q ≤ k) →
+      tick k m r = equalityTick k m r := by
+    intro r m h
+    by_cases hr : (r.bcmp || m) = true
+    · exact reset_matches_equality _ _ _ hr
+    have hq := h (by simpa using (Bool.or_eq_false_iff.mp (Bool.eq_false_iff.mpr hr)).1)
+    refine regs_ext rfl ?_
+    simp only [tick, equalityTick, Bool.eq_false_iff.mpr hr, Bool.false_and, Bool.not_false, Bool.true_and]
+    by_cases he : (r.q : Int) = k
+    · simp [he]
+    · have hn : ¬ (k : Int) ≤ (r.q : Int) := by omega
+      simp [he, hn]
+  induction t with
+  | zero => exact ⟨fun _ => Nat.zero_le _, eq _ _ (fun _ => Nat.zero_le _)⟩
+  | succ t ih =>
+    dsimp only at ih ⊢
+    rw [regs_succ, ih.2]
+    suffices h : (equalityTick k (manual t) (regs (fun _ => (k : Int)) manual t)).bcmp = false →
+        (equalityTick k (manual t) (regs (fun _ => (k : Int)) manual t)).q ≤ k from
+      ⟨h, eq _ _ h⟩
+    simp only [equalityTick, decide_eq_false_iff_not]
+    intro hn
+    split
+    · exact Nat.zero_le _
+    · rename_i hr
+      have hq := ih.1 (Bool.or_eq_false_iff.mp (Bool.eq_false_iff.mpr hr)).1
+      exact Nat.le_trans (Nat.mod_le _ _) (by omega)
 
 /-- Legal delivered-input witness selecting the full variable word and keeping
 the manual input low on every clock. -/
@@ -239,30 +279,22 @@ theorem quietClosed_step (k : Nat) (legal : k < modulus) (t : Nat) :
     tick (k : Int) false (quietClosed k t) = quietClosed k (t + 1) := by
   by_cases last : phase k t = k + 1
   · have next : phase k (t + 1) = 0 := by simp [phase_succ, last]
-    have unequal : phase k t % modulus ≠ k := by
+    have hne : (k+1) % modulus ≠ k := by
       intro h
-      have eq := (short_mod_eq k (phase k t) legal (by omega)).mp h
+      have := (short_mod_eq k (k+1) legal le_rfl).mp h
       omega
-    have unequalInt : ((phase k t % modulus : Nat) : Int) ≠ (k : Int) := by
-      intro h
-      apply unequal
-      omega
-    have unequalLast : (((k + 1) % modulus : Nat) : Int) ≠ (k : Int) := by
-      simpa only [last] using unequalInt
+    have hi : ((k : Int) + 1) % (modulus : Int) ≠ (k : Int) := by
+      exact_mod_cast hne
     simp [quietClosed, tick, last, next]
-    simpa only [Int.natCast_emod, Int.natCast_add, Int.natCast_one] using unequalLast
+    omega
   · have bound := phase_bound k t
     have small : phase k t < modulus := by omega
     have current : phase k t % modulus = phase k t := Nat.mod_eq_of_lt small
     have next : phase k (t + 1) = phase k t + 1 := by simp [phase_succ, last]
     apply regs_ext
     · simp [quietClosed, tick, last, current, next]
-    · have comparison :
-          decide ((phase k t : Int) = (k : Int)) =
-            decide (phase k t + 1 = k + 1) := by
-        apply Bool.decide_congr
-        constructor <;> intro h <;> omega
-      simpa only [quietClosed, tick, current, next] using comparison
+    · simp [quietClosed, tick, last, current, next]
+      omega
 
 /-- Exact quiet-start state, including the maximum unsigned threshold's wrap.
 Both k=0 and k=2^32-1 are covered. -/
@@ -373,11 +405,8 @@ theorem quiet_count_before_identity (k : Nat) (legal : k < modulus) (n : Nat) :
     countBefore (quietPulse k) (pulsePos k n) = n := by
   rw [quiet_count k legal]
   apply Nat.div_eq_of_lt_le
-  · unfold pulsePos
-    omega
-  · rw [Nat.add_mul]
-    unfold pulsePos
-    omega
+  · unfold pulsePos; omega
+  · rw [Nat.add_mul]; unfold pulsePos; omega
 
 theorem quiet_count_after_identity (k : Nat) (legal : k < modulus) (n : Nat) :
     countBefore (quietPulse k) (pulsePos k n + 1) = n + 1 := by
@@ -392,11 +421,9 @@ theorem quiet_delivery_after (k : Nat) (legal : k < modulus) (start : Nat) :
   refine ⟨pulsePos k n, ?_, ?_, quiet_pulse_at_identity k legal n⟩
   · have division := Nat.div_add_mod' (start + 1) (k + 2)
     have bound := Nat.mod_lt (start + 1) (show 0 < k + 2 by omega)
-    dsimp [n, pulsePos]
-    omega
+    dsimp [n, pulsePos]; omega
   · have division := Nat.div_add_mod' (start + 1) (k + 2)
-    dsimp [n, pulsePos]
-    omega
+    dsimp [n, pulsePos]; omega
 
 theorem quiet_unbounded_delivery (k : Nat) (legal : k < modulus) :
     ∀ start, ∃ t, start < t ∧ quietPulse k t = true := by
@@ -452,28 +479,16 @@ theorem counter_free_segment (threshold : Nat → Int) (manual : Nat → Bool) (
         _ = ((regs threshold manual s).q + (n + 1)) % modulus := by
           rw [Nat.add_assoc]
 
-theorem modular_hit (q k : Nat) (counterBound : q < modulus) (legal : k < modulus) :
-    ∃ d, d < modulus ∧ (q + d) % modulus = k := by
-  by_cases before : q ≤ k
-  · refine ⟨k - q, by omega, ?_⟩
-    have same : q + (k - q) = k := by omega
-    rw [same, Nat.mod_eq_of_lt legal]
-  · refine ⟨modulus - q + k, by omega, ?_⟩
-    have same : q + (modulus - q + k) = modulus + k := by omega
-    rw [same, Nat.add_mod_left, Nat.mod_eq_of_lt legal]
-
-/-- Recovery is a finite input-side guarantee.  Earlier history is arbitrary.
-Both stable threshold and quiet manual service are required throughout the
-inclusive interval [s,s+2^32+2].  Strict positivity is essential: the zero
-threshold/manual-start counterexample above would refute this theorem. -/
-theorem positive_threshold_recovery (threshold : Nat → Int) (manual : Nat → Bool)
+/-- From any history a new stable positive threshold gives a pulse within
+k+3 clocks. Threshold zero retains the original manual-start latch. -/
+theorem dynamic_threshold_recovery (threshold : Nat → Int) (manual : Nat → Bool)
     (k s : Nat) (positive : 0 < k) (legal : k < modulus)
-    (stable : ∀ t, s ≤ t → t ≤ s + modulus + 2 → threshold t = (k : Int))
-    (quiet : ∀ t, s ≤ t → t ≤ s + modulus + 2 → manual t = false) :
-    ∃ t, s < t ∧ t ≤ s + modulus + 2 ∧ pulse threshold manual t = true := by
+    (stable : ∀ t, s ≤ t → t ≤ s + k + 3 → threshold t = (k : Int))
+    (quiet : ∀ t, s ≤ t → t ≤ s + k + 3 → manual t = false) :
+    ∃ t, s < t ∧ t ≤ s + k + 3 ∧ pulse threshold manual t = true := by
   classical
   by_contra absent
-  have noPulse : ∀ t, s < t → t ≤ s + modulus + 2 → pulse threshold manual t = false := by
+  have noPulse : ∀ t, s < t → t ≤ s + k + 3 → pulse threshold manual t = false := by
     intro t lower upper
     cases value : pulse threshold manual t with
     | false => rfl
@@ -490,41 +505,74 @@ theorem positive_threshold_recovery (threshold : Nat → Int) (manual : Nat → 
           (noPulse (s + 1) (by omega) (by omega))
         have zeroCount := reset_priority threshold manual s atZero
         have thresholdAtOne := stable (s + 1) (by omega) (by omega)
-        have comparison : (regs threshold manual (s + 2)).bcmp = false := by
-          simpa [Nat.add_assoc, zeroCount, thresholdAtOne,
-            show (0 : Int) ≠ (k : Int) by omega] using bcmp_succ threshold manual (s + 1)
+        have cleared : (regs threshold manual (s + 2)).bcmp = false := by
+          simpa [Nat.add_assoc, zeroCount, thresholdAtOne, Nat.ne_of_gt positive] using
+            bcmp_succ threshold manual (s + 1)
         have lowManual := quiet (s + 2) (by omega) (by omega)
-        simp [resetAt, comparison, lowManual] at value
-  have lowSegment : ∀ n, n ≤ modulus → resetAt threshold manual (s + 2 + n) = false := by
-    intro n bound
-    apply reset_stays_low threshold manual (s + 2) n low
-    intro j hj
-    exact noPulse (s + 2 + j + 1) (by omega) (by omega)
-  obtain ⟨d, distance, hit⟩ :=
-    modular_hit (regs threshold manual (s + 2)).q k
-      (q_bound threshold manual (s + 2)) legal
-  have countAtHit : (regs threshold manual (s + 2 + d)).q = k :=
-    (counter_free_segment threshold manual (s + 2) d
-      (fun j hj => lowSegment j (by omega))).trans hit
-  have thresholdAtHit := stable (s + 2 + d) (by omega) (by omega)
-  have comparison : (regs threshold manual (s + 2 + (d + 1))).bcmp = true := by
-    rw [show s + 2 + (d + 1) = (s + 2 + d) + 1 by omega, bcmp_succ,
-      countAtHit, thresholdAtHit]
-    simp
-  have high : resetAt threshold manual (s + 2 + (d + 1)) = true := by
-    simp [resetAt, comparison]
-  have lowAgain := lowSegment (d + 1) (by omega)
-  rw [high] at lowAgain
-  cases lowAgain
+        simp [resetAt, cleared, lowManual] at value
+  by_cases alreadyAbove : k ≤ (regs threshold manual (s + 2)).q
+  · have th2 := stable (s + 2) (by omega) (by omega)
+    have hp := (dynamic_reduction_immediate threshold manual (s + 2) low
+      (by rw [th2]; exact_mod_cast alreadyAbove)).1
+    have hno := noPulse (s + 3) (by omega) (by omega)
+    rw [show s + 2 + 1 = s + 3 by omega] at hp
+    rw [hp] at hno
+    cases hno
+  · let d := k - (regs threshold manual (s + 2)).q
+    have hd_le : d ≤ k := Nat.sub_le _ _
+    have lowSegment : ∀ n, n ≤ d + 1 → resetAt threshold manual (s + 2 + n) = false := by
+      intro n bound
+      apply reset_stays_low threshold manual (s + 2) n low
+      intro j hj
+      exact noPulse (s + 2 + j + 1) (by omega) (by omega)
+    have countAtHit : (regs threshold manual (s + 2 + d)).q = k := by
+      rw [counter_free_segment threshold manual (s + 2) d (fun j hj => lowSegment j (by omega))]
+      have hsum : (regs threshold manual (s + 2)).q + d = k := by omega
+      rw [hsum, Nat.mod_eq_of_lt legal]
+    have thresholdAtHit := stable (s + 2 + d) (by omega) (by omega)
+    have lowAtHit := lowSegment d (by omega)
+    have comparison : (regs threshold manual (s + 2 + (d + 1))).bcmp = true := by
+      rw [show s + 2 + (d + 1) = (s + 2 + d) + 1 by omega, bcmp_succ,
+        lowAtHit, countAtHit, thresholdAtHit]
+      simp
+    have high : resetAt threshold manual (s + 2 + (d + 1)) = true := by
+      simp [resetAt, comparison]
+    have lowAgain := lowSegment (d + 1) (by omega)
+    rw [high] at lowAgain
+    cases lowAgain
+
+/-- Recovery is a finite input-side guarantee.  Earlier history is arbitrary.
+Both stable threshold and quiet manual service are required throughout the
+inclusive interval [s,s+2^32+2].  Strict positivity is essential: the zero
+threshold/manual-start counterexample above would refute this theorem. -/
+theorem positive_threshold_recovery (threshold : Nat → Int) (manual : Nat → Bool)
+    (k s : Nat) (positive : 0 < k) (legal : k < modulus)
+    (stable : ∀ t, s ≤ t → t ≤ s + modulus + 2 → threshold t = (k : Int))
+    (quiet : ∀ t, s ≤ t → t ≤ s + modulus + 2 → manual t = false) :
+    ∃ t, s < t ∧ t ≤ s + modulus + 2 ∧ pulse threshold manual t = true := by
+  obtain ⟨t, h1, h2, hp⟩ := dynamic_threshold_recovery threshold manual k s positive legal
+    (fun t lo hi => stable t lo (by omega))
+    (fun t lo hi => quiet t lo (by omega))
+  exact ⟨t, h1, by omega, hp⟩
+
+theorem spec_dynamic_recovery (raw : Int) (xs : Nat → Inputs) (k s : Nat)
+    (positive : 0 < k) (legal : k < modulus)
+    (stable : ∀ t, s ≤ t → t ≤ s + k + 3 → thresholds raw xs t = (k : Int))
+    (quiet : ∀ t, s ≤ t → t ≤ s + k + 3 → lsb (xs t).sync = false) :
+    ∃ t, s < t ∧ t ≤ s + k + 3 ∧ specPulse raw xs t = true := by
+  apply dynamic_threshold_recovery (thresholds raw xs) (manualEdges xs) k s positive legal stable
+  intro t lower upper
+  simp [manualEdges, rise, quiet t lower upper]
 
 theorem spec_positive_recovery (raw : Int) (xs : Nat → Inputs) (k s : Nat)
     (positive : 0 < k) (legal : k < modulus)
     (stable : ∀ t, s ≤ t → t ≤ s + modulus + 2 → thresholds raw xs t = (k : Int))
     (quiet : ∀ t, s ≤ t → t ≤ s + modulus + 2 → lsb (xs t).sync = false) :
     ∃ t, s < t ∧ t ≤ s + modulus + 2 ∧ specPulse raw xs t = true := by
-  apply positive_threshold_recovery (thresholds raw xs) (manualEdges xs) k s positive legal stable
-  intro t lower upper
-  simp [manualEdges, rise, quiet t lower upper]
+  obtain ⟨t, h1, h2, hp⟩ := spec_dynamic_recovery raw xs k s positive legal
+    (fun t lo hi => stable t lo (by omega))
+    (fun t lo hi => quiet t lo (by omega))
+  exact ⟨t, h1, by omega, hp⟩
 
 /-- Arbitrary-Int fixed constants are included, with their unsigned saturation.
 Only the input service interval is constrained; all earlier controls may vary. -/
@@ -545,15 +593,28 @@ theorem fixed_positive_recovery (raw : Int) (xs : Nat → Inputs) (s : Nat)
   rw [thresholds, threshold_fixed raw (xs t) (fixed t lower upper)]
   exact convert.symm
 
+theorem variable_dynamic_recovery (raw : Int) (xs : Nat → Inputs) (k : Word) (s : Nat)
+    (positive : 0 < k.val)
+    (selected : ∀ t, s ≤ t → t ≤ s + k.val + 3 → lsb (xs t).syncPeriodSel = true)
+    (stable : ∀ t, s ≤ t → t ≤ s + k.val + 3 → (xs t).syncPeriodVar = k)
+    (quiet : ∀ t, s ≤ t → t ≤ s + k.val + 3 → lsb (xs t).sync = false) :
+    ∃ t, s < t ∧ t ≤ s + k.val + 3 ∧ specPulse raw xs t = true := by
+  apply spec_dynamic_recovery raw xs k.val s positive k.isLt _ quiet
+  intro t lower upper
+  rw [thresholds, threshold_variable raw (xs t) (selected t lower upper), stable t lower upper]
+
 theorem variable_positive_recovery (raw : Int) (xs : Nat → Inputs) (k : Word) (s : Nat)
     (positive : 0 < k.val)
     (selected : ∀ t, s ≤ t → t ≤ s + modulus + 2 → lsb (xs t).syncPeriodSel = true)
     (stable : ∀ t, s ≤ t → t ≤ s + modulus + 2 → (xs t).syncPeriodVar = k)
     (quiet : ∀ t, s ≤ t → t ≤ s + modulus + 2 → lsb (xs t).sync = false) :
     ∃ t, s < t ∧ t ≤ s + modulus + 2 ∧ specPulse raw xs t = true := by
-  apply spec_positive_recovery raw xs k.val s positive k.isLt _ quiet
-  intro t lower upper
-  rw [thresholds, threshold_variable raw (xs t) (selected t lower upper), stable t lower upper]
+  have hk : k.val < modulus := k.isLt
+  obtain ⟨t, h1, h2, hp⟩ := variable_dynamic_recovery raw xs k s positive
+    (fun t lo hi => selected t lo (by omega))
+    (fun t lo hi => stable t lo (by omega))
+    (fun t lo hi => quiet t lo (by omega))
+  exact ⟨t, h1, by omega, hp⟩
 
 /-- Stable positive-threshold input service eventually gives unbounded output
 progress.  The service hypothesis mentions inputs only. -/
@@ -564,7 +625,7 @@ theorem spec_eventually_stable_unbounded (raw : Int) (xs : Nat → Inputs) (k s 
     ∀ start, ∃ t, start < t ∧ specPulse raw xs t = true := by
   intro start
   obtain ⟨t, later, _, high⟩ :=
-    spec_positive_recovery raw xs k (max s start) positive legal
+    spec_dynamic_recovery raw xs k (max s start) positive legal
       (fun t lower _ => stable t (le_trans (le_max_left _ _) lower))
       (fun t lower _ => quiet t (le_trans (le_max_left _ _) lower))
   exact ⟨t, lt_of_le_of_lt (le_max_right s start) later, high⟩
@@ -581,7 +642,8 @@ theorem fixed_eventually_stable_unbounded (raw : Int) (xs : Nat → Inputs) (s :
       (fun t lower _ => quiet t (le_trans (le_max_left _ _) lower))
   exact ⟨t, lt_of_le_of_lt (le_max_right s start) later, high⟩
 
-/-- A held-high sync word supplies exactly the startup manual edge. -/
+/-- A held-high sync word supplies the startup manual edge; clearing `CompReg`
+on reset makes even `k = 0` periodic without latching! -/
 def startupManual (t : Nat) : Bool := decide (t = 0)
 
 def startupPulse (k t : Nat) : Bool :=
@@ -594,9 +656,7 @@ theorem startup_regs_shift (k : Nat) (positive : 0 < k) (t : Nat) :
       change tick (k : Int) true initialRegs = initialRegs
       apply regs_ext
       · rfl
-      · change decide ((0 : Int) = (k : Int)) = false
-        apply decide_eq_false_iff_not.mpr
-        omega
+      · simp [tick, initialRegs, Nat.ne_of_gt positive]
   | succ t ih =>
       change tick (k : Int) (startupManual (t + 1))
         (regs (fun _ => (k : Int)) startupManual (t + 1)) =

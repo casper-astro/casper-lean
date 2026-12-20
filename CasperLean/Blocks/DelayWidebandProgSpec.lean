@@ -30,7 +30,7 @@ def effectiveSpec (c : RuntimeConfig) (seed : ControlState)
 
 def quotientSpec (c : RuntimeConfig) (seed : ControlState)
     (xs : Nat → Input α) (t : Nat) : Nat :=
-  (effectiveSpec c seed xs t / lanes c) % depth c
+  (effectiveSpec c seed xs t / lanes c) % addressDepth c
 
 def remainderSpec (c : RuntimeConfig) (seed : ControlState)
     (xs : Nat → Input α) (t : Nat) : Nat :=
@@ -43,7 +43,7 @@ def carrySpec (c : RuntimeConfig) (seed : ControlState)
 def addressSpec (c : RuntimeConfig) (seed : ControlState)
     (xs : Nat → Input α) (t lane : Nat) : Nat :=
   if lane = 0 then quotientSpec c seed xs t
-  else (quotientSpec c seed xs t + if carrySpec c seed xs t lane then 1 else 0) % depth c
+  else (quotientSpec c seed xs t + if carrySpec c seed xs t lane then 1 else 0) % addressDepth c
 
 /-- A pipeline register at index i contains exactly the input from i+1 clocks
 ago, or the corresponding explicit startup register. -/
@@ -55,13 +55,25 @@ def delayed {β : Type} (latency : Nat) (initial : Nat → β)
     (history : Nat → β) (t : Nat) : β :=
   if latency ≤ t then history (t - latency) else initial (latency - t - 1)
 
+/-- Backwards lookup by accepted edges. Stalls consume no history slots. -/
+def enabledHistory {β : Type} (c : RuntimeConfig) (xs : Nat → Input α)
+    (initial history : Nat → β) : Nat → Nat → β
+  | 0, i => initial i
+  | t+1, i =>
+    if !c.async || (xs t).enable then
+      if i = 0 then history t else enabledHistory c xs initial history t (i-1)
+    else enabledHistory c xs initial history t i
+
+def Continuous (c : RuntimeConfig) (xs : Nat → Input α) : Prop :=
+  ∀ t, (!c.async || (xs t).enable) = true
+
 def controlSpec (c : RuntimeConfig) (seed : ControlState)
     (xs : Nat → Input α) (t : Nat) : ControlState where
   delayReg := registerSpec seed xs t
   adder := adderSpec c seed xs t
-  selectorPipe := pipelineSpec seed.selectorPipe (remainderSpec c seed xs) t
+  selectorPipe := enabledHistory c xs seed.selectorPipe (remainderSpec c seed xs) t
   syncPipe := pipelineSpec seed.syncPipe (fun k => (xs k).sync) t
-  enablePipe := pipelineSpec seed.enablePipe (fun k => (xs k).enable) t
+  enablePipe := enabledHistory c xs seed.enablePipe (fun k => (xs k).enable) t
 
 def spControlSpec (c : RuntimeConfig) (seed : Seed α) (xs : Nat → Input α)
     (lane t : Nat) : Casper.DelayBramProg.Control :=
@@ -81,10 +93,11 @@ def bankSpec (c : RuntimeConfig) (zero : α) (seed : Seed α)
 
 def barrelInputSpec (c : RuntimeConfig) (zero : α) (seed : Seed α)
     (xs : Nat → Input α) (t : Nat) : Casper.Blocks.BarrelSwitcher.Input (Option (Sample α)) where
-  sel := delayed (selectorLatency c) seed.control.selectorPipe
-    (remainderSpec c seed.control xs) t
+  sel := enabledHistory c xs seed.control.selectorPipe (remainderSpec c seed.control xs) t
+    (selectorLatency c - 1)
   sync := delayed (syncLatency c) seed.control.syncPipe (fun k => (xs k).sync) t
-  en := delayed (syncLatency c) seed.control.enablePipe (fun k => (xs k).enable) t
+  en := (xs t).enable && enabledHistory c xs seed.control.enablePipe
+    (fun k => (xs k).enable) t (syncLatency c - 1)
   data := fun lane => bankSpec c zero seed xs t (reverseLane c lane)
 
 /-- Closed public contract, including startup and each distinct input event. -/
@@ -104,7 +117,7 @@ def BankService (c : RuntimeConfig) (seed : Seed α) (xs : Nat → Input α)
   if c.singlePort then
     Casper.DelayBramProg.origin (Casper.DelayBramProg.addressAt (spConfig c)
       (seed.sp lane) (spControlSpec c seed xs lane)) readTime = some event
-  else CasperLean.DelayBramProgDp.LatestAt (dpConfig c) (dpInputSpec c seed xs lane)
+  else Continuous c xs ∧ CasperLean.DelayBramProgDp.LatestAt (dpConfig c) (dpInputSpec c seed xs lane)
     readTime (CasperLean.DelayBramProgDp.readAddress (dpConfig c)
       (dpInputSpec c seed xs lane) readTime) event
 

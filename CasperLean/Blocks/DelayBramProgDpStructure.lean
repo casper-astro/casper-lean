@@ -22,16 +22,16 @@ namespace CasperLean.DelayBramProgDp.Source
 
 def catalogEntry : String := "casper_library_delays/delay_bram_prog_dp"
 
-def sourceRevision : String := "a56efef5066d816749dc5829c07173ad4dae4bdf"
+def sourceRevision : String := "a181a2872ccaace36670f217adc313c27888a39e"
 
-def sourceRef : String := "refs/heads/m2025a"
+def sourceRef : String := "refs/heads/fix/nonb4-bus-delay"
 
 def initializerPath : String := "casper_library/delay_bram_prog_dp_init.m"
 
 def libraryPath : String := "casper_library/casper_library_delays.slx"
 
 def initializerSha256 : String :=
-  "1fd65e0ca01692a16870f3ab3b623073600551c5004ae6704b11df2be4a6568c"
+  "89b8f9e117230fd3d13520d5b9404ede6f7d7d470e74e06e68494fc83fec27c2"
 
 def librarySha256 : String :=
   "dcdb6e059f6affb09214f1020b7c250e82c8e5f39983abf8bfd3cbae73031211"
@@ -229,7 +229,7 @@ inductive ParameterKey where
   | port | position | nBits | useBehavioralHDL | useRpm | enable
   | mode | latency | precision | binPoint | guiDataType | arithType
   | explicitPeriod | constValue | depth | initVector | writeModeB | optimize
-  | startCount | writeModeA | quantization | overflow
+  | enA | enB | startCount | writeModeA | quantization | overflow
   deriving DecidableEq, BEq, Repr
 
 def ParameterKey.sourceName : ParameterKey → String
@@ -251,6 +251,8 @@ def ParameterKey.sourceName : ParameterKey → String
   | .initVector => "initVector"
   | .writeModeB => "write_mode_B"
   | .optimize => "optimize"
+  | .enA => "en_a"
+  | .enB => "en_b"
   | .startCount => "start_count"
   | .writeModeA => "write_mode_A"
   | .quantization => "quantization"
@@ -261,10 +263,10 @@ inductive ParameterValue where
   | integer (value : Int)
   | text (value : String)
   | rectangle (left top right bottom : Nat)
-  | ramBits
+  | addressBits
   | bramLatency
   | async
-  | twoPowRamBits
+  | twoPowAddressBits
   deriving DecidableEq, BEq, Repr
 
 structure Node where
@@ -293,21 +295,22 @@ def enableNode : Node :=
 
 def counterNode : Node :=
   ⟨.writeAddress, .counter,
-    [(.nBits, .ramBits), (.useBehavioralHDL, .text "on"),
+    [(.nBits, .addressBits), (.startCount, .integer 1), (.useBehavioralHDL, .text "on"),
      (.useRpm, .text "on"), (.enable, .async),
      (.position, .rectangle 75 18 110 52)]⟩
 
 def subtractNode : Node :=
   ⟨.subtract, .addSub,
     [(.mode, .text "Subtraction"), (.latency, .integer 1),
-     (.precision, .text "User Defined"), (.nBits, .ramBits),
-     (.binPoint, .integer 0), (.useBehavioralHDL, .text "on"),
+     (.precision, .text "User Defined"), (.nBits, .addressBits),
+     (.binPoint, .integer 0), (.arithType, .text "Unsigned"), (.overflow, .text "Wrap"),
+     (.enable, .async), (.useBehavioralHDL, .text "on"),
      (.useRpm, .text "on"), (.position, .rectangle 175 52 225 103)]⟩
 
 def writeEnableNode : Node :=
   ⟨.writeEnable, .constant,
     [(.guiDataType, .text "Boolean"), (.arithType, .text "Boolean"),
-     (.nBits, .integer 1), (.binPoint, .integer 0),
+     (.constValue, .integer 1), (.nBits, .integer 1), (.binPoint, .integer 0),
      (.explicitPeriod, .text "on"), (.position, .rectangle 285 56 300 74)]⟩
 
 def readDisableNode : Node :=
@@ -318,8 +321,8 @@ def readDisableNode : Node :=
 
 def ramNode : Node :=
   ⟨.ram, .dualPortRam,
-    [(.depth, .twoPowRamBits), (.initVector, .integer 0),
-     (.latency, .bramLatency), (.writeModeB, .text "Read Before Write"),
+    [(.depth, .twoPowAddressBits), (.initVector, .integer 0),
+     (.enA, .async), (.enB, .async), (.latency, .bramLatency), (.writeModeB, .text "Read Before Write"),
      (.optimize, .text "Area"), (.position, .rectangle 315 26 385 119)]⟩
 
 def terminatorNode : Node :=
@@ -345,17 +348,17 @@ structure Wire where
 
 def enableWire : Wire := ⟨⟨.en, 1⟩, ⟨.writeAddress, 1⟩⟩
 
-/-- Source order, from initializer lines 70--98. -/
-def fixedWires : List Wire :=
+def fixedWires (async : Bool) : List Wire :=
   [⟨⟨.delay, 1⟩, ⟨.subtract, 2⟩⟩,
-   ⟨⟨.writeAddress, 1⟩, ⟨.subtract, 1⟩⟩,
-   ⟨⟨.din, 1⟩, ⟨.ram, 2⟩⟩,
+   ⟨⟨.writeAddress, 1⟩, ⟨.subtract, 1⟩⟩] ++ (if async then [⟨⟨.en, 1⟩, ⟨.subtract, 3⟩⟩] else []) ++
+  [⟨⟨.din, 1⟩, ⟨.ram, 2⟩⟩,
    ⟨⟨.din, 1⟩, ⟨.ram, 5⟩⟩,
    ⟨⟨.writeAddress, 1⟩, ⟨.ram, 1⟩⟩,
    ⟨⟨.subtract, 1⟩, ⟨.ram, 4⟩⟩,
-   ⟨⟨.writeEnable, 1⟩, ⟨.ram, 3⟩⟩,
-   ⟨⟨.readDisable, 1⟩, ⟨.ram, 6⟩⟩,
-   ⟨⟨.ram, 1⟩, ⟨.terminator, 1⟩⟩,
+   ⟨⟨if async then .en else .writeEnable, 1⟩, ⟨.ram, 3⟩⟩,
+   ⟨⟨.readDisable, 1⟩, ⟨.ram, 6⟩⟩] ++
+  (if async then [⟨⟨.en, 1⟩, ⟨.ram, 7⟩⟩, ⟨⟨.en, 1⟩, ⟨.ram, 8⟩⟩] else []) ++
+  [⟨⟨.ram, 1⟩, ⟨.terminator, 1⟩⟩,
    ⟨⟨.ram, 2⟩, ⟨.dout, 1⟩⟩]
 
 structure Graph where
@@ -367,9 +370,10 @@ def emptyGraph : Graph := ⟨[], []⟩
 
 def nonemptyGraph (async : Bool) : Graph :=
   { nodes := [dinNode, delayNode] ++ (if async then [enableNode] else []) ++
-      [counterNode, subtractNode, writeEnableNode, readDisableNode, ramNode,
+      [counterNode, subtractNode] ++ (if async then [] else [writeEnableNode]) ++
+      [readDisableNode, ramNode,
        terminatorNode, doutNode]
-    wires := (if async then [enableWire] else []) ++ fixedWires }
+    wires := (if async then [enableWire] else []) ++ fixedWires async }
 
 /--
 The initializer's symbolic graph request after mask/cache checks.  A nonzero
@@ -436,8 +440,8 @@ theorem nonempty_interface (mode : Bool) :
   cases mode <;> decide
 
 theorem nonempty_node_and_wire_counts (mode : Bool) :
-    (nonemptyGraph mode).nodes.length = (if mode then 10 else 9) ∧
-    (nonemptyGraph mode).wires.length = (if mode then 11 else 10) := by
+    (nonemptyGraph mode).nodes.length = 9 ∧
+    (nonemptyGraph mode).wires.length = (if mode then 14 else 10) := by
   cases mode <;> decide
 
 theorem public_port_numbers :
@@ -447,10 +451,10 @@ theorem public_port_numbers :
     doutNode.parameter .port = some (.integer 1) := by
   decide
 
-theorem sole_enable_wire (mode : Bool) :
-    (nonemptyGraph mode).wires.filter (fun wire => wire.source.node == .en) =
-      (if mode then [enableWire] else []) := by
-  cases mode <;> decide
+theorem enable_fanout :
+    ((nonemptyGraph true).wires.filter (fun wire => wire.source.node == .en)).map Wire.target =
+      [⟨.writeAddress, 1⟩, ⟨.subtract, 3⟩, ⟨.ram, 3⟩, ⟨.ram, 7⟩, ⟨.ram, 8⟩] := by
+  decide
 
 theorem synchronous_has_no_ghost_enable :
     (nonemptyGraph false).wires.all
@@ -458,19 +462,12 @@ theorem synchronous_has_no_ghost_enable :
     (nonemptyGraph false).nodes.all (fun node => node.id != .en) = true := by
   decide
 
-theorem enable_does_not_gate_memory (mode : Bool) :
-    (nonemptyGraph mode).wires.any
-      (fun wire => wire.source.node == .en && wire.target.node == .ram) = false := by
-  cases mode <;> decide
-
-/-- RAM port A's write-enable input comes from Constant2 in both modes. -/
-theorem ungated_write_path (mode : Bool) :
+theorem write_path (mode : Bool) :
     (nonemptyGraph mode).wires.filter
       (fun wire => wire.target.node == .ram && wire.target.port == 3) =
-      [⟨⟨.writeEnable, 1⟩, ⟨.ram, 3⟩⟩] := by
+      [⟨⟨if mode then .en else .writeEnable, 1⟩, ⟨.ram, 3⟩⟩] := by
   cases mode <;> decide
 
-/-- RAM port B is explicitly wired to the explicitly zero-valued constant. -/
 theorem ram_port_b_write_disabled (mode : Bool) :
     readDisableNode.parameter .constValue = some (.integer 0) ∧
     (nonemptyGraph mode).wires.filter
@@ -496,7 +493,7 @@ theorem address_paths (mode : Bool) :
   cases mode <;> decide
 
 theorem subtract_operands (mode : Bool) :
-    (nonemptyGraph mode).wires.filter (fun wire => wire.target.node == .subtract) =
+    (nonemptyGraph mode).wires.filter (fun wire => wire.target.node == .subtract && wire.target.port ≤ 2) =
       [⟨⟨.delay, 1⟩, ⟨.subtract, 2⟩⟩,
        ⟨⟨.writeAddress, 1⟩, ⟨.subtract, 1⟩⟩] := by
   cases mode <;> decide
@@ -505,12 +502,12 @@ theorem fixed_arithmetic_requests :
     subtractNode.parameter .mode = some (.text "Subtraction") ∧
     subtractNode.parameter .latency = some (.integer 1) ∧
     subtractNode.parameter .precision = some (.text "User Defined") ∧
-    subtractNode.parameter .nBits = some .ramBits ∧
+    subtractNode.parameter .nBits = some .addressBits ∧
     subtractNode.parameter .binPoint = some (.integer 0) := by
   decide
 
 theorem fixed_memory_requests :
-    ramNode.parameter .depth = some .twoPowRamBits ∧
+    ramNode.parameter .depth = some .twoPowAddressBits ∧
     ramNode.parameter .initVector = some (.integer 0) ∧
     ramNode.parameter .latency = some .bramLatency ∧
     ramNode.parameter .writeModeB = some (.text "Read Before Write") ∧
@@ -518,22 +515,17 @@ theorem fixed_memory_requests :
   decide
 
 theorem counter_requests :
-    counterNode.parameter .nBits = some .ramBits ∧
+    counterNode.parameter .nBits = some .addressBits ∧
     counterNode.parameter .enable = some .async := by
   decide
 
-/--
-These absent properties require an external resolution.  In particular, the
-source does not prove Constant2 is true or specify mixed-port RAM collisions.
--/
-theorem omitted_vendor_properties :
-    writeEnableNode.parameter .constValue = none ∧
-    counterNode.parameter .startCount = none ∧
-    counterNode.parameter .arithType = none ∧
-    subtractNode.parameter .arithType = none ∧
-    subtractNode.parameter .quantization = none ∧
-    subtractNode.parameter .overflow = none ∧
-    ramNode.parameter .writeModeA = none := by
+theorem explicit_control_requests :
+    writeEnableNode.parameter .constValue = some (.integer 1) ∧
+    counterNode.parameter .startCount = some (.integer 1) ∧
+    subtractNode.parameter .arithType = some (.text "Unsigned") ∧
+    subtractNode.parameter .overflow = some (.text "Wrap") ∧
+    subtractNode.parameter .enable = some .async ∧
+    ramNode.parameter .enA = some .async ∧ ramNode.parameter .enB = some .async := by
   decide
 
 end CasperLean.DelayBramProgDp.Source

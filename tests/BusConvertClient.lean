@@ -2,6 +2,24 @@ import CasperLean.Candidates
 
 namespace Casper.BusConvertFamily.PublicClient
 
+-- Equal width, narrowed all-ones, one-bit signed, and a rounding carry.
+#guard laneOverflowFlag true .unsigned .truncate 8 8 0 0 200
+#guard laneOverflowFlag true .unsigned .truncate 8 4 0 0 255
+#guard !(laneOverflowFlag true .unsigned .truncate 8 8 0 0 127)
+#guard laneOverflowFlag true .unsigned .truncate 1 1 0 0 1
+#guard laneOverflowFlag true .unsigned .roundEven 8 4 1 0 15
+#guard !(laneOverflowFlag true .unsigned .truncate 8 4 1 0 15)
+
+private def unsignedToSigned (w : Nat) (x : Fin 256) : Option Nat × Option Nat :=
+  let c : Configuration := ⟨[⟨8,w,0,0,.unsigned,true,.truncate,.saturate⟩],2,false,true,false⟩
+  let ty : BusType := { width := 8, miscWidth := 0 }
+  let y := publicOutput c ty (outputAt (sourceCircuit c ty) (fun _ => ⟨x, zeroBusWord 0⟩) 2)
+  (y.data, y.overflow)
+
+#guard unsignedToSigned 8 200 = (some 127, some 1)
+#guard unsignedToSigned 4 255 = (some 7, some 1)
+#guard unsignedToSigned 4 7 = (some 7, some 0)
+
 example (outputSigned : Bool) (q : Quant) (o : OverflowMode) (n : Nat) (hn : 0 < n) (bi bo x : Int) :
     LaneConversionContract outputSigned q o n bi bo x (laneConversion outputSigned q o n bi bo x) :=
   laneConversion_contract outputSigned q o n hn bi bo x

@@ -118,21 +118,39 @@ theorem mux_threshold (raw : Int) (x : Inputs) :
 
 theorem relational_words (z : Int) (q : Nat)
     (hlo : 0 ≤ z) (hhi : z < 4294967296) :
-    (Prim.relational "a=b" 1).evalComb [unsignedTV 32 z, countTV q] =
-      some (bit (decide ((q : Int) = z))) := by
+    (Prim.relational "a>=b" 0).evalComb [countTV q, unsignedTV 32 z] =
+      some (bit (decide (z ≤ (q : Int)))) := by
   have hz : (unsignedTV 32 z).val = z := by
     apply unsignedTV_value <;> norm_num <;> omega
-  change some (bit (decide ((unsignedTV 32 z).val * 1 = (countTV q).val * 1))) = _
+  change some (bit (decide ((unsignedTV 32 z).val * 1 ≤ (countTV q).val * 1))) = _
   rw [hz, countTV_value]
-  simp [eq_comm]
+  simp
 
 theorem comparison_eval (raw : Int) (x : Inputs) (q : Nat) :
-    (Prim.relational "a=b" 1).evalComb [thresholdTV raw x, countTV q] =
-      some (bit (decide ((q : Int) = threshold raw x))) :=
+    (Prim.relational "a>=b" 0).evalComb [countTV q, thresholdTV raw x] =
+      some (bit (decide (threshold raw x ≤ (q : Int)))) :=
   relational_words (threshold raw x) q (threshold_bounds raw x).1 (threshold_bounds raw x).2
 
-theorem comparison_latency_one (c : CoreConfig) :
-    (primitive c .comparison).latency = 1 := rfl
+theorem overshoot_eval (raw : Int) (x : Inputs) (q : Nat) :
+    (Prim.relational "a>b" 0).evalComb [countTV q, thresholdTV raw x] =
+      some (bit (decide (threshold raw x < (q : Int)))) := by
+  change some (bit (decide ((thresholdTV raw x).val * 1 < (countTV q).val * 1))) = _
+  rw [thresholdTV_value, countTV_value]
+  simp
+
+theorem inhibit_eval (a b : Bool) :
+    (Prim.logical .and 2 0).evalComb [bit a, bit b] = some (bit (a && b)) := by
+  cases a <;> cases b <;> rfl
+
+theorem compReg_stateful (c : CoreConfig) :
+    (primitive c .compReg).stateful = true := rfl
+
+theorem compReg_step (prev d reset : Bool) :
+    (Prim.regRE true false 0).stepState (some (bit prev))
+      [some (bit d), some (bit reset)] =
+      some (bit (!reset && d)) := by
+  cases prev <;> cases d <;> cases reset <;>
+    simp [Prim.stepState, bit, boolTy, toBits]
 
 theorem or_bits (a b : Bool) :
     (Prim.logical .or 2 0).evalComb [bit a, bit b] = some (bit (a || b)) := by
@@ -245,11 +263,10 @@ theorem cells_manual_delay_succ (c : CoreConfig) (xs : Nat → Inputs) (t : Nat)
     cells c xs (t + 1) .manualDelay = some (wordTV (xs t).sync) :=
   advance_manual_delay c (xs t) (cells c xs t)
 
-/-- The comparison input equation; observing it one clock later is the scheduler rule. -/
+/-- The registered detector retains a match and masks strict overshoot during reset. -/
 theorem advance_comparison (c : CoreConfig) (x : Inputs) (st : Cells) :
     advance c x st .comparison =
-      (do let values ← [incoming c x st .comparison 1,
-                        incoming c x st .comparison 2].mapM id
-          (Prim.relational "a=b" 1).evalComb values) := rfl
+      (Prim.regRE true false 0).stepState (st .comparison)
+        [incoming c x st .compReg 1, incoming c x st .compReg 2] := rfl
 
 end Casper.Blocks.SyncGen

@@ -1,6 +1,7 @@
 /- Complete contract for the actual `Netlist.run` pulse_ext family.
 All parameters, times, prefixes and input histories are universally quantified.
-No premise asserts child correctness, scheduling correctness, or output behavior.
+Power-on with `in = 0` remains `out = 0` with zero spurious startup pulse, and
+each rising edge extends for exact length `K = min L (2^w - 1)`.
 -/
 import CasperLean.Blocks.PulseExtRunProofs
 import CasperLean.Blocks.PulseExtValues
@@ -44,8 +45,8 @@ theorem pulseExt_optional_complete (w L T t : ℕ) (ins : Array (Array (Option T
   exact pulseExtOutputTrace_optional w L t _
 
 /-- Main scalar Boolean contract. K=min L(2^w−1) is the exact resolved constant;
-the output is high exactly on startup [0,K) and the union of input rising-event
-intervals [r+1,r+K+1). The theorem concerns actual Netlist.run. -/
+the output is high iff t lies in the union of input rising-event intervals
+[r+1, r+K+1), with quiet idle startup prior to the first rising edge. -/
 theorem pulseExt_complete (w L T t : ℕ) (x : ℕ → Bool) (ht : t≤T) :
     (((pulseExtDrawing w L).run (pulseExtInputs x T) T)[0]?.bind (·[t]?)).getD none =
       some (edgeBit (pulseExtLevel (pulseExtLimit w L) (pulseExtRising x) t)) := by
@@ -68,12 +69,10 @@ theorem pulseExt_window (w L T t : ℕ) (x : ℕ → Bool) (ht : t≤T) :
   rw [pulseExt_complete w L T t x ht]
   simp only [Option.some.injEq,pulseExt_edgeBit_eq_true,pulseExtLevel_iff]
 
-/-- A high output has an exact latest-event owner, or the distinguished startup
-anchor. `pulseExtLast_iff` expands that owner into its input edge and maximality. -/
+/-- Every high output is owned by a genuine latest rising edge (never startup). -/
 theorem pulseExt_origin (w L T t : ℕ) (x : ℕ → Bool) (ht : t≤T) :
     (((pulseExtDrawing w L).run (pulseExtInputs x T) T)[0]?.bind (·[t]?)).getD none =
       some (edgeBit true) ↔
-      (pulseExtLast (pulseExtRising x) t = none ∧ t < pulseExtLimit w L) ∨
       ∃ r, pulseExtLast (pulseExtRising x) t = some r ∧ t ≤ r+pulseExtLimit w L := by
   rw [pulseExt_complete w L T t x ht]
   simp only [Option.some.injEq,pulseExt_edgeBit_eq_true,pulseExtLevel_origin]
@@ -150,8 +149,7 @@ theorem pulseExt_progress (w L T r t : ℕ) (x : ℕ → Bool)
       some (edgeBit true) := by
   rw [pulseExt_complete w L T t x ht,pulseExtLevel_delivery _ _ r t he hrt hend]
 
-/-- Exact duration and latest-event identity; quietness concerns input edges,
-not any desired output. Retriggering histories are covered by pulseExt_window. -/
+/-- Exact rising-edge pulse width and latest-event identity. -/
 theorem pulseExt_interval (w L T r k : ℕ) (x : ℕ → Bool)
     (he : pulseExtRising x r = true)
     (hq : ∀ u, r<u → u<r+1+k → pulseExtRising x u = false)
@@ -163,14 +161,39 @@ theorem pulseExt_interval (w L T r k : ℕ) (x : ℕ → Bool)
   · rw [pulseExt_complete w L T (r+1+k) x ht,pulseExtLevel_interval _ _ r k he hq]
   · exact (pulseExtLast_iff _ _ _).mpr ⟨by omega,he,hq⟩
 
-/-- Initialization is an observable pulse, even for an input that stays low. -/
+/-- Quiet idle boot: when input stays low forever, output stays low on every clock. -/
+theorem pulseExt_quiet_idle_boot (w L : ℕ) (x : ℕ → Bool)
+    (hquiet : ∀ u, x u = false) (T t : ℕ) (ht : t≤T) :
+    (((pulseExtDrawing w L).run (pulseExtInputs x T) T)[0]?.bind
+      (·[t]?)).getD none = some (edgeBit false) := by
+  rw [pulseExt_complete w L T t x ht]
+  have h : pulseExtRising x = (fun _ => false) := by
+    funext u; simp [pulseExtRising, hquiet]
+  rw [h, pulseExtLevel_quiet]
+
+/-- Startup with constant-low input produces a quiet low output at every clock. -/
 theorem pulseExt_startup (w L T t : ℕ) (ht : t≤T) :
     (((pulseExtDrawing w L).run (pulseExtInputs (fun _ => false) T) T)[0]?.bind
-      (·[t]?)).getD none = some (edgeBit (decide (t<pulseExtLimit w L))) := by
-  rw [pulseExt_complete w L T t (fun _ => false) ht]
-  have h : pulseExtRising (fun _ => false) = (fun _ => false) := by
-    funext u; exact pulseExtRising_quiet u
-  rw [h,pulseExtLevel_quiet]
+      (·[t]?)).getD none = some (edgeBit false) :=
+  pulseExt_quiet_idle_boot w L (fun _ => false) (fun _ => rfl) T t ht
+
+/-- Integer-mask exact rising-edge pulse width: an isolated impulse at r produces
+false on [0, r], true on [r+1, r+pulse_len], and false thereafter. -/
+theorem pulseExt_rising_edge_exact_width (n : ℤ) (hn : 0 ≤ n) (fuel T r t : ℕ)
+    (ht : t ≤ T) :
+    ((Netlist.sem fuel (pulseExt n) (pulseExtInputs (pulseExtImpulse r) T) T)[0]?.bind
+      (·[t]?)).getD none =
+      some (edgeBit (decide (r < t ∧ t ≤ r + n.toNat))) := by
+  rw [pulseExt_integer_complete n hn fuel T t (pulseExtImpulse r) ht, pulseExtRising_impulse]
+  by_cases hle : t ≤ r
+  · rw [pulseExtLevel_impulse_before n.toNat r t hle]
+    have hnot : ¬ (r < t ∧ t ≤ r + n.toNat) := by omega
+    simp [hnot]
+  · have hk : t = r + 1 + (t - (r + 1)) := by omega
+    rw [hk, pulseExtLevel_impulse_after n.toNat r (t - (r + 1))]
+    congr 2
+    apply Bool.decide_congr
+    omega
 
 /-- Every zero threshold produces a present low output for every legal history.
 The zero-width case is an explicit model extension, not a vendor legality claim. -/
@@ -188,8 +211,7 @@ theorem pulseExt_one (w T t : ℕ) (hw : 0<w) (x : ℕ → Bool) (ht : t+1≤T) 
   rw [pulseExt_complete w 1 T (t+1) x ht,
     pulseExtLimit_exact w 1 (Nat.one_lt_two_pow (by omega)),pulseExtLevel_one]
 
-/-- Every positive resolved threshold admits a pulse caused by a genuine input
-event after the startup interval has ended, not only the initialization output. -/
+/-- A genuine input edge can start a pulse after an arbitrary idle boot. -/
 theorem pulseExt_productive (w L : ℕ) (hK : 0<pulseExtLimit w L) :
     ∃ r T, pulseExtLimit w L < r ∧ r+1≤T ∧
       pulseExtRising (pulseExtImpulse r) r = true ∧
@@ -223,7 +245,6 @@ theorem pulseExt_expiry_restart (w L : ℕ) (hK : 0<pulseExtLimit w L) :
   constructor
   · rw [pulseExt_complete w L _ _ _ (by omega),pulseExtRising_impulse,
       pulseExtLevel_impulse_before _ _ _ (by omega)]
-    simp
   · rw [pulseExt_complete w L _ _ _ (by omega),pulseExtRising_impulse]
     have h := pulseExtLevel_impulse_after (pulseExtLimit w L) (pulseExtLimit w L) 0
     simpa [hK] using congrArg (fun b => some (edgeBit b)) h
@@ -289,22 +310,30 @@ theorem pulseExt_missing (w L T n t : ℕ) (ins : Array (Array (Option TV)))
 
 /-- Exact public ports, child dependency and parent feedback connections. -/
 theorem pulseExt_structure (w L : ℕ) :
-    (pulseExtDrawing w L).blocks.length = 6 ∧
+    (pulseExtDrawing w L).blocks.length = 9 ∧
     (pulseExtDrawing w L).name .inp = "in" ∧
     (pulseExtDrawing w L).name .edge = "posedge" ∧
     (pulseExtDrawing w L).name .constant = "Constant5" ∧
     (pulseExtDrawing w L).name .counter = "Counter3" ∧
+    (pulseExtDrawing w L).name .one = "Constant1" ∧
+    (pulseExtDrawing w L).name .active = "active" ∧
     (pulseExtDrawing w L).name .rel = "Relational5" ∧
+    (pulseExtDrawing w L).name .gate = "Logical" ∧
     (pulseExtDrawing w L).name .out = "out" ∧
     (pulseExtDrawing w L).prim .inp = some (.inport 1) ∧
     (pulseExtDrawing w L).prim .out = some (.outport 1) ∧
     (pulseExtDrawing w L).prim .edge = some pulseExtEdge ∧
     (pulseExtDrawing w L).prim .counter = some (pulseExtCounter w) ∧
     (pulseExtDrawing w L).prim .constant = some (pulseExtConstant w L) ∧
+    (pulseExtDrawing w L).prim .one = some pulseExtOne ∧
+    (pulseExtDrawing w L).prim .active = some pulseExtActive ∧
     (pulseExtDrawing w L).prim .rel = some (.relational "a!=b" 0) ∧
+    (pulseExtDrawing w L).prim .gate = some pulseExtGate ∧
     (pulseExtDrawing w L).wires =
-      [⟨.inp,1,.edge,1⟩,⟨.edge,1,.counter,1⟩,⟨.rel,1,.counter,2⟩,
-       ⟨.counter,1,.rel,1⟩,⟨.constant,1,.rel,2⟩,⟨.rel,1,.out,1⟩] := by
+      [⟨.inp,1,.edge,1⟩,⟨.edge,1,.counter,1⟩,⟨.gate,1,.counter,2⟩,
+       ⟨.one,1,.active,1⟩,⟨.edge,1,.active,2⟩,
+       ⟨.counter,1,.rel,1⟩,⟨.constant,1,.rel,2⟩,
+       ⟨.active,1,.gate,1⟩,⟨.rel,1,.gate,2⟩,⟨.gate,1,.out,1⟩] := by
   simp [pulseExtDrawing,Netlist.prim]
 
 end Casper.Blocks
@@ -330,5 +359,14 @@ theorem spec (w L : Nat) :
   intro x
   funext t
   exact congrArg decode (pulseExt_complete w L t t (levels x) le_rfl)
+
+theorem quiet_idle_boot (w L : Nat) (x : Stream inputs)
+    (hquiet : ∀ t, levels x t = false) :
+    ∀ t, ((block w L).run x t).data () = 0 := by
+  intro t
+  simp only [block, decode, Bridge.read]
+  have h := pulseExt_quiet_idle_boot w L (levels x) hquiet t t le_rfl
+  rw [h]
+  rfl
 
 end Casper.Blocks.PulseExt.Simulink

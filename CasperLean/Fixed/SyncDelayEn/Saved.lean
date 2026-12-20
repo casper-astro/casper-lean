@@ -24,9 +24,7 @@ theorem saved_bound (d host : Nat) (x : Stream) (t : Nat) :
     rw [savedRun, saved_clock_pins]
     simp only [counterUpdate]
     split
-    · exact Nat.mod_lt _ hp
-    split
-    · exact Nat.mod_lt _ hp
+    · split <;> exact Nat.mod_lt _ hp
     · exact ih
 
 theorem saved_step (d host : Nat) (x : Stream) (t : Nat) :
@@ -90,14 +88,27 @@ theorem saved_delivery (d host : Nat) (x : Stream) (u T : Nat)
   refine ⟨t, ht, ht', (saved_timing d host x t hd fits).mpr ?_⟩
   exact ⟨u, ⟨ht, ha, fun j hj hj' => hq j hj (by omega)⟩, by omega⟩
 
-/-- The saved load input bypasses en. Compare executions on a disabled sync. -/
-theorem saved_invalid_load (k : Storage) (d host : Nat) (x : Stream) (t : Nat)
-    (hd : 0 < d) (fits : d < 2^savedWidth host)
-    (hs : (x t).sync = true) (he : (x t).en = false) :
-    savedRun d host x (t+1) = d ∧
-    (run (fixed k d) x (t+1)).count = (run (fixed k d) x t).count := by
-  exact ⟨by rw [saved_step, hs, residue, Nat.mod_eq_of_lt fits]; rfl,
-    (fixed_stall k d hd x t he).1⟩
+/-- Exact state and output equivalence between `Casper.Fixed.SyncDelayEn` (`fixed k d`)
+    and verbatim `.slx` SID 238 (`savedGraph d host`) whenever `d` fits in `savedWidth host`. -/
+theorem saved_agreement (k : Storage) (d host : Nat) (x : Stream) (t : Nat)
+    (fits : d < 2^savedWidth host) :
+    (run (fixed k d) x t).count = savedRun d host x t ∧
+    output (fixed k d) x t = savedOutput d host x t := by
+  have hc : (run (fixed k d) x t).count = savedRun d host x t := by
+    rw [count_history _ _ (fixed_legal k d x), saved_count, remaining, residue, Nat.mod_eq_of_lt fits]
+    rfl
+  refine ⟨hc, ?_⟩
+  rw [output_pins, savedOutput, saved_clock_pins, ← hc]
+  by_cases hd : d = 0 <;> simp [fixed, due, hd]
+
+/-- Both `savedGraph` (SID 238) and fixed `SyncDelayEn` load `d` on `sync = true`
+    even when `en = false`. -/
+theorem saved_disabled_load (k : Storage) (d host : Nat) (x : Stream) (t : Nat)
+    (fits : d < 2^savedWidth host) (hs : (x t).sync = true) (_he : (x t).en = false) :
+    savedRun d host x (t+1) = d ∧ (run (fixed k d) x (t+1)).count = d := by
+  have h1 : savedRun d host x (t+1) = d := by
+    rw [saved_step, hs, residue, Nat.mod_eq_of_lt fits]; rfl
+  exact ⟨h1, (saved_agreement k d host x (t+1) fits).1.trans h1⟩
 
 theorem saved_held_due (d host : Nat) (x : Stream) (t : Nat) (hd : 0 < d)
     (hone : savedRun d host x t = 1) (hs : (x t).sync = false) (he : (x t).en = false) :
@@ -107,12 +118,13 @@ theorem saved_held_due (d host : Nat) (x : Stream) (t : Nat) (hd : 0 < d)
 def isolated (initialEnable : Bool) : Stream :=
   fun j => ⟨decide (j = 0), initialEnable && decide (j = 0), 0⟩
 
-theorem saved_divergence (k : Storage) (initialEnable : Bool) :
+theorem saved_isolated_agreement (k : Storage) (initialEnable : Bool) :
     savedOutput 1 1 (isolated initialEnable) 1 = .bit true ∧
     savedOutput 1 1 (isolated initialEnable) 2 = .bit true ∧
-    output (fixed k 1) (isolated initialEnable) 1 = .bit initialEnable ∧
-    output (fixed k 1) (isolated initialEnable) 2 = .bit false := by
-  rw [fixed_one k _ 0, fixed_one k _ 1]
+    output (fixed k 1) (isolated initialEnable) 1 = .bit true ∧
+    output (fixed k 1) (isolated initialEnable) 2 = .bit true := by
+  rw [(saved_agreement k 1 1 (isolated initialEnable) 1 (by decide)).2,
+    (saved_agreement k 1 1 (isolated initialEnable) 2 (by decide)).2]
   cases initialEnable <;> exact ⟨rfl, rfl, rfl, rfl⟩
 
 theorem saved_rounding_gap (k : Storage) (n : Nat) (hn : 2 ≤ n) :

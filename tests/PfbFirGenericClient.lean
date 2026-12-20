@@ -76,4 +76,11 @@ example (policy : ResetPolicy) (c : Resolved) (coefficients : Coefficients)
       (referenceHistory policy c coefficients x) t :=
   repaired_tap_history policy c coefficients x t oracle ht
 
+example (policy : ResetPolicy) (c : Resolved) (coefficients : Coefficients)
+    (hv : c.Valid) (ha : c.asyncMode = true) :
+    (execute policy c coefficients idleSyncInput
+      (coefficientLatency c + Casper.PfbFirTaps.syncLength (tapsConfig c) +
+        tapLatency c + c.convLatency)).syncOut = some true :=
+  Casper.PfbFirGeneric.idle_sync_productive_family policy c coefficients hv ha
+
 end Casper.PfbFirGeneric.PublicClient

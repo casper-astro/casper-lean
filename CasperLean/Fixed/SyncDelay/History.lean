@@ -9,7 +9,7 @@ def Legal (c : Config) (x : Stream) : Prop :=
   c.programmable = true → ∀ t, (x t).delay < 2^bitWidth c
 
 def run (c : Config) (x : Stream) : Nat → State
-  | 0 => ⟨0, false⟩
+  | 0 => ⟨0⟩
   | t+1 => (clock (generate c) (run c x t) (ports c (x t))).1
 
 def output (c : Config) (x : Stream) (t : Nat) : Value :=
@@ -35,9 +35,7 @@ theorem counter_bound (c : Config) (x : Stream) (t : Nat) :
     rw [run_succ]
     simp only [nextState, counterUpdate]
     split
-    · exact Nat.mod_lt _ hp
-    split
-    · exact Nat.mod_lt _ hp
+    · split <;> exact Nat.mod_lt _ hp
     · exact ih
 
 theorem count_step (c : Config) (x : Stream) (hx : Legal c x) (t : Nat) :
@@ -47,18 +45,18 @@ theorem count_step (c : Config) (x : Stream) (hx : Legal c x) (t : Nat) :
   rw [run_succ]
   have hc := counter_bound c x t
   have hv := Nat.mod_eq_of_lt (sample_fits c x hx t)
-  simp only [nextState, counterUpdate, hv]
-  cases ha : accepted c (x t) with
-  | true => rfl
-  | false =>
+  simp only [nextState, counterUpdate, accepted, advance, hv]
+  by_cases ha : (x t).sync = true
+  · cases c.enabled <;> simp [ha]
+  · have hsf : (x t).sync = false := by cases h : (x t).sync <;> simp_all
     by_cases hz : (run c x t).count = 0
-    · simp [advance, ha, hz]
+    · cases c.enabled <;> simp [hsf, hz]
     have hmod : ((run c x t).count + 2^bitWidth c - 1) % 2^bitWidth c =
         (run c x t).count - 1 := by
       rw [show (run c x t).count + 2^bitWidth c - 1 =
         (run c x t).count - 1 + 2^bitWidth c by omega, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
     cases he : c.enabled <;> cases hen : (x t).en <;>
-      simp [advance, ha, hz, he, hen, service, hmod]
+      simp [hsf, hz, he, hen, service, hmod]
 
 /-- Independent input history, including the clock of the most recent event
     strictly before t and the cumulative number of servicing clocks. -/
@@ -118,35 +116,25 @@ theorem count_history (c : Config) (x : Stream) (hx : Legal c x) (t : Nat) :
         omega
     · simp
 
-/-- The registered advance suppresses repeated strobes when count one stalls.
-    Only a nonzero result can matter, so an idle enable has no effect. -/
-theorem due_service (c : Config) (x : Stream) (t : Nat) (active : useCounter c = true) :
-    due c (run c x t) = (decide (1 = (run c x t).count) && moved c x t) := by
-  cases t with
-  | zero => simp [run, due, moved]
-  | succ t =>
-    rw [run_succ, moved]
-    by_cases h : (run c x t).count = 0
-    · cases he : c.enabled <;> cases hen : (x t).en <;> cases hs : (x t).sync <;>
-        simp [due, gated, active, service, he, nextState, advance, h, accepted, hen, hs,
-          counterUpdate]
-    · cases he : c.enabled <;> simp [due, gated, active, service, he, nextState, advance, h]
+/-- Real `.slx` SID 238 holds `Relational` (`1 = count`) across `en = 0` stalls
+    without `CounterAdvanced` pulse-dropping. -/
+theorem due_service (c : Config) (x : Stream) (t : Nat) (_active : useCounter c = true) :
+    due c (run c x t) = decide (1 = (run c x t).count) := rfl
 
 /-- Expiry depends only on the trigger timestamp and service history. -/
 def expiry (c : Config) (x : Stream) (t : Nat) : Bool :=
   match latest c x t with
   | none => false
-  | some u => decide (sample c (x u) = (ticks c x t - ticks c x (u+1)) + 1) && moved c x t
+  | some u => decide (sample c (x u) = (ticks c x t - ticks c x (u+1)) + 1)
 
 theorem due_history (c : Config) (x : Stream) (hx : Legal c x) (t : Nat)
-    (active : useCounter c = true) : due c (run c x t) = expiry c x t := by
-  rw [due_service c x t active, count_history c x hx t]
+    (_active : useCounter c = true) : due c (run c x t) = expiry c x t := by
+  rw [due, count_history c x hx t]
   unfold remaining expiry
-  cases latest c x t with
+  cases hl : latest c x t with
   | none => rfl
   | some u =>
     simp only
-    congr 1
     apply decide_eq_decide.mpr
     omega
 
@@ -157,7 +145,7 @@ def contract (c : Config) (x : Stream) (t : Nat) : Bool :=
 theorem output_history (c : Config) (x : Stream) (hx : Legal c x) (t : Nat) :
     output c x t = .bit (contract c x t) := by
   rw [output, routed_clock]
-  simp only [pulse, contract]
+  simp only [pulse, contract, accepted]
   cases hp : c.programmable
   · by_cases hd : c.delayLen = 0
     · simp [useCounter, hp, hd]
@@ -228,7 +216,7 @@ theorem sync (k : Storage) (d : Nat) (hd : d ≤ 1) :
   · have he : d = 1 := by omega
     subst d
     cases t with
-    | zero => simp [pulse, useCounter, c, due, run, gated, shift, Value.bitVal]
+    | zero => simp [pulse, useCounter, c, due, run, shift, Value.bitVal]
     | succ t =>
       have hb : (run c u t).count ≤ 1 := by
         rw [count_history c u hx, remaining]
@@ -236,7 +224,7 @@ theorem sync (k : Storage) (d : Nat) (hd : d ≤ 1) :
       simp only [pulse, due, count_step c u hx t]
       have hsub : (run c u t).count - 1 = 0 := by omega
       rw [show service c (u t) = true from rfl, Bool.toNat_true, hsub]
-      simp [accepted, useCounter, gated, sample, c, shift, Value.bitVal, pulses, u, encode]
+      simp [accepted, useCounter, sample, c, shift, Value.bitVal, pulses, u, encode]
 
 end Simulink
 end Casper.Fixed.SyncDelay

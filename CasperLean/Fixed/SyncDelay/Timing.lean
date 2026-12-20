@@ -37,10 +37,11 @@ theorem reload (c : Config) (x : Stream) (hx : Legal c x) (t : Nat)
   simp [latest, ha, count_step c x hx]
 
 theorem disabled_stall (c : Config) (x : Stream) (hx : Legal c x) (t : Nat)
-    (he : c.enabled = true) (hu : useCounter c = true) (hs : (x t).en = false) :
+    (he : c.enabled = true) (_hu : useCounter c = true) (hns : (x t).sync = false)
+    (hs : (x t).en = false) :
     accepted c (x t) = false ∧ (run c x (t+1)).count = (run c x t).count ∧
-    due c (run c x (t+1)) = false := by
-  simp [accepted, gated, he, hu, hs, count_step c x hx, due_service c x _ hu, moved, service]
+    due c (run c x (t+1)) = due c (run c x t) := by
+  simp [accepted, he, hns, hs, count_step c x hx, due, service]
 
 theorem programmable_zero (c : Config) (x : Stream) (hx : Legal c x) (t : Nat)
     (hp : c.programmable = true) (ha : accepted c (x t) = true) (hz : (x t).delay = 0) :
@@ -63,28 +64,27 @@ theorem fixed_zero (k : Storage) (en : Bool) (x : Stream) (t : Nat) :
   rfl
 
 theorem fixed_one (k : Storage) (en : Bool) (x : Stream) (t : Nat) :
-    output ⟨k,1,en,false⟩ x (t+1) = .bit ((x t).sync && (if en then (x t).en else true)) := by
+    output ⟨k,1,en,false⟩ x (t+1) = .bit
+      ((x t).sync || (!(if en then (x t).en else true) && (output ⟨k,1,en,false⟩ x t).bitVal)) := by
   let c : Config := ⟨k,1,en,false⟩
   have hx : Legal c x := by simp [Legal, c]
   have hb : (run c x t).count ≤ 1 := by
     rw [count_history c x hx, remaining]
     cases latest c x t <;> simp [sample, c]
   change output c x (t+1) = _
-  rw [output, routed_clock]
-  change Value.bit (due c (run c x (t+1))) = _
-  rw [due_service c x _ (by rfl), moved, count_step c x hx]
+  rw [output, routed_clock, output, routed_clock]
+  simp only [pulse, useCounter, c, due, count_step c x hx, Value.bitVal]
   have hne : 1 ≠ (run c x t).count - 1 := by omega
   cases en <;> cases he : (x t).en <;> cases hs : (x t).sync <;>
-    simp [accepted, gated, sample, service, useCounter, c, hs, he] at hne ⊢ <;> omega
+    simp [accepted, sample, service, c, hs, he] at hne ⊢ <;> omega
 
 theorem service_delivery (c : Config) (x : Stream) (hx : Legal c x) (u t : Nat)
     (hut : u < t) (ha : accepted c (x u) = true)
     (hq : ∀ j, u < j → j < t → accepted c (x j) = false)
-    (hm : moved c x t = true)
     (hd : sample c (x u) = (ticks c x t - ticks c x (u+1)) + 1) :
     output c x t = .bit true := by
   have hl := (latest_iff c x u t).mpr ⟨hut, ha, hq⟩
-  have hex : expiry c x t = true := by simp [expiry, hl, hd, hm]
+  have hex : expiry c x t = true := by simp [expiry, hl, hd]
   rw [output_history c x hx]
   cases hp : c.programmable
   · have hpos : c.delayLen ≠ 0 := by simp [sample, hp] at hd; omega
@@ -116,9 +116,8 @@ theorem fixed_timing (k : Storage) (d : Nat) (x : Stream) (t : Nat) :
   | none => rfl
   | some u =>
     have hb := latest_bound c x t u hl
-    have hm : moved c x t = true := by cases t <;> first | omega | rfl
     have all := ticks_all c x (by intro j; rfl)
-    simp only [all, hm, Bool.and_true, Value.bit.injEq, decide_eq_decide]
+    simp only [all, Value.bit.injEq, decide_eq_decide]
     change d = t - (u+1) + 1 ↔ _
     omega
 
@@ -145,9 +144,6 @@ theorem productive (c : Config) (u : Nat) :
   apply service_delivery c x hx u _ (by omega) ha
   · intro j hj _
     simp [accepted, impulse, x, Nat.ne_of_gt hj]
-  · cases ht : u+c.delayLen with
-    | zero => omega
-    | succ t => exact all t
   · rw [ticks_all c x all, ticks_all c x all]
     simp [sample, x, impulse]
     omega

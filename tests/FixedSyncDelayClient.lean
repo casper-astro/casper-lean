@@ -14,7 +14,8 @@ example (d u t : Nat) :
   fixed_impulse .integer d u t
 
 example (x : Stream) (t : Nat) :
-    output ⟨.floating,1,true,false⟩ x (t+1) = .bit ((x t).sync && (x t).en) :=
+    output ⟨.floating,1,true,false⟩ x (t+1) =
+      .bit ((x t).sync || (!(x t).en && (output ⟨.floating,1,true,false⟩ x t).bitVal)) :=
   fixed_one .floating true x t
 
 example : bitWidth ⟨.floating,2^53,false,false⟩ = 54 :=

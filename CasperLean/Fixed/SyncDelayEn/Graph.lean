@@ -49,7 +49,8 @@ theorem load_capacity (c : Config) : 2 ≤ width c ∧ c.delayLen < 2^width c :=
 theorem power_boundary (k : Storage) (prog : Bool) (n : Nat) (hn : 2 ≤ n) :
     width ⟨k, 2^n, prog⟩ = n+1 := SyncDelay.power_boundary k true prog n hn
 
-/-- Child identities, xBlock sources, settings and port order. The counter
+/-- Child identities, xBlock sources, settings and port order matching real
+    `.slx` SID 238 (`system_238.xml`) and fixed `sync_delay_init.m`. The counter
     has down, load, enable and RPM set, starts at zero and steps by one. -/
 def generatedNodes (c : Config) : List Node :=
   let w := width c
@@ -57,30 +58,25 @@ def generatedNodes (c : Config) : List Node :=
   (if c.programmable then [(.delay, .input 3)] else []) ++
   [(.Out, .output 1), (.Constant, .constant 1 w true 0 true),
    (.Constant1, .constant 0 w true 0 true), (.Constant2, .constant c.delayLen w true 0 true),
-   (.Constant3, .constant (counted c).toNat 1 true 0 true)] ++
-  (if counted c then [(.QualifySync, .logical true 0)] else []) ++
-  [(.Logical1, .logical true 0), (.Counter, .counter w true true true true 0 1),
+   (.Constant3, .constant (counted c).toNat 1 true 0 true),
+   (.Logical1, .logical true 0), (.Logical2, .logical false 0),
+   (.Counter, .counter w true true true true 0 1),
    (.Logical, .logical false 0)] ++
-  (if counted c then [(.CounterAdvanced, .delay 1 false), (.DueSync, .logical true 0)] else []) ++
   (if c.programmable then [(.DelayIsZero, .relational true 0), (.ZeroDelaySync, .logical true 0),
     (.ProgrammableSync, .logical false 0)] else []) ++
   [(.Mux, .mux true 8 2 0), (.Relational, .relational true 0), (.Relational1, .relational false 0)]
 
 def generatedWires (c : Config) : List Wire :=
-  let load := if counted c then SyncDelay.Id.QualifySync else .In
   let din := if c.programmable then SyncDelay.Id.delay else .Constant2
-  let selected := if c.programmable then SyncDelay.Id.ProgrammableSync
-                  else if counted c then .DueSync else .Relational
-  [⟨.Mux, 1, .Out, 1⟩] ++
-  (if counted c then [⟨.In, 1, .QualifySync, 1⟩, ⟨.en, 1, .QualifySync, 2⟩] else []) ++
-  [⟨.Logical, 1, .Logical1, 1⟩, ⟨.en, 1, .Logical1, 2⟩,
-   ⟨load, 1, .Counter, 1⟩, ⟨din, 1, .Counter, 2⟩, ⟨.Logical1, 1, .Counter, 3⟩,
-   ⟨load, 1, .Logical, 1⟩, ⟨.Relational1, 1, .Logical, 2⟩] ++
-  (if counted c then [⟨.Logical1, 1, .CounterAdvanced, 1⟩, ⟨.Relational, 1, .DueSync, 1⟩,
-    ⟨.CounterAdvanced, 1, .DueSync, 2⟩] else []) ++
+  let selected := if c.programmable then SyncDelay.Id.ProgrammableSync else .Relational
+  [⟨.Mux, 1, .Out, 1⟩,
+   ⟨.Logical, 1, .Logical1, 1⟩, ⟨.en, 1, .Logical1, 2⟩,
+   ⟨.In, 1, .Logical2, 1⟩, ⟨.Logical1, 1, .Logical2, 2⟩,
+   ⟨.In, 1, .Counter, 1⟩, ⟨din, 1, .Counter, 2⟩, ⟨.Logical2, 1, .Counter, 3⟩,
+   ⟨.In, 1, .Logical, 1⟩, ⟨.Relational1, 1, .Logical, 2⟩] ++
   (if c.programmable then [⟨.delay, 1, .DelayIsZero, 1⟩, ⟨.Constant1, 1, .DelayIsZero, 2⟩,
-    ⟨load, 1, .ZeroDelaySync, 1⟩, ⟨.DelayIsZero, 1, .ZeroDelaySync, 2⟩,
-    ⟨.DueSync, 1, .ProgrammableSync, 1⟩, ⟨.ZeroDelaySync, 1, .ProgrammableSync, 2⟩] else []) ++
+    ⟨.In, 1, .ZeroDelaySync, 1⟩, ⟨.DelayIsZero, 1, .ZeroDelaySync, 2⟩,
+    ⟨.Relational, 1, .ProgrammableSync, 1⟩, ⟨.ZeroDelaySync, 1, .ProgrammableSync, 2⟩] else []) ++
   [⟨.Constant3, 1, .Mux, 1⟩, ⟨.In, 1, .Mux, 2⟩, ⟨selected, 1, .Mux, 3⟩,
    ⟨.Constant, 1, .Relational, 1⟩, ⟨.Counter, 1, .Relational, 2⟩,
    ⟨.Counter, 1, .Relational1, 1⟩, ⟨.Constant1, 1, .Relational1, 2⟩]
@@ -100,7 +96,7 @@ theorem graph_exact (c : Config) :
 
 theorem graph_size (c : Config) :
     ((generate c).nodes.length, (generate c).wires.length) =
-      if c.programmable then (20, 26) else if c.delayLen = 0 then (13, 15) else (16, 20) := by
+      if c.programmable then (18, 23) else (14, 17) := by
   rcases c with ⟨k, d, p⟩
   cases p <;> cases d <;> rfl
 

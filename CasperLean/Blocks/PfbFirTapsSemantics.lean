@@ -1,7 +1,8 @@
 import CasperLean.Blocks.PfbFirTapsSource
+import CasperLean.Fixed.SyncDelayEn.Timing
 
 /-!
-Clock-indexed interpretation of `pfb_fir_taps` at 6989d899ee09873333fdad1b6c182869bcfa027f.
+Clock-indexed interpretation of `pfb_fir_taps` (`pfb_fir_taps_init.m`).
 
 All three history storage modes from `pfb_fir_taps_init.m` are modeled directly:
 - `Storage.bypass` (`n_taps = 1`): current sample only;
@@ -12,9 +13,10 @@ All three history storage modes from `pfb_fir_taps_init.m` are modeled directly:
 Every storage mode is proved to produce the exact same ideal phase-indexed tap
 ancestry `referenceFrame` with zero commit lag (resolving CASPER-066) and aligned
 bank selection (resolving CASPER-013), independent of the RAM collision oracle.
-The async sync wrapper (`sync_load`, `sync_due`, `sync_pending`, `accepted_sync`)
-is proved equivalent to `syncSpec` under both the saved `sync_delay_en` graph and
-the regenerated `sync_delay_init.m` strobe circuit.
+For `n_taps > 1`, raw `sync/1` drives both `sync_delay_en` (SID 238) and the
+polyphase counter `phaseExec` unqualified, keeping `sync_out` (`accepted_sync =
+AND(sync_delay/1, en/1)`) 100% phase-locked even across idle-cycle `sync` (`sync=1, en=0`)
+and arbitrary `en=0` stalls.
 -/
 namespace Casper.PfbFirTaps
 
@@ -608,10 +610,10 @@ theorem serviceCount_mono (c : Resolved) (x : History) {a b : Nat} (h : a ≤ b)
       · have : a = b + 1 := by omega
         subst a; exact Nat.le_refl _
 
-/-- Qualified sync input matching `sync_load = qualify('sync_load', 'sync/1', enable)`
-(`pfb_fir_taps_init.m:244`). In non-async mode `enabled = true`. -/
-def acceptedSyncIn (c : Resolved) (x : History) (t : Nat) : Bool :=
-  (x t).sync && enabled c x t
+/-- Raw `sync/1` load input driving `sync_delay` / `sync_delay_en` (SID 238)
+and `counter` identically (`pfb_fir_taps_init.m:242, 261`), even when `en = false`. -/
+def acceptedSyncIn (_c : Resolved) (x : History) (t : Nat) : Bool :=
+  (x t).sync
 
 def lastAcceptedSync (c : Resolved) (x : History) : Nat → Option Nat
   | 0 => none
@@ -629,7 +631,7 @@ theorem lastAcceptedSync_bound (c : Resolved) (x : History) (t u : Nat)
 
 def syncCounter (c : Resolved) (x : History) : Nat → Nat
   | 0 => 0
-  | t + 1 => if acceptedSyncIn c x t then syncLength c else
+  | t + 1 => if (x t).sync then syncLength c else
       if enabled c x t then syncCounter c x t - 1 else syncCounter c x t
 
 def syncCounterSpec (c : Resolved) (x : History) (t : Nat) : Nat :=
@@ -660,8 +662,8 @@ theorem syncCounter_correct (c : Resolved) (x : History) (t : Nat) :
   | succ t ih =>
       unfold syncCounterSpec at ih ⊢
       rw [syncCounter, lastAcceptedSync]
-      cases hs : acceptedSyncIn c x t
-      · simp only [Bool.false_eq_true, ↓reduceIte, ih]
+      cases hs : (x t).sync
+      · simp only [acceptedSyncIn, hs, Bool.false_eq_true, ↓reduceIte, ih]
         cases hl : lastAcceptedSync c x t with
         | none => simp
         | some u =>
@@ -672,108 +674,62 @@ theorem syncCounter_correct (c : Resolved) (x : History) (t : Nat) :
               (if enabled c x t then 1 else 0) from rfl]
             cases he : enabled c x t <;>
               simp only [Bool.false_eq_true, ↓reduceIte, Nat.add_zero] <;> omega
-      · simp
+      · simp [acceptedSyncIn, hs]
 
-/-- Saved `sync_delay_en` output: level high whenever `syncCounter = 1`. -/
+/-- Saved `sync_delay_en` (SID 238) and fixed `sync_delay_init.m` output:
+level high whenever `syncCounter = 1` (held across `en = false` stalls). -/
 def syncDelayLevel (c : Resolved) (x : History) (t : Nat) : Bool :=
   decide (syncCounter c x t = 1)
 
-/-- Regenerated `sync_delay_init.m` `counter_en` and `counter_advanced` strobe. -/
-def syncCounterEn (c : Resolved) (x : History) (t : Nat) : Bool :=
-  (acceptedSyncIn c x t || decide (syncCounter c x t ≠ 0)) && enabled c x t
+def syncDelayStream (c : Resolved) (x : History) : Casper.Fixed.SyncDelay.Stream :=
+  fun t => ⟨(x t).sync, enabled c x t, 0⟩
 
-def syncCounterAdvanced (c : Resolved) (x : History) : Nat → Bool
-  | 0 => false
-  | t + 1 => syncCounterEn c x t
-
-def syncDelayStrobe (c : Resolved) (x : History) (t : Nat) : Bool :=
-  decide (syncCounter c x t = 1) && syncCounterAdvanced c x t
-
-/-- Parent's `sync_pending` Delay (`latency=1, rst='on', en='off'`) and `sync_due` OR gate
-(`pfb_fir_taps_init.m:252-261`). -/
-def syncPending (c : Resolved) (x : History) (childOut : Nat → Bool) : Nat → Bool
-  | 0 => false
-  | t + 1 => if enabled c x t then false else (childOut t || syncPending c x childOut t)
-
-def syncDue (c : Resolved) (x : History) (childOut : Nat → Bool) (t : Nat) : Bool :=
-  childOut t || syncPending c x childOut t
-
-def acceptedSyncOut (c : Resolved) (x : History) (childOut : Nat → Bool) (t : Nat) : Bool :=
-  syncDue c x childOut t && enabled c x t
-
-theorem syncDue_level_exact (c : Resolved) (x : History) (t : Nat) :
-    syncDue c x (syncDelayLevel c x) t = decide (syncCounter c x t = 1) := by
-  have hp : syncPending c x (syncDelayLevel c x) t = true → syncCounter c x t = 1 := by
-    induction t with
-    | zero => simp [syncPending]
-    | succ t ih =>
-        intro h
-        simp only [syncPending] at h
-        cases he : enabled c x t
-        · simp only [he, Bool.false_eq_true, ↓reduceIte, Bool.or_eq_true] at h
-          have hacc : acceptedSyncIn c x t = false := by simp [acceptedSyncIn, he]
-          rw [syncCounter, hacc, he]
-          simp only [Bool.false_eq_true, ↓reduceIte]
-          rcases h with hl | hp'
-          · simpa [syncDelayLevel] using hl
-          · exact ih hp'
-        · simp [he] at h
-  unfold syncDue
-  cases h1 : decide (syncCounter c x t = 1)
-  · cases hpv : syncPending c x (syncDelayLevel c x) t
-    · simp [syncDelayLevel, h1]
-    · have := hp hpv
-      simp [this] at h1
-  · simp [syncDelayLevel, h1]
-
-theorem syncDue_strobe_exact (c : Resolved) (x : History) (t : Nat) :
-    syncDue c x (syncDelayStrobe c x) t = decide (syncCounter c x t = 1) := by
+/-- Direct state refinement between `PfbFirTaps.syncCounter` and `Casper.Fixed.SyncDelayEn.run`. -/
+theorem syncCounter_eq_fixed_syncDelayEn (c : Resolved) (x : History) (t : Nat) :
+    (Casper.Fixed.SyncDelayEn.run
+      (Casper.Fixed.SyncDelayEn.fixed .floating (syncLength c))
+      (syncDelayStream c x) t).count = syncCounter c x t := by
   induction t with
-  | zero => simp [syncDue, syncDelayStrobe, syncPending, syncCounter]
+  | zero => rfl
   | succ t ih =>
-      unfold syncDue
-      simp only [syncPending]
-      cases he : enabled c x t
-      · have hacc : acceptedSyncIn c x t = false := by simp [acceptedSyncIn, he]
-        have hcnt : syncCounter c x (t + 1) = syncCounter c x t := by
-          simp [syncCounter, hacc, he]
-        have hadv : syncCounterAdvanced c x (t + 1) = false := by
-          simp [syncCounterAdvanced, syncCounterEn, he]
-        simp only [Bool.false_eq_true, ↓reduceIte, syncDelayStrobe, hadv, Bool.and_false,
-          Bool.false_or]
-        change syncDue c x (syncDelayStrobe c x) t = decide (syncCounter c x (t + 1) = 1)
-        rw [ih, hcnt]
-      · simp only [he, ↓reduceIte, Bool.or_false, syncDelayStrobe, syncCounterAdvanced,
-          syncCounterEn, Bool.and_true]
-        cases h1 : decide (syncCounter c x (t + 1) = 1)
-        · simp
-        · simp only [decide_eq_true_eq] at h1
-          have hpos : acceptedSyncIn c x t = true ∨ syncCounter c x t ≠ 0 := by
-            by_cases ha : acceptedSyncIn c x t = true
-            · exact Or.inl ha
-            · right
-              have hne : acceptedSyncIn c x t = false := by
-                cases h : acceptedSyncIn c x t <;> simp_all
-              rw [syncCounter, hne, he] at h1
-              simp only [Bool.false_eq_true, ↓reduceIte] at h1
-              omega
-          rcases hpos with ha | hnz
-          · simp [ha]
-          · simp [hnz]
+      rw [Casper.Fixed.SyncDelayEn.sync_load_priority _ _
+        (Casper.Fixed.SyncDelayEn.fixed_legal .floating (syncLength c) (syncDelayStream c x)) t,
+        syncCounter, ih]
+      rfl
+
+theorem syncDelayLevel_eq_fixed_syncDelayEn (c : Resolved) (x : History) (t : Nat)
+    (hd : syncLength c ≠ 0) :
+    (Casper.Fixed.SyncDelayEn.output
+      (Casper.Fixed.SyncDelayEn.fixed .floating (syncLength c))
+      (syncDelayStream c x) t).bitVal = syncDelayLevel c x t := by
+  rw [Casper.Fixed.SyncDelayEn.output_pins, Casper.Fixed.SyncDelayEn.due,
+    syncCounter_eq_fixed_syncDelayEn]
+  simp only [Casper.Fixed.SyncDelayEn.fixed, Bool.false_eq_true, ↓reduceIte, hd,
+    syncDelayLevel, Casper.Fixed.SyncDelay.Value.bitVal]
+  exact decide_eq_decide.mpr eq_comm
+
+/-- Parent's `accepted_sync = qualify(blk, 'accepted_sync', 'sync_delay/1', enable, 40)`. -/
+def acceptedSyncOut (c : Resolved) (x : History) (childOut : Nat → Bool) (t : Nat) : Bool :=
+  childOut t && enabled c x t
 
 def syncExec (c : Resolved) (x : History) (t : Nat) : Bool :=
   if syncLength c = 0 then (x t).sync
   else if c.asyncMode then acceptedSyncOut c x (syncDelayLevel c x) t
   else syncDelayLevel c x t
 
+/-- Composition directly with `Casper.Fixed.SyncDelayEn.output` (fixed `sync_delay_init.m`). -/
 def syncExecInit (c : Resolved) (x : History) (t : Nat) : Bool :=
+  let child := fun j =>
+    (Casper.Fixed.SyncDelayEn.output
+      (Casper.Fixed.SyncDelayEn.fixed .floating (syncLength c))
+      (syncDelayStream c x) j).bitVal
   if syncLength c = 0 then (x t).sync
-  else if c.asyncMode then acceptedSyncOut c x (syncDelayStrobe c x) t
-  else syncDelayLevel c x t
+  else if c.asyncMode then acceptedSyncOut c x child t
+  else child t
 
-/-- Independent accepted-sync specification: in async mode, a due pulse emerges
-only on the exact enabled clock completing `syncLength` accepted steps, carrying
-through any intervening stall gaps without duplicating pulses. -/
+/-- Independent phase-locked sync specification: `sync_delay_en` and `counter` both
+load/reset on raw `(x u).sync = true` (even when `en = false`), and a due pulse
+emerges on the exact enabled clock completing `syncLength c` enabled steps after `u`. -/
 def syncSpec (c : Resolved) (x : History) (t : Nat) : Bool :=
   if syncLength c = 0 then (x t).sync else
     enabled c x t &&
@@ -808,34 +764,101 @@ theorem sync_contract (c : Resolved) (x : History) (t : Nat) :
     cases ha : c.asyncMode
     · simp only [Bool.false_eq_true, ↓reduceIte, enabled, ha, Bool.true_and, syncDelayLevel]
       exact syncDelayLevel_eq_spec_core c x t hd
-    · simp only [↓reduceIte, acceptedSyncOut, syncDue_level_exact, Bool.and_comm]
+    · simp only [↓reduceIte, acceptedSyncOut, syncDelayLevel, Bool.and_comm]
       rw [syncDelayLevel_eq_spec_core c x t hd]
 
-/-- Both saved `sync_delay_en` and regenerated `sync_delay_init.m` produce the exact
-same public sync pulse stream under the parent's `sync_due`/`sync_pending`/`accepted_sync` wrapper. -/
+/-- Saved `.slx` SID 238 (`syncExec`) and fixed `Casper.Fixed.SyncDelayEn` (`syncExecInit`)
+produce the exact same phase-locked public sync pulse stream. -/
 theorem sync_init_contract (c : Resolved) (x : History) (t : Nat) :
     syncExecInit c x t = syncSpec c x t := by
-  unfold syncExecInit syncSpec
+  rw [← sync_contract]
+  unfold syncExecInit syncExec
   split
   · rfl
   · rename_i hd
-    cases ha : c.asyncMode
-    · simp only [Bool.false_eq_true, ↓reduceIte, enabled, ha, Bool.true_and, syncDelayLevel]
-      exact syncDelayLevel_eq_spec_core c x t hd
-    · simp only [↓reduceIte, acceptedSyncOut, syncDue_strobe_exact, Bool.and_comm]
-      rw [syncDelayLevel_eq_spec_core c x t hd]
+    cases c.asyncMode <;>
+      simp [acceptedSyncOut, syncDelayLevel_eq_fixed_syncDelayEn c x t hd]
 
 theorem sync_controls (c : Resolved) (x : History) (t : Nat) :
-    (acceptedSyncIn c x t = true → syncCounter c x (t + 1) = syncLength c) ∧
-    (enabled c x t = false → syncCounter c x (t + 1) = syncCounter c x t) ∧
+    ((x t).sync = true → syncCounter c x (t + 1) = syncLength c ∧ phaseExec c x (t + 1) = 0) ∧
+    ((x t).sync = false → enabled c x t = false → syncCounter c x (t + 1) = syncCounter c x t) ∧
     (syncLength c ≠ 0 → enabled c x t = false → syncExec c x t = false) := by
   refine ⟨?_, ?_, ?_⟩
-  · intro hs; simp [syncCounter, hs]
-  · intro he
-    have hacc : acceptedSyncIn c x t = false := by simp [acceptedSyncIn, he]
-    simp [syncCounter, hacc, he]
+  · intro hs; simp [syncCounter, phaseExec, hs]
+  · intro hs he; simp [syncCounter, hs, he]
   · intro hd he
     rw [sync_contract]
     simp [syncSpec, hd, he]
+
+/-- After any `sync` pulse at clock `u` (including an idle-cycle `sync = true, en = false`),
+`phaseCount c x t` equals the exact number of enabled service clocks since `u + 1`. -/
+theorem phaseCount_eq_service_since_lastSync (c : Resolved) (x : History) (t u : Nat)
+    (hl : lastAcceptedSync c x t = some u) :
+    phaseCount c x t = serviceCount c x t - serviceCount c x (u + 1) := by
+  induction t with
+  | zero => simp [lastAcceptedSync] at hl
+  | succ t ih =>
+      simp only [lastAcceptedSync, acceptedSyncIn] at hl
+      cases hs : (x t).sync
+      · simp only [hs, Bool.false_eq_true, ↓reduceIte] at hl
+        have hu := lastAcceptedSync_bound c x t u hl
+        have hc := serviceCount_mono c x (a := u + 1) (b := t) (by omega)
+        rw [phaseCount, hs, ite_eq_right (by decide), ih hl]
+        change (serviceCount c x t - serviceCount c x (u + 1)) +
+            (if enabled c x t then 1 else 0) =
+          (serviceCount c x t + (if enabled c x t then 1 else 0)) - serviceCount c x (u + 1)
+        omega
+      · simp only [hs, ↓reduceIte, Option.some.injEq] at hl
+        subst u
+        simp [phaseCount, hs]
+
+/-- **Exact Phase-Lock Invariant**: between any `sync` (even on `en = false`) and its
+`sync_out` expiry, `syncCounter c x t + phaseCount c x t = syncLength c` at every clock! -/
+theorem syncCounter_phaseCount_lock (c : Resolved) (x : History) (t u : Nat)
+    (hl : lastAcceptedSync c x t = some u)
+    (hbound : phaseCount c x t ≤ syncLength c) :
+    syncCounter c x t + phaseCount c x t = syncLength c := by
+  rw [syncCounter_correct, syncCounterSpec, hl]
+  dsimp only
+  rw [phaseCount_eq_service_since_lastSync c x t u hl] at hbound ⊢
+  omega
+
+/-- Whenever `syncExec c x t = true` (`1 < c.taps`), it fires strictly on an enabled clock
+at the exact end of the `(c.taps - 1)`-th polyphase cycle (`phaseExec c x t = depth c - 1`),
+wrapping `phaseExec c x (t + 1) = 0` for the start of the next spectrum! -/
+theorem syncExec_phase_locked (c : Resolved) (x : History) (t : Nat)
+    (ht : 1 < c.taps) (hs : syncExec c x t = true) :
+    enabled c x t = true ∧
+    phaseExec c x t = depth c - 1 ∧
+    ((x t).sync = false → phaseExec c x (t + 1) = 0) := by
+  have hd_pos : 0 < depth c := Nat.two_pow_pos _
+  have hsl_pos : 0 < syncLength c := by
+    unfold syncLength
+    exact Nat.mul_pos hd_pos (by omega)
+  have hsl_ne : syncLength c ≠ 0 := Nat.ne_of_gt hsl_pos
+  rw [sync_contract] at hs
+  simp only [syncSpec, hsl_ne, ↓reduceIte, Bool.and_eq_true] at hs
+  rcases hs with ⟨hen, hmatch⟩
+  cases hl : lastAcceptedSync c x t with
+  | none => simp [hl] at hmatch
+  | some u =>
+      simp only [hl, decide_eq_true_eq] at hmatch
+      have hpc : phaseCount c x t = syncLength c - 1 := by
+        rw [phaseCount_eq_service_since_lastSync c x t u hl]
+        omega
+      have hp_mod : (syncLength c - 1) % depth c = depth c - 1 := by
+        have hdecomp : syncLength c - 1 = depth c * (c.taps - 2) + (depth c - 1) := by
+          unfold syncLength
+          have : c.taps - 1 = (c.taps - 2) + 1 := by omega
+          rw [this, Nat.mul_add, Nat.mul_one]
+          omega
+        rw [hdecomp, Nat.mul_comm, Nat.add_comm, Nat.add_mul_mod_self_right,
+          Nat.mod_eq_of_lt (by omega)]
+      have hpe : phaseExec c x t = depth c - 1 := by
+        rw [phase_correct, phaseSpec, hpc, hp_mod]
+      refine ⟨hen, hpe, ?_⟩
+      intro hns
+      simp only [phaseExec, hns, Bool.false_eq_true, ↓reduceIte, hen, hpe]
+      rw [show depth c - 1 + 1 = depth c by omega, Nat.mod_self]
 
 end Casper.PfbFirTaps

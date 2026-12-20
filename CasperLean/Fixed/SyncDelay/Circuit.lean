@@ -9,12 +9,13 @@ structure Input where
 
 structure State where
   count : Nat
-  advanced : Bool
+  deriving DecidableEq
 
 inductive Value where
   | bit (b : Bool)
   | word (n : Nat)
   | absent
+  deriving DecidableEq
 
 def Value.bitVal : Value → Bool
   | .bit b => b
@@ -40,8 +41,9 @@ def Graph.pin (g : Graph) (v : Id → Value) (id : Id) (p : Nat) : Value :=
   | some w => v w.src
   | none => .absent
 
-/-- Combinational cone with registers cut at their pre-clock values. The
-    longest combinational path into Out has six nodes, including both ports. -/
+/-- Combinational cone with the counter cut at its pre-clock value. The
+    longest combinational path (`Counter -> Relational1 -> Logical -> Logical1 -> Logical2`
+    and `Counter -> Relational -> ProgrammableSync -> Mux -> Out`) fits in depth 6. -/
 def evaluate (g : Graph) (s : State) (x : Nat → Value) : Nat → Id → Value
   | 0, _ => .absent
   | n+1, id =>
@@ -51,7 +53,6 @@ def evaluate (g : Graph) (s : State) (x : Nat → Value) : Nat → Id → Value
     | .output 1 => arg 1
     | .constant k _ true 0 true => .word k
     | .counter .. => .word s.count
-    | .delay 1 false => .bit s.advanced
     | .logical true 0 => .bit ((arg 1).bitVal && (arg 2).bitVal)
     | .logical false 0 => .bit ((arg 1).bitVal || (arg 2).bitVal)
     | .relational true 0 => .bit (decide ((arg 1).wordVal = (arg 2).wordVal))
@@ -59,9 +60,13 @@ def evaluate (g : Graph) (s : State) (x : Nat → Value) : Nat → Id → Value
     | .mux _ _ _ 0 => if (arg 1).wordVal = 0 then arg 2 else arg 3
     | _ => .absent
 
+/-- Xilinx `xbsIndex_r4/Counter` with `en = 'on'` and `load_pin = 'on'`: `ce` gates
+    both `load` and countdown, which is why SID 238 ORs `In` into `Counter.en` via `Logical2`. -/
 def counterUpdate (bits count : Nat) (load : Bool) (din : Nat) (ce : Bool) : Nat :=
-  if load then din % 2^bits
-  else if ce then (count + 2^bits - 1) % 2^bits else count
+  if ce then
+    if load then din % 2^bits
+    else (count + 2^bits - 1) % 2^bits
+  else count
 
 def clock (g : Graph) (s : State) (x : Nat → Value) : State × Value :=
   let v := evaluate g s x 6
@@ -70,27 +75,25 @@ def clock (g : Graph) (s : State) (x : Nat → Value) : State × Value :=
     | .counter b true true true true 0 1 =>
         counterUpdate b s.count (p 1).bitVal (p 2).wordVal (p 3).bitVal
     | _ => 0
-  (⟨next, (g.pin v .CounterAdvanced 1).bitVal⟩, v .Out)
+  (⟨next⟩, v .Out)
 
-def accepted (c : Config) (x : Input) := if gated c then x.sync && x.en else x.sync
-def sample (c : Config) (x : Input) := if c.programmable then x.delay else c.delayLen
-def service (c : Config) (x : Input) := if c.enabled then x.en else true
-def advance (c : Config) (s : State) (x : Input) :=
-  let req := accepted c x || decide (s.count ≠ 0)
-  if c.enabled then req && x.en else req
+def accepted (_c : Config) (x : Input) : Bool := x.sync
+def sample (c : Config) (x : Input) : Nat := if c.programmable then x.delay else c.delayLen
+def service (c : Config) (x : Input) : Bool := if c.enabled then x.en else true
+def advance (c : Config) (s : State) (x : Input) : Bool :=
+  let req := x.sync || decide (s.count ≠ 0)
+  if c.enabled then x.sync || (req && x.en) else req
 
-def due (c : Config) (s : State) : Bool :=
-  let one := decide (1 = s.count)
-  if gated c then one && s.advanced else one
+def due (_c : Config) (s : State) : Bool :=
+  decide (1 = s.count)
 
 def pulse (c : Config) (s : State) (x : Input) : Bool :=
   if useCounter c then
-    if c.programmable then due c s || (accepted c x && decide (x.delay = 0)) else due c s
+    if c.programmable then due c s || (x.sync && decide (x.delay = 0)) else due c s
   else x.sync
 
 def nextState (c : Config) (s : State) (x : Input) : State :=
-  ⟨counterUpdate (bitWidth c) s.count (accepted c x) (sample c x) (advance c s x),
-   if gated c then advance c s x else false⟩
+  ⟨counterUpdate (bitWidth c) s.count x.sync (sample c x) (advance c s x)⟩
 
 set_option maxHeartbeats 2000000 in
 /-- Physical port and register reads reduce to the pin equations on every

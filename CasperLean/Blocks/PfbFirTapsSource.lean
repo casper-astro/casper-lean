@@ -1429,19 +1429,10 @@ def syncDelayDrawing (r : Resolved) : List ChildBlock × List Wire :=
     let sdNode := ⟨"sync_delay", delayRef, [("DelayLen", toString (syncLength r))]⟩
     if r.asyncMode then
       ([ sdNode,
-         ⟨"sync_load", "xbsIndex_r4/Logical",
-           [("logical_function", "AND"), ("inputs", "2"), ("latency", "0")]⟩,
-         ⟨"sync_due", "xbsIndex_r4/Logical",
-           [("logical_function", "OR"), ("inputs", "2"), ("latency", "0")]⟩,
-         ⟨"sync_pending", "xbsIndex_r4/Delay",
-           [("latency", "1"), ("rst", "on"), ("en", "off")]⟩,
          ⟨"accepted_sync", "xbsIndex_r4/Logical",
            [("logical_function", "AND"), ("inputs", "2"), ("latency", "0")]⟩ ],
-       [ ⟨"sync", 1, "sync_load", 1⟩, ⟨"en", 1, "sync_load", 2⟩,
-         ⟨"sync_load", 1, "sync_delay", 1⟩, ⟨"en", 1, "sync_delay", 2⟩,
-         ⟨"sync_delay", 1, "sync_due", 1⟩, ⟨"sync_pending", 1, "sync_due", 2⟩,
-         ⟨"sync_due", 1, "sync_pending", 1⟩, ⟨"en", 1, "sync_pending", 2⟩,
-         ⟨"sync_due", 1, "accepted_sync", 1⟩, ⟨"en", 1, "accepted_sync", 2⟩,
+       [ ⟨"sync", 1, "sync_delay", 1⟩, ⟨"en", 1, "sync_delay", 2⟩,
+         ⟨"sync_delay", 1, "accepted_sync", 1⟩, ⟨"en", 1, "accepted_sync", 2⟩,
          ⟨"accepted_sync", 1, "dsync0", 1⟩ ])
     else
       ([sdNode], [⟨"sync", 1, "sync_delay", 1⟩, ⟨"sync_delay", 1, "dsync0", 1⟩])
@@ -1850,7 +1841,7 @@ theorem drawing_slices_positive (r : Resolved) (f : FloatRequest) :
       · simp at hsd
       · dsimp only at hsd
         split at hsd <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at hsd
-        · rcases hsd with rfl | rfl | rfl | rfl | rfl <;> simp at href
+        · rcases hsd with rfl | rfl <;> simp at href
         · rcases hsd with rfl; simp at href
     · exact historyStage_slices_positive r _ b hhist href
     · exact absurd href (arithStage_no_slice r f _ b harith)
@@ -2057,7 +2048,7 @@ theorem drawing_never_instantiates_fixed_to_float (r : Resolved) (f : FloatReque
       · simp at hsd
       · dsimp only at hsd
         split at hsd <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at hsd
-        · rcases hsd with rfl | rfl | rfl | rfl | rfl <;> simp
+        · rcases hsd with rfl | rfl <;> simp
         · rcases hsd with rfl; simp
     · exact historyStage_no_fixed_to_float r _ b hhist
     · exact arithStage_no_fixed_to_float r f _ b harith

@@ -64,6 +64,16 @@ example (r : Resolved) (f : FloatRequest) (ht : 0 < r.taps) (hs : 0 < r.streams)
    drawing_never_instantiates_fixed_to_float r f,
    (drawing_public_and_routing_contract r f ht hs).2.2.2.2.1⟩
 
+example (c : Resolved) (x : History) (t₀ : Nat)
+    (ha : c.asyncMode = true) (ht : 1 < c.taps)
+    (hidle : (x t₀).sync = true ∧ (x t₀).en = false)
+    (hrun : ∀ k, k < depth c * (c.taps - 1) →
+      (x (t₀ + 1 + k)).sync = false ∧ (x (t₀ + 1 + k)).en = true) :
+    (execute c x (t₀ + depth c * (c.taps - 1) + totalLatency c)).syncOut = some true ∧
+    phaseExec c x (t₀ + depth c * (c.taps - 1) + 1) = 0 :=
+  ⟨(idle_sync_fires_in_phase c x t₀ ha ht hidle hrun).2.2.2.2.1,
+   (idle_sync_fires_in_phase c x t₀ ha ht hidle hrun).2.2.2.2.2.2.2⟩
+
 example : ¬ FloatRouted 427 :=
   fixed_to_float_output_unreachable
 

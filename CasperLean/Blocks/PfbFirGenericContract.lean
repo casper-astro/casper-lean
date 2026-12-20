@@ -167,9 +167,7 @@ theorem productive_sync_family (policy : ResetPolicy) (c : Resolved)
       omega
   have hs : Casper.PfbFirTaps.acceptedSyncIn (tapsConfig c)
       (referenceHistory policy c coefficients singleSyncInput) (coefficientLatency c) = true := by
-    have he := single_sync_enabled_after_fill policy c coefficients 0
-    simp only [Nat.add_zero] at he
-    simp [Casper.PfbFirTaps.acceptedSyncIn, referenceHistory, singleSyncInput, he]
+    simp [Casper.PfbFirTaps.acceptedSyncIn, referenceHistory, singleSyncInput]
   have hq : ∀ j, coefficientLatency c < j →
       j < coefficientLatency c + (1 + Casper.PfbFirTaps.syncLength (tapsConfig c)) →
       Casper.PfbFirTaps.acceptedSyncIn (tapsConfig c)
@@ -195,6 +193,33 @@ theorem productive_sync_family (policy : ResetPolicy) (c : Resolved)
     (coefficientLatency c + (1 + Casper.PfbFirTaps.syncLength (tapsConfig c)))
     (by omega) hd hs hq hservice
   exact ⟨u + tapLatency c + c.convLatency, hu⟩
+
+/-- Idle-cycle external sync at clock zero (`sync = true, en = false` in `asyncMode = true`),
+followed by enabled clocks: `pfb_fir_coeff_gen` and `pfb_fir_taps` both reset/load on the
+idle sync and deliver a phase-locked `syncOut = some true` after `P * (taps - 1)` enabled clocks. -/
+def idleSyncInput : History := fun t =>
+  ⟨fun _ _ => 1, decide (t = 0), decide (0 < t)⟩
+
+theorem idle_sync_productive_family (policy : ResetPolicy) (c : Resolved)
+    (coefficients : Coefficients) (hv : c.Valid) (ha : c.asyncMode = true) :
+    let L := Casper.PfbFirTaps.syncLength (tapsConfig c)
+    (execute policy c coefficients idleSyncInput
+      (coefficientLatency c + L + tapLatency c + c.convLatency)).syncOut = some true := by
+  dsimp only
+  have ht : 4 ≤ c.taps := hv.2.2.1
+  have htap := Casper.PfbFirTaps.idle_sync_fires_in_phase (tapsConfig c)
+    (referenceHistory policy c coefficients idleSyncInput) (coefficientLatency c)
+    ha (by simp [tapsConfig]; omega)
+    (by simp [referenceHistory, idleSyncInput, ha])
+    (by
+      intro k _
+      have hfill : ¬ coefficientLatency c + 1 + k < coefficientLatency c := by omega
+      have hpos : 0 < coefficientLatency c + 1 + k - coefficientLatency c := by omega
+      have hne : coefficientLatency c + 1 + k - coefficientLatency c ≠ 0 := by omega
+      simp [referenceHistory, idleSyncInput, ha, hfill, hpos, hne])
+  simp only [execute, outputStage, Casper.PfbFirTaps.registers_clock,
+    Nat.le_add_left, ↓reduceIte, Nat.add_sub_cancel_right, child_history_correct]
+  exact htap.2.2.2.2.1
 
 
 def productiveInput : History := fun _ => ⟨fun _ _ => 1, false, true⟩

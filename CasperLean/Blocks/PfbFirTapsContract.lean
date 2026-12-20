@@ -295,10 +295,10 @@ def stallConfig : Resolved :=
 def stalledInput : History := fun t =>
   ⟨1, 1, decide (t = 0), decide (t < 4 ∨ 6 ≤ t)⟩
 
-/-- Async sync carry across stall gaps (`pfb_fir_taps_init.m:244-262`):
-a due pulse is suppressed while `en = false` (t = 4, 5), carried through the
-gap by `sync_pending`, and emitted once on resume (t = 6) under both saved
-`sync_delay_en` and regenerated `sync_delay_init.m`. -/
+/-- Async sync carry across stall gaps (`pfb_fir_taps_init.m:242-250`):
+a due pulse is suppressed while `en = false` (t = 4, 5), held in `sync_delay_en`,
+and emitted once on resume (t = 6) under both saved `sync_delay_en` and
+fixed `sync_delay_init.m`. -/
 theorem stalled_sync_carried_witness :
     syncExec stallConfig stalledInput 4 = false ∧
     syncExec stallConfig stalledInput 5 = false ∧
@@ -309,6 +309,128 @@ theorem stalled_sync_carried_witness :
     syncExecInit stallConfig stalledInput 6 = true ∧
     syncExecInit stallConfig stalledInput 7 = false ∧
     enabled stallConfig stalledInput 5 = false := by
+  decide
+
+/-- **Explicit Positive Behavioral Theorem (Bug #6 — Idle-Cycle `sync` Phase-Lock)**:
+After an idle-cycle `sync` (`(x t₀).sync = true`, `(x t₀).en = false` in `asyncMode = true`,
+even when `phaseExec c x t₀` was at an arbitrary misaligned phase!) followed by
+`P * (c.taps - 1)` enabled clocks (`P = depth c`), `sync_delay_en` and `phaseExec`
+both load/reset on `t₀`, step in lockstep `phaseExec c x (t₀ + 1 + k) = k % depth c`,
+and `sync_out` (`execute c x (t₀ + depth c * (c.taps - 1) + totalLatency c)`) fires
+`some true` with `dvalid = some true` in exact phase with the polyphase cycle
+(`phaseExec = depth c - 1`, wrapping to `0` on the immediately following clock)! -/
+theorem idle_sync_fires_in_phase (c : Resolved) (x : History) (t₀ : Nat)
+    (ha : c.asyncMode = true) (ht : 1 < c.taps)
+    (hidle_sync : (x t₀).sync = true ∧ (x t₀).en = false)
+    (hrun : ∀ k, k < depth c * (c.taps - 1) →
+      (x (t₀ + 1 + k)).sync = false ∧ (x (t₀ + 1 + k)).en = true) :
+    let L := depth c * (c.taps - 1)
+    let t_fire := t₀ + L
+    phaseExec c x (t₀ + 1) = 0 ∧
+    syncCounter c x (t₀ + 1) = L ∧
+    (∀ k, k < L → phaseExec c x (t₀ + 1 + k) = k % depth c) ∧
+    (∀ k, k + 1 < L →
+      (execute c x (t₀ + 1 + k + totalLatency c)).syncOut = some false) ∧
+    (execute c x (t_fire + totalLatency c)).syncOut = some true ∧
+    (execute c x (t_fire + totalLatency c)).dvalid = some true ∧
+    phaseExec c x t_fire = depth c - 1 ∧
+    phaseExec c x (t_fire + 1) = 0 := by
+  dsimp only
+  let L := depth c * (c.taps - 1)
+  have hP : 0 < depth c := Nat.two_pow_pos _
+  have hL_pos : 0 < L := Nat.mul_pos hP (by omega)
+  have hL_eq : syncLength c = L := rfl
+  have hp0 : phaseExec c x (t₀ + 1) = 0 := by simp [phaseExec, hidle_sync.1]
+  have hs0 : syncCounter c x (t₀ + 1) = L := by simp [syncCounter, hidle_sync.1, hL_eq]
+  have hstep : ∀ k, k ≤ L →
+      phaseCount c x (t₀ + 1 + k) = k ∧
+      syncCounter c x (t₀ + 1 + k) = L - k ∧
+      lastAcceptedSync c x (t₀ + 1 + k) = some t₀ ∧
+      serviceCount c x (t₀ + 1 + k) = serviceCount c x (t₀ + 1) + k := by
+    intro k hk
+    induction k with
+    | zero =>
+        simp [phaseCount, syncCounter, lastAcceptedSync, acceptedSyncIn, hidle_sync.1, hL_eq]
+    | succ k ih =>
+        obtain ⟨hpc, hsc, hlas, hsrv⟩ := ih (by omega)
+        obtain ⟨hns, hen⟩ := hrun k (by omega)
+        have henab : enabled c x (t₀ + 1 + k) = true := by simp [enabled, ha, hen]
+        have hidx : t₀ + 1 + (k + 1) = (t₀ + 1 + k) + 1 := by omega
+        rw [hidx]
+        refine ⟨?_, ?_, ?_, ?_⟩
+        · simp [phaseCount, hns, henab, hpc]
+        · simp [syncCounter, hns, henab, hsc]; omega
+        · simp [lastAcceptedSync, acceptedSyncIn, hns, hlas]
+        · simp [serviceCount, henab, hsrv]; omega
+  refine ⟨hp0, hs0, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro k hk
+    rw [phase_correct, phaseSpec, (hstep k (by omega)).1]
+  · intro k hk
+    rw [public_outputs_correct c x _ (by omega)]
+    simp only [specification, Nat.le_add_left, ↓reduceIte, Nat.add_sub_cancel_right]
+    have hsc := (hstep k (by omega)).2.1
+    rw [← sync_contract]
+    have henab : enabled c x (t₀ + 1 + k) = true := by
+      simp [enabled, ha, (hrun k (by omega)).2]
+    simp [syncExec, hL_eq, show L ≠ 0 by omega, ha, acceptedSyncOut, syncDelayLevel,
+      hsc, henab, show L - k ≠ 1 by omega]
+  · have hfire_idx : t₀ + L = t₀ + 1 + (L - 1) := by omega
+    rw [public_outputs_correct c x _ (by omega)]
+    simp only [specification, Nat.le_add_left, ↓reduceIte, Nat.add_sub_cancel_right]
+    rw [← sync_contract, hfire_idx]
+    have hsc := (hstep (L - 1) (by omega)).2.1
+    have henab : enabled c x (t₀ + 1 + (L - 1)) = true := by
+      simp [enabled, ha, (hrun (L - 1) (by omega)).2]
+    simp [syncExec, hL_eq, show L ≠ 0 by omega, ha, acceptedSyncOut, syncDelayLevel,
+      hsc, henab, show L - (L - 1) = 1 by omega]
+  · have hfire_idx : t₀ + L = t₀ + 1 + (L - 1) := by omega
+    rw [public_outputs_correct c x _ (by omega)]
+    simp only [specification, Nat.le_add_left, ↓reduceIte, Nat.add_sub_cancel_right, ha,
+      Option.some.injEq]
+    change (x (t₀ + L)).en = true
+    rw [hfire_idx]
+    exact (hrun (L - 1) (by omega)).2
+  · have hfire_idx : t₀ + L = t₀ + 1 + (L - 1) := by omega
+    have hse : syncExec c x (t₀ + L) = true := by
+      rw [hfire_idx]
+      have hsc := (hstep (L - 1) (by omega)).2.1
+      have henab : enabled c x (t₀ + 1 + (L - 1)) = true := by
+        simp [enabled, ha, (hrun (L - 1) (by omega)).2]
+      simp [syncExec, hL_eq, show L ≠ 0 by omega, ha, acceptedSyncOut, syncDelayLevel,
+        hsc, henab, show L - (L - 1) = 1 by omega]
+    exact (syncExec_phase_locked c x (t₀ + L) ht hse).2.1
+  · have hfire_idx : t₀ + L = t₀ + 1 + (L - 1) := by omega
+    have hse : syncExec c x (t₀ + L) = true := by
+      rw [hfire_idx]
+      have hsc := (hstep (L - 1) (by omega)).2.1
+      have henab : enabled c x (t₀ + 1 + (L - 1)) = true := by
+        simp [enabled, ha, (hrun (L - 1) (by omega)).2]
+      simp [syncExec, hL_eq, show L ≠ 0 by omega, ha, acceptedSyncOut, syncDelayLevel,
+        hsc, henab, show L - (L - 1) = 1 by omega]
+    have hns : (x (t₀ + L)).sync = false := by
+      rw [hfire_idx]
+      exact (hrun (L - 1) (by omega)).1
+    exact (syncExec_phase_locked c x (t₀ + L) ht hse).2.2 hns
+
+/-- Concrete multi-phase witness (`P = 2, taps = 3, L = 4`): phase advances to `1` at `t = 0`,
+an idle-cycle `sync` (`sync = true, en = false`) arrives at `t = 1`, resetting phase to `0`
+and loading `syncCounter = 4`; after `4` enabled clocks (`t = 2, 3, 4, 5`), `sync_out` fires
+in phase at `t = 5` (`phaseExec = 1`, wrapping to `0` at `t = 6`)! -/
+def idleSyncWitnessInput : History
+  | 0 => ⟨10, 1, false, true⟩
+  | 1 => ⟨20, 1, true, false⟩
+  | _ => ⟨30, 1, false, true⟩
+
+theorem idle_sync_phase_locked_witness :
+    phaseExec stallConfig idleSyncWitnessInput 1 = 1 ∧
+    (idleSyncWitnessInput 1).sync = true ∧
+    (idleSyncWitnessInput 1).en = false ∧
+    phaseExec stallConfig idleSyncWitnessInput 2 = 0 ∧
+    syncCounter stallConfig idleSyncWitnessInput 2 = 4 ∧
+    (execute stallConfig idleSyncWitnessInput 5).syncOut = some true ∧
+    (execute stallConfig idleSyncWitnessInput 5).dvalid = some true ∧
+    phaseExec stallConfig idleSyncWitnessInput 5 = 1 ∧
+    phaseExec stallConfig idleSyncWitnessInput 6 = 0 := by
   decide
 
 def signedComplexConfig : Resolved :=
@@ -457,7 +579,7 @@ theorem productive_sync_witness (c : Resolved) (ht : 0 < c.taps)
     (hd : 0 < syncLength c) :
     ∃ t, (execute c witnessInput t).syncOut = some true := by
   obtain ⟨u, _, _, hu⟩ := sync_progress c witnessInput 0 (syncLength c + 1) ht hd
-    (by simp [acceptedSyncIn, enabled, witnessInput])
+    (by simp [acceptedSyncIn, witnessInput])
     (by intro j hj _; simp [acceptedSyncIn, witnessInput, show j ≠ 0 by omega])
     (by simp only [witness_service]; omega)
   exact ⟨u + totalLatency c, hu⟩

@@ -9,12 +9,12 @@ def savedClock (d host : Nat) (s : State) (x : Input) : State × Value :=
 
 theorem saved_clock_pins (d host : Nat) (s : State) (x : Input) :
     savedClock d host s x =
-      (⟨counterUpdate (savedWidth host) s.count x.sync d (x.sync || decide (s.count ≠ 0)), false⟩,
+      (⟨counterUpdate (savedWidth host) s.count x.sync d (x.sync || decide (s.count ≠ 0))⟩,
        .bit (if d = 0 then x.sync else decide (1 = s.count))) := by
   cases d <;> rfl
 
 def savedRun (d host : Nat) (x : Stream) : Nat → State
-  | 0 => ⟨0, false⟩
+  | 0 => ⟨0⟩
   | t+1 => (savedClock d host (savedRun d host x t) (x t)).1
 
 def savedOutput (d host : Nat) (x : Stream) (t : Nat) :=

@@ -4,10 +4,10 @@ namespace Casper.Fixed.SyncDelay
 
 inductive Id where
   | In | en | delay | Out | Constant | Constant1 | Constant2 | Constant3
-  | QualifySync | Logical1 | Counter | Logical | CounterAdvanced | DueSync
+  | Logical1 | Logical2 | Counter | Logical
   | DelayIsZero | ZeroDelaySync | ProgrammableSync | Mux | Relational | Relational1
   | warnLogical | warnRelational1
-  deriving BEq
+  deriving BEq, DecidableEq
 
 /-- Inactive mux format retained even under full precision. The counter is
     unsigned, free-running, point zero, no reset. All signals have one driver. -/
@@ -37,7 +37,8 @@ structure Graph where
 def useCounter (c : Config) : Bool := !(decide (c.delayLen = 0) && !c.programmable)
 def gated (c : Config) : Bool := c.enabled && useCounter c
 
-/-- xInport order, xOutport, then xBlock calls in creation order. -/
+/-- xInport order, xOutport, then xBlock calls in creation order.
+    Matches saved SID 237 (`~use_enable`) and SID 238 (`use_enable`). -/
 def generatedNodes (c : Config) : List Node :=
   let w := bitWidth c
   let constant (v b : Nat) := Op.constant v b true 0 true
@@ -46,31 +47,25 @@ def generatedNodes (c : Config) : List Node :=
   (if c.programmable then [(.delay, .input (if c.enabled then 3 else 2))] else []) ++
   [(.Out, .output 1), (.Constant, constant 1 w), (.Constant1, constant 0 w),
    (.Constant2, constant c.delayLen w), (.Constant3, constant (useCounter c).toNat 1)] ++
-  (if gated c then [(.QualifySync, .logical true 0)] else []) ++
-  (if c.enabled then [(.Logical1, .logical true 0)] else []) ++
+  (if c.enabled then [(.Logical1, .logical true 0), (.Logical2, .logical false 0)] else []) ++
   [(.Counter, .counter w true true true true 0 1), (.Logical, .logical false 0)] ++
-  (if gated c then [(.CounterAdvanced, .delay 1 false), (.DueSync, .logical true 0)] else []) ++
   (if c.programmable then [(.DelayIsZero, .relational true 0), (.ZeroDelaySync, .logical true 0),
     (.ProgrammableSync, .logical false 0)] else []) ++
   [(.Mux, .mux true 8 2 0), (.Relational, .relational true 0), (.Relational1, .relational false 0)]
 
 /-- Signal aliases resolved in the order of the initializer. -/
 def generatedWires (c : Config) : List Wire :=
-  let accepted := if gated c then Id.QualifySync else .In
-  let ce := if c.enabled then Id.Logical1 else .Logical
+  let ce := if c.enabled then Id.Logical2 else .Logical
   let din := if c.programmable then Id.delay else .Constant2
-  let due := if gated c then Id.DueSync else .Relational
-  let delayed := if c.programmable then Id.ProgrammableSync else due
+  let delayed := if c.programmable then Id.ProgrammableSync else .Relational
   [⟨.Mux, 1, .Out, 1⟩] ++
-  (if gated c then [⟨.In, 1, .QualifySync, 1⟩, ⟨.en, 1, .QualifySync, 2⟩] else []) ++
-  (if c.enabled then [⟨.Logical, 1, .Logical1, 1⟩, ⟨.en, 1, .Logical1, 2⟩] else []) ++
-  [⟨accepted, 1, .Counter, 1⟩, ⟨din, 1, .Counter, 2⟩, ⟨ce, 1, .Counter, 3⟩,
-   ⟨accepted, 1, .Logical, 1⟩, ⟨.Relational1, 1, .Logical, 2⟩] ++
-  (if gated c then [⟨ce, 1, .CounterAdvanced, 1⟩, ⟨.Relational, 1, .DueSync, 1⟩,
-    ⟨.CounterAdvanced, 1, .DueSync, 2⟩] else []) ++
+  (if c.enabled then [⟨.Logical, 1, .Logical1, 1⟩, ⟨.en, 1, .Logical1, 2⟩,
+    ⟨.In, 1, .Logical2, 1⟩, ⟨.Logical1, 1, .Logical2, 2⟩] else []) ++
+  [⟨.In, 1, .Counter, 1⟩, ⟨din, 1, .Counter, 2⟩, ⟨ce, 1, .Counter, 3⟩,
+   ⟨.In, 1, .Logical, 1⟩, ⟨.Relational1, 1, .Logical, 2⟩] ++
   (if c.programmable then [⟨.delay, 1, .DelayIsZero, 1⟩, ⟨.Constant1, 1, .DelayIsZero, 2⟩,
-    ⟨accepted, 1, .ZeroDelaySync, 1⟩, ⟨.DelayIsZero, 1, .ZeroDelaySync, 2⟩,
-    ⟨due, 1, .ProgrammableSync, 1⟩, ⟨.ZeroDelaySync, 1, .ProgrammableSync, 2⟩] else []) ++
+    ⟨.In, 1, .ZeroDelaySync, 1⟩, ⟨.DelayIsZero, 1, .ZeroDelaySync, 2⟩,
+    ⟨.Relational, 1, .ProgrammableSync, 1⟩, ⟨.ZeroDelaySync, 1, .ProgrammableSync, 2⟩] else []) ++
   [⟨.Constant3, 1, .Mux, 1⟩, ⟨.In, 1, .Mux, 2⟩, ⟨delayed, 1, .Mux, 3⟩,
    ⟨.Constant, 1, .Relational, 1⟩, ⟨.Counter, 1, .Relational, 2⟩,
    ⟨.Counter, 1, .Relational1, 1⟩, ⟨.Constant1, 1, .Relational1, 2⟩]
@@ -86,26 +81,21 @@ structure Row where
 
 def rows (d w : Nat) (en prog : Bool) : List Row :=
   let active := prog || decide (d ≠ 0)
-  let qualify := active && en
-  let trigger := if qualify then Id.QualifySync else .In
-  let pulse := if qualify then Id.DueSync else .Relational
   [⟨.In, .input 1, []⟩] ++
   (if en then [⟨.en, .input 2, []⟩] else []) ++
   (if prog then [⟨.delay, .input (2 + en.toNat), []⟩] else []) ++
   [⟨.Out, .output 1, [.Mux]⟩, ⟨.Constant, .constant 1 w true 0 true, []⟩,
    ⟨.Constant1, .constant 0 w true 0 true, []⟩, ⟨.Constant2, .constant d w true 0 true, []⟩,
    ⟨.Constant3, .constant (if active then 1 else 0) 1 true 0 true, []⟩] ++
-  (if qualify then [⟨.QualifySync, .logical true 0, [.In, .en]⟩] else []) ++
-  (if en then [⟨.Logical1, .logical true 0, [.Logical, .en]⟩] else []) ++
+  (if en then [⟨.Logical1, .logical true 0, [.Logical, .en]⟩,
+    ⟨.Logical2, .logical false 0, [.In, .Logical1]⟩] else []) ++
   [⟨.Counter, .counter w true true true true 0 1,
-    [trigger, if prog then .delay else .Constant2, if en then .Logical1 else .Logical]⟩,
-   ⟨.Logical, .logical false 0, [trigger, .Relational1]⟩] ++
-  (if qualify then [⟨.CounterAdvanced, .delay 1 false, [.Logical1]⟩,
-    ⟨.DueSync, .logical true 0, [.Relational, .CounterAdvanced]⟩] else []) ++
+    [.In, if prog then .delay else .Constant2, if en then .Logical2 else .Logical]⟩,
+   ⟨.Logical, .logical false 0, [.In, .Relational1]⟩] ++
   (if prog then [⟨.DelayIsZero, .relational true 0, [.delay, .Constant1]⟩,
-    ⟨.ZeroDelaySync, .logical true 0, [trigger, .DelayIsZero]⟩,
-    ⟨.ProgrammableSync, .logical false 0, [pulse, .ZeroDelaySync]⟩] else []) ++
-  [⟨.Mux, .mux true 8 2 0, [.Constant3, .In, if prog then .ProgrammableSync else pulse]⟩,
+    ⟨.ZeroDelaySync, .logical true 0, [.In, .DelayIsZero]⟩,
+    ⟨.ProgrammableSync, .logical false 0, [.Relational, .ZeroDelaySync]⟩] else []) ++
+  [⟨.Mux, .mux true 8 2 0, [.Constant3, .In, if prog then .ProgrammableSync else .Relational]⟩,
    ⟨.Relational, .relational true 0, [.Constant, .Counter]⟩,
    ⟨.Relational1, .relational false 0, [.Counter, .Constant1]⟩]
 

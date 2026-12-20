@@ -30,14 +30,14 @@ theorem fixed_nonidentity (k : Storage) (d : Nat) (hd : 0 < d) :
     output ⟨k,d,false,false⟩ (impulse 0 d) d = .bit true := by
   simp [fixed_impulse, show 0 ≠ d by omega]
 
-theorem qualified_load (c : Config) (x : Stream) (hx : Legal c x) (t : Nat)
-    (he : c.enabled = true) (hu : useCounter c = true) :
+theorem sync_load_priority (c : Config) (x : Stream) (hx : Legal c x) (t : Nat)
+    (he : c.enabled = true) (_hu : useCounter c = true) :
     (run c x (t+1)).count =
-      if (x t).en then
-        if (x t).sync then sample c (x t) else (run c x t).count - 1
+      if (x t).sync then sample c (x t)
+      else if (x t).en then (run c x t).count - 1
       else (run c x t).count := by
   rw [count_step c x hx]
-  cases hen : (x t).en <;> simp [accepted, gated, service, he, hu, hen]
+  cases hs : (x t).sync <;> cases hen : (x t).en <;> simp [accepted, service, he, hs, hen]
 
 theorem config_coverage (c : Config) : (c.delayLen = 0 ∨ c.delayLen = 1 ∨ 2 ≤ c.delayLen) ∧
     resolve (.scalar c.storage (.ofNat c.delayLen)) c.enabled c.programmable = some c ∧

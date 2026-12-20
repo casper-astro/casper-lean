@@ -99,7 +99,7 @@ theorem balance_one (x : Stream) (q : Nat → Bool) (size : Nat → Nat) (t : Na
     simp
     omega
 
-def triggers (c : Config) (x : Stream) (t : Nat) := load c (x t)
+def triggers (c : Config) (x : Stream) (t : Nat) : Bool := load c (x t)
 def remaining (c : Config) (x : Stream) :=
   balance x (triggers c x) (fun u => lengthAt c (x u))
 
@@ -111,46 +111,30 @@ theorem count_history (c : Config) (x : Stream) (hx : Legal c x) (t : Nat) :
     rw [count_step c x hx, ih]
     exact (balance_step x (triggers c x) (fun u => lengthAt c (x u)) t).symm
 
+/-- Real `.slx` SID 238 holds `Relational` (`1 = count`) as a level across stalls,
+    with no `moved x t = (x (t-1)).en` pulse-dropper. -/
 def expiry (c : Config) (x : Stream) (t : Nat) : Bool :=
-  decide (1 = remaining c x t) && moved x t
+  decide (1 = remaining c x t)
 
 def contract (c : Config) (x : Stream) (t : Nat) : Bool :=
   if c.programmable then expiry c x t || (triggers c x t && decide ((x t).delay = 0))
   else if c.delayLen = 0 then (x t).sync else expiry c x t
 
-theorem strobe_history (c : Config) (x : Stream) (hx : Legal c x) (t : Nat)
-    (hc : counted c = true) : strobe (run c x t) = expiry c x t := by
-  cases t with
-  | zero => rfl
-  | succ t => rw [due_service c x t hc, count_history c x hx]; rfl
+theorem due_history (c : Config) (x : Stream) (hx : Legal c x) (t : Nat) :
+    due (run c x t) = expiry c x t := by
+  rw [due, expiry, count_history c x hx]
 
 theorem output_history (c : Config) (x : Stream) (hx : Legal c x) (t : Nat) :
     output c x t = .bit (contract c x t) := by
-  rw [output_pins, contract]
-  by_cases hc : counted c = true
-  · rw [strobe_history c x hx t hc]; rfl
-  have h := (config_coverage c).2.2.mp (by simpa using hc)
-  simp [h.1, h.2]
+  rw [output_pins, contract, due_history c x hx t]
+  rfl
 
 /-- Characterization of every counted expiry, including sampled delays.
-    The accepting edge counts as the first service edge. -/
-theorem expiry_iff (c : Config) (x : Stream) (t : Nat) (hc : counted c = true) :
-    expiry c x t = true ↔ moved x t = true ∧
-    ∃ u, Last (triggers c x) u t ∧ ticks x t = ticks x u + lengthAt c (x u) := by
-  rw [expiry, Bool.and_eq_true, decide_eq_true_eq, remaining, balance_one]
-  rw [and_comm]
-  apply and_congr_right
-  intro _
-  apply exists_congr
-  intro u
-  apply and_congr_right
-  intro hl
-  have hm := ticks_mono x (u+1) t hl.1
-  have he : (x u).en = true := by
-    have := hl.2.1
-    simp [triggers, load, hc] at this
-    exact this.2
-  simp only [ticks, he, Bool.toNat_true] at hm ⊢
-  omega
+    Loads occur on raw `In = 1` (even during `en = 0`), and countdown advances
+    strictly on enabled cycles after `u`. -/
+theorem expiry_iff (c : Config) (x : Stream) (t : Nat) :
+    expiry c x t = true ↔
+    ∃ u, Last (triggers c x) u t ∧ lengthAt c (x u) = ticks x t - ticks x (u+1) + 1 := by
+  rw [expiry, decide_eq_true_eq, remaining, balance_one]
 
 end Casper.Fixed.SyncDelayEn

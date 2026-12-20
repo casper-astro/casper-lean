@@ -168,10 +168,9 @@ theorem nodes (k : Storage) (n : ℕ) (e : Bool) :
       [(.delay, .input (2 + e.toNat)), (.Out, .output 1),
        (.Constant, .constant 1 w true 0 true), (.Constant1, .constant 0 w true 0 true),
        (.Constant2, .constant n w true 0 true), (.Constant3, .constant 1 1 true 0 true)] ++
-      (if e then [(.QualifySync, .logical true 0), (.Logical1, .logical true 0)] else []) ++
-      [(.Counter, .counter w true true true true 0 1), (.Logical, .logical false 0)] ++
-      (if e then [(.CounterAdvanced, .delay 1 false), (.DueSync, .logical true 0)] else []) ++
-      [(.DelayIsZero, .relational true 0), (.ZeroDelaySync, .logical true 0),
+      (if e then [(.Logical1, .logical true 0), (.Logical2, .logical false 0)] else []) ++
+      [(.Counter, .counter w true true true true 0 1), (.Logical, .logical false 0),
+       (.DelayIsZero, .relational true 0), (.ZeroDelaySync, .logical true 0),
        (.ProgrammableSync, .logical false 0), (.Mux, .mux true 8 2 0),
        (.Relational, .relational true 0), (.Relational1, .relational false 0)] := by
   have h : bitWidth (config k n e) = max 2 (n.log2+1) := exact_width _
@@ -179,19 +178,16 @@ theorem nodes (k : Storage) (n : ℕ) (e : Bool) :
   cases e <;> cases n <;> rfl
 
 theorem routes (k : Storage) (n : ℕ) (e : Bool) :
-    let load := if e then Id.QualifySync else Id.In
     (generate (config k n e)).wires =
       ([⟨.Mux,1,.Out,1⟩] : List SyncDelay.Wire) ++
-      (if e then [⟨.In,1,.QualifySync,1⟩, ⟨.en,1,.QualifySync,2⟩,
-        ⟨.Logical,1,.Logical1,1⟩, ⟨.en,1,.Logical1,2⟩] else []) ++
-      [⟨load,1,.Counter,1⟩, ⟨.delay,1,.Counter,2⟩,
-       ⟨if e then .Logical1 else .Logical,1,.Counter,3⟩, ⟨load,1,.Logical,1⟩,
-       ⟨.Relational1,1,.Logical,2⟩] ++
-      (if e then [⟨.Logical1,1,.CounterAdvanced,1⟩, ⟨.Relational,1,.DueSync,1⟩,
-        ⟨.CounterAdvanced,1,.DueSync,2⟩] else []) ++
-      [⟨.delay,1,.DelayIsZero,1⟩, ⟨.Constant1,1,.DelayIsZero,2⟩,
-       ⟨load,1,.ZeroDelaySync,1⟩, ⟨.DelayIsZero,1,.ZeroDelaySync,2⟩,
-       ⟨if e then .DueSync else .Relational,1,.ProgrammableSync,1⟩,
+      (if e then [⟨.Logical,1,.Logical1,1⟩, ⟨.en,1,.Logical1,2⟩,
+        ⟨.In,1,.Logical2,1⟩, ⟨.Logical1,1,.Logical2,2⟩] else []) ++
+      [⟨.In,1,.Counter,1⟩, ⟨.delay,1,.Counter,2⟩,
+       ⟨if e then .Logical2 else .Logical,1,.Counter,3⟩, ⟨.In,1,.Logical,1⟩,
+       ⟨.Relational1,1,.Logical,2⟩,
+       ⟨.delay,1,.DelayIsZero,1⟩, ⟨.Constant1,1,.DelayIsZero,2⟩,
+       ⟨.In,1,.ZeroDelaySync,1⟩, ⟨.DelayIsZero,1,.ZeroDelaySync,2⟩,
+       ⟨.Relational,1,.ProgrammableSync,1⟩,
        ⟨.ZeroDelaySync,1,.ProgrammableSync,2⟩, ⟨.Constant3,1,.Mux,1⟩,
        ⟨.In,1,.Mux,2⟩, ⟨.ProgrammableSync,1,.Mux,3⟩,
        ⟨.Constant,1,.Relational,1⟩, ⟨.Counter,1,.Relational,2⟩,
@@ -202,25 +198,22 @@ theorem routes (k : Storage) (n : ℕ) (e : Bool) :
 one. Zero detection reads the original input before counter truncation. -/
 theorem transition (k : Storage) (n : ℕ) (e : Bool) (s : State) (x : Input) :
     let c := config k n e
-    let a := x.sync && (!e || x.en)
-    let ce := (a || decide (s.count ≠ 0)) && (!e || x.en)
+    let ce := x.sync || (decide (s.count ≠ 0) && (!e || x.en))
     let m := 2 ^ (max 2 (n.log2+1))
     clock (generate c) s (ports c x) =
-      (⟨if a then x.delay % m else if ce then (s.count + m - 1) % m else s.count,
-        e && ce⟩,
-       .bit ((decide (s.count = 1) && (!e || s.advanced)) || (a && decide (x.delay = 0)))) := by
+      (⟨if x.sync then x.delay % m else if ce then (s.count + m - 1) % m else s.count⟩,
+       .bit (decide (s.count = 1) || (x.sync && decide (x.delay = 0)))) := by
   dsimp only
   rw [routed_clock]
-  cases e <;>
-    simp [nextState, pulse, advance, due, accepted, sample, gated, useCounter, counterUpdate,
-      exact_width, config, show (1 = s.count) = (s.count = 1) from propext eq_comm]
+  cases e <;> cases hs : x.sync <;> cases hen : x.en <;>
+    simp [nextState, pulse, advance, due, sample, useCounter, counterUpdate,
+      exact_width, config, hs, hen, show (1 = s.count) = (s.count = 1) from propext eq_comm]
 
-/-- Input-only history. The qualifying edge for a delayed pulse is the
-previous clock. Its delay counts services strictly after the latest load. -/
+/-- Input-only history. `In` loads unconditionally (matching SID 238 `Logical2`),
+and countdown advances on enabled clocks strictly after the latest load. -/
 def serviceAt (e : Bool) (x : SyncDelay.Stream) (t : ℕ) : Bool := !e || (x t).en
 
-def trigger (e : Bool) (x : SyncDelay.Stream) (t : ℕ) : Bool :=
-  (x t).sync && serviceAt e x t
+def trigger (_e : Bool) (x : SyncDelay.Stream) (t : ℕ) : Bool := (x t).sync
 
 def elapsed (e : Bool) (x : SyncDelay.Stream) : ℕ → ℕ
   | 0 => 0
@@ -229,8 +222,7 @@ def elapsed (e : Bool) (x : SyncDelay.Stream) : ℕ → ℕ
 def priorDue (e : Bool) (x : SyncDelay.Stream) (t : ℕ) : Bool :=
   match syncLast (trigger e x) t with
   | none => false
-  | some u => serviceAt e x (t-1) &&
-      decide ((x u).delay = elapsed e x t - elapsed e x (u+1) + 1)
+  | some u => decide ((x u).delay = elapsed e x t - elapsed e x (u+1) + 1)
 
 theorem history (k : Storage) (n : ℕ) (e : Bool) (x : SyncDelay.Stream)
     (fits : ∀ j, (x j).delay < 2 ^ (max 2 (n.log2+1))) (t : ℕ) :
@@ -245,8 +237,7 @@ theorem history (k : Storage) (n : ℕ) (e : Bool) (x : SyncDelay.Stream)
     intro _ j
     rw [exact_width]
     exact fits j
-  have a (i : ℕ) : accepted c (x i) = trigger e x i := by
-    cases e <;> simp [c, config, trigger, serviceAt, accepted, gated, useCounter]
+  have a (i : ℕ) : accepted c (x i) = trigger e x i := rfl
   have b (i : ℕ) : service c (x i) = serviceAt e x i := by
     cases e <;> rfl
   have l (i : ℕ) : latest c x i = syncLast (trigger e x) i := by
@@ -261,32 +252,29 @@ theorem history (k : Storage) (n : ℕ) (e : Bool) (x : SyncDelay.Stream)
   change (SyncDelay.run c x t).count = _ ∧ output c x t = _
   rw [count_history c x legal, output_history c x legal]
   simp only [remaining, contract, expiry, p, ↓reduceIte, a, l, z, sample, priorDue]
-  cases t with
-  | zero => exact ⟨rfl, rfl⟩
-  | succ t =>
-    simp only [moved, b, Nat.add_sub_cancel, Bool.and_comm]
-    exact ⟨rfl, rfl⟩
+  exact ⟨rfl, rfl⟩
 
-/-- CASPER-124. An accepted zero clears any pending count and emits now,
+/-- CASPER-124. A zero load clears any pending count and emits now,
 including when DelayLen itself is zero and when a previous pulse is due. -/
 theorem zero_reload (k : Storage) (n : ℕ) (e : Bool) (x : SyncDelay.Stream) (t : ℕ)
-    (sync : (x t).sync = true) (enabled : e = true → (x t).en = true)
+    (sync : (x t).sync = true) (_enabled : e = true → (x t).en = true)
     (zero : (x t).delay = 0) :
     output (config k n e) x t = .bit true ∧
     (SyncDelay.run (config k n e) x (t+1)).count = 0 := by
   rw [output, SyncDelay.run, transition]
   cases e <;> simp_all
 
-/-- With an enable port, a disabled trigger cannot load or bypass. The
-advance register clears, so even a frozen one cannot repeat its pulse. -/
+/-- During an `en = false` stall with `sync = false`, the counter freezes and
+holds any due `count = 1` output rather than dropping it. -/
 theorem stall (k : Storage) (n : ℕ) (x : SyncDelay.Stream) (t : ℕ)
-    (off : (x t).en = false) :
+    (quiet : (x t).sync = false) (off : (x t).en = false) :
     let c := config k n true
-    SyncDelay.run c x (t+1) = ⟨(SyncDelay.run c x t).count, false⟩ ∧
-    output c x (t+1) = .bit ((x (t+1)).sync && (x (t+1)).en && decide ((x (t+1)).delay = 0)) := by
+    SyncDelay.run c x (t+1) = SyncDelay.run c x t ∧
+    output c x (t+1) = .bit (decide ((SyncDelay.run c x t).count = 1) ||
+      ((x (t+1)).sync && decide ((x (t+1)).delay = 0))) := by
   dsimp only
   rw [output, SyncDelay.run, transition, transition]
-  simp [off]
+  simp [quiet, off]
 
 /-- On a common clock and fitting unsigned programs, isolate the exact
 difference between the two executable outputs. In particular an immediate
@@ -306,16 +294,14 @@ theorem compare_saved (k : Storage) (n : ℕ) (x : SyncDelay.Stream)
     induction j with
     | zero => rfl
     | succ j ih => simp [elapsed, ih, serviceAt]
-  have tr : trigger false x = (fun j => (x j).sync) := by
-    funext j
-    simp [trigger, serviceAt]
+  have tr : trigger false x = (fun j => (x j).sync) := rfl
   rw [(history k n false x fits t).2, priorDue, tr, SyncDelayProgContract]
   cases hl : syncLast (fun j => (x j).sync) t with
   | none => rfl
   | some u =>
     have := syncLast_bound _ _ _ hl
     have dueEq : ((x u).delay = t - (u+1) + 1) ↔ (t = u + (x u).delay) := by omega
-    simp [ticksAll, syncProgLoad_unsigned, Nat.mod_eq_of_lt (fits u), serviceAt, dueEq]
+    simp [ticksAll, syncProgLoad_unsigned, Nat.mod_eq_of_lt (fits u), dueEq]
 
 end ProgrammableInit
 end Casper.Blocks

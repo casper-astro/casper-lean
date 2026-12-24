@@ -950,6 +950,79 @@ fn check_shipping(acc: u32, taps: u32, factor: u32) -> Result<()> {
     Ok(())
 }
 
+// Mirror XengConfig.ScheduleDomain and XengConfig.ScheduleFits (matching xeng_init.m:94-142).
+fn check_xeng_schedule(
+    ants: u32,
+    bits: u32,
+    acc: u32,
+    add: u32,
+    mult: u32,
+    factor: u32,
+) -> Result<()> {
+    let ants = u64::from(ants);
+    let bits = u64::from(bits);
+    let acc = u64::from(acc);
+    let add = u64::from(add);
+    let mult = u64::from(mult);
+    let factor = u64::from(factor);
+    let taps = ants / 2 + 1;
+    let frame = ants * acc;
+    let bit_growth = if acc <= 1 {
+        0
+    } else {
+        u64::from((acc - 1).ilog2()) + 1
+    };
+    let window_delay = add + mult + acc + ants / 2 + 2;
+    ensure!(
+        frame <= (1u64 << 48)
+            && 8 * (2 * bits + 1 + bit_growth) <= (1u64 << 53)
+            && window_delay <= (1u64 << 53),
+        "X-engine schedule exceeds arithmetic domain bounds"
+    );
+
+    let valid_slots = ants * taps;
+    let elements = ants * (ants + 1) / 2;
+    let word_period = (frame / valid_slots / factor).max(1);
+    let read_clocks = factor * elements * word_period;
+    ensure!(
+        read_clocks <= frame,
+        "X-engine descrambler needs {read_clocks} clocks for {} output words, but the frame has {frame} clocks",
+        factor * elements
+    );
+
+    let mut lower_writes = Vec::new();
+    let mut upper_writes = Vec::new();
+    for s in 0..valid_slots {
+        let slot_clock = (s / taps) * acc + (s % taps);
+        let last_triangle = (s % taps) + (s / taps) + 1 < taps;
+        if !last_triangle {
+            lower_writes.push(slot_clock + 2);
+        } else if s % taps != 0 {
+            upper_writes.push(slot_clock + 2);
+        }
+    }
+    let pivot_q = if ants == 4 { 36 } else { 3 * valid_slots };
+    ensure!(
+        4 * (lower_writes.len() as u64) == pivot_q
+            && 4 * (upper_writes.len() as u64) + pivot_q == 4 * elements,
+        "X-engine descrambler cannot write every baseline once per frame with {ants} antennas"
+    );
+
+    let mut writes = lower_writes;
+    writes.extend(upper_writes.into_iter().map(|w| w + frame));
+    let start_slot = (3 * valid_slots + 3) / 4 - 1;
+    let read_start = (start_slot / taps) * acc + (start_slot % taps) + 3;
+    for (addr, &w) in writes.iter().enumerate() {
+        let first_read = read_start + ((addr as u64) * factor + 1) * word_period;
+        let last_read = first_read + (factor - 1) * word_period;
+        ensure!(
+            w < first_read && last_read < w + frame,
+            "X-engine descrambler reads wide address {addr} outside the lifetime of the requested integration"
+        );
+    }
+    Ok(())
+}
+
 fn xeng(ctx: &StageEmit) -> Result<StageSpec> {
     let i = ctx.i;
     let p = Mask(&ctx.p);
@@ -978,18 +1051,23 @@ fn xeng(ctx: &StageEmit) -> Result<StageSpec> {
         codes.len() == 1 || codes.len() == count as usize,
         "expected one multiplier type or {count}"
     );
+    ensure!(
+        codes.iter().all(|&c| matches!(c, 0..=2)),
+        "X-engine multiplier type must be 0, 1, or 2"
+    );
     if ants != 4 {
         check_pivot(ants)?;
     }
     if ram != 0 {
         check_ring(acc.into(), bram)?;
     }
+    check_xeng_schedule(ants, bits, acc, add, mult, factor)?;
     let cfg = config(
         ctx,
         &format!(
             "{raw}, {bits}, {acc}, {add}, {mult}, {bram}, {ram}, {codes:?}, .{demux}, by decide, by decide"
         ),
-    ) + &ctx.legal("Casper.Xeng.Legal");
+    ) + &ctx.legal("Casper.Xeng.DrawLegal");
     let flow = Separate(
         " (mcnt : Casper.HW.Ty) (initial : Casper.Xeng.Startup _)",
         " mcnt initial",
@@ -999,7 +1077,7 @@ fn xeng(ctx: &StageEmit) -> Result<StageSpec> {
         flow,
         cfg,
         &format!("cfg{i} mcnt initial"),
-        &format!("cfg{i} ok{i} mcnt initial"),
+        &format!("cfg{i} ok{i}.1 mcnt initial"),
         None,
     ))
 }

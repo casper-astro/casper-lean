@@ -198,13 +198,50 @@ def fromSpecificationAt (c : Config) (input : Signal Bits) (t : Nat) :
 def runFromGatewayAt (c : Config) (input : Nat → Option Bits) (t : Nat) :
     Option (Packet Frame) := runFromSignalAt c (tagInput input) t
 
-/-- Resolved unsigned decimal register value. The stock dec2hex(n) mask
-also resolves to n. Other MATLAB expressions must first be evaluated by
-the host, as in gen_block_file.m. Unresolved values do not fabricate zero. -/
+private def trimChars (cs : List Char) : List Char :=
+  ((cs.dropWhile Char.isWhitespace).reverse.dropWhile Char.isWhitespace).reverse
+
+private def parseDigitsAux : List Char → Nat → Option Nat
+  | [], acc => some acc
+  | c :: cs, acc =>
+      if '0' ≤ c ∧ c ≤ '9' then
+        parseDigitsAux cs (acc * 10 + (c.toNat - '0'.toNat))
+      else none
+
+private def parseNatChars (cs : List Char) : Option Nat :=
+  match trimChars cs with
+  | [] => none
+  | d :: ds =>
+      if '0' ≤ d ∧ d ≤ '9' then parseDigitsAux ds (d.toNat - '0'.toNat)
+      else none
+
+private def splitComma : List Char → List (List Char)
+  | [] => [[]]
+  | ',' :: cs => [] :: splitComma cs
+  | c :: cs =>
+      match splitComma cs with
+      | [] => [[c]]
+      | h :: t => (c :: h) :: t
+
+/-- Resolved unsigned decimal register value. The stock dec2hex(n) and
+two-argument dec2hex(n, minDigits) masks resolve to n via kernel-reducible
+character parsing. Other MATLAB expressions must first be evaluated by the
+host, as in gen_block_file.m. Unresolved values do not fabricate zero. -/
 def resolvedInit (raw : String) : Option Nat :=
-  let s := raw.trimAscii.toString
-  if s.startsWith "dec2hex(" && s.endsWith ")" then
-    ((s.drop 8).dropEnd 1).toString.toNat? else s.toNat?
+  let cs := trimChars raw.toList
+  match cs with
+  | 'd' :: 'e' :: 'c' :: '2' :: 'h' :: 'e' :: 'x' :: '(' :: rest =>
+      match rest.reverse with
+      | ')' :: revInner =>
+          match splitComma revInner.reverse with
+          | [arg] => parseNatChars arg
+          | [arg, width] =>
+              match parseNatChars arg, parseNatChars width with
+              | some n, some _ => some n
+              | _, _ => none
+          | _ => none
+      | _ => none
+  | _ => parseNatChars cs
 
 def initFrame (c : Config) : Option Frame :=
   (resolvedInit c.initVal).bind fun n =>

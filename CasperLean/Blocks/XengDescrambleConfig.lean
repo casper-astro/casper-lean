@@ -715,7 +715,7 @@ def validated (r : Resolver) (args : Args) : Except Error (Option Drawing) := do
 
 def keyArgs (p : Drawing) (args : Args) : Args :=
   let c := p.config
-  [("block_version",number 4), ("n_ants",number c.antennas), ("n_bits",number c.inputBits),
+  [("block_version",number 5), ("n_ants",number c.antennas), ("n_bits",number c.inputBits),
    ("acc_len",number c.accumulation), ("demux_factor",number c.demux),
    ("add_latency",number p.addDelay), ("mult_latency",number p.multDelay),
    ("bram_latency",number p.ramDelay), ("use_ded_mult",p.dedicated),
@@ -727,7 +727,7 @@ def backfill (state args : Args) : Args :=
     (pair.1, getVar pair.1 (withDefaults state args))
 
 def zeroArgs (args : Args) : Args :=
-  ("block_version",number 4) :: ("defaults",serialize defaults) :: args
+  ("block_version",number 5) :: ("defaults",serialize defaults) :: args
 
 inductive Event where
   | setFour | same | munge | unlink | invalidate | deleteLines

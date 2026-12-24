@@ -277,4 +277,33 @@ fn empty_drawings_and_out_of_domain_masks_are_diagnostic() {
         assert!(!t.diagnostics.is_empty(), "{family} {key}");
         assert!(!t.lean.contains("def stage0 "));
     }
+
+    // X-engine per-address RAM lifetime violations (rejected by xeng_init.m & DrawLegal)
+    // must be rejected as diagnostics rather than emitting unprovable stages.
+    for (ants, acc, demux, bad_addr) in [("8", "32", "4", "35"), ("4", "22", "4", "9")] {
+        let t = translate(&reference(
+            1,
+            "xeng",
+            &[
+                ("n_ants", ants),
+                ("acc_len", acc),
+                ("demux_factor", demux),
+            ],
+        ));
+        assert!(
+            t.diagnostics
+                .iter()
+                .any(|d| d.contains(&format!("wide address {bad_addr}"))),
+            "ants={ants} acc={acc} demux={demux}: {:?}",
+            t.diagnostics
+        );
+        assert!(!t.lean.contains("def stage0 "));
+    }
+    let ok_xeng = resolved(&reference(
+        1,
+        "xeng",
+        &[("n_ants", "4"), ("acc_len", "22"), ("demux_factor", "2")],
+    ));
+    assert!(ok_xeng.contains("Casper.Xeng.DrawLegal"));
+    check_lean("XengLifetimeOk", &ok_xeng);
 }

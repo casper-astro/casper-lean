@@ -212,4 +212,15 @@ theorem empty_configuration_interface_witness :
     runFromGatewayAt { defaultConfig with fields := [] } (fun _ => some (zeroBits 32)) 100 = none := by
   refine ⟨empty_fields_resolve, ?_, ?_⟩ <;> rfl
 
+/-- Two-argument `dec2hex(n, minDigits)` initializes simulated From registers
+when `sim_port = off`, matching MATLAB and `casper-slx` (`dec2hex(171, 4)`). -/
+theorem two_arg_dec2hex_init_witness :
+    resolvedInit "dec2hex(171, 4)" = some 171 ∧
+    resolvedInit "dec2hex(171)" = some 171 ∧
+    resolvedInit "dec2hex(171, -1)" = none ∧
+    (runFromSimulationAt
+      { defaultConfig with direction := .fromProcessor, simPort := false, initVal := "dec2hex(171, 4)" }
+      (fun _ => none) 0).map (fun pkt => pkt.value.map unsigned) = some [171] := by
+  decide
+
 end Casper.SoftwareRegister

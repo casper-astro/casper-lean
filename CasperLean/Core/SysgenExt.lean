@@ -226,18 +226,24 @@ def inputs (tys : Fin (pinTypes c).length → Ty := (pinTypes c).get) := pins ty
 def outTy := if c.parallelOut then c.ty else packed 1
 def outputs := single (outTy c)
 
-/-- Right shift, bit zero leaves the chain. The hex mask omits x^w.
-Fibonacci combines all selected bits at the new MSB. In Galois mode
-bit zero recirculates directly and each interior tap gates its own input. -/
+/-- VMC shifts toward the MSB. Serial output observes the bit about to leave. -/
+def output (s : Nat) : Nat :=
+  if c.parallelOut then s else (s.testBit (c.w - 1)).toNat
+
+private def shifted (s : Nat) : Nat := (s <<< 1) % 2 ^ c.w
+
+/-- Fibonacci reads the polynomial in reverse bit order. Galois feeds the
+old MSB directly into bit zero. XNOR inverts only the interior tap gate. -/
 def advance (s : Nat) : Nat :=
-  let top := 2 ^ (c.w - 1)
-  let low := s.testBit 0
+  let v := shifted c s
   if c.galois then
-    let taps := if low ^^ c.xnor then c.polynomial >>> 1 else 0
-    ((s >>> 1) ^^^ taps) + low.toNat * top
+    let h := s.testBit (c.w - 1)
+    let taps := if h ^^ c.xnor then c.polynomial &&& (2 ^ c.w - 2) else 0
+    (v ^^^ taps) + h.toNat
   else
-    let parity := (BitVec.ofNat c.w (s &&& c.polynomial)).cpop.toNat.testBit 0
-    (s >>> 1) + (parity ^^ c.xnor).toNat * top
+    let taps := (BitVec.ofNat c.w c.polynomial).reverse
+    let parity := (BitVec.ofNat c.w s &&& taps).cpop.toNat.testBit 0
+    v + (parity ^^ c.xnor).toNat
 
 def step (s : Nat) (v : Nat → Nat) : Nat :=
   let rst := 2 * c.reloadable.toNat
@@ -245,7 +251,7 @@ def step (s : Nat) (v : Nat → Nat) : Nat :=
   else if c.en && !(v (rst + c.rst.toNat)).testBit 0 then s
   else if c.reloadable && (v 1).testBit 0 then
     if c.parallelIn then v 0 % 2 ^ c.w
-    else (s >>> 1) + (v 0 % 2) * 2 ^ (c.w - 1)
+    else shifted c s + v 0 % 2
   else advance c s
 
 def state (x : Nat → Nat → Nat) : Nat → Nat
@@ -259,11 +265,11 @@ theorem state_succ (x : Nat → Nat → Nat) (t : Nat) :
 
 def block (tys : Fin (pinTypes c).length → Ty := (pinTypes c).get) :
     SimulinkBlock (inputs c tys) (outputs c) :=
-  ⟨fun x t => observe (tys := tys) (outTy c) x t (state c (fun k => read tys (x k)) t)⟩
+  ⟨fun x t => observe (tys := tys) (outTy c) x t (output c (state c (fun k => read tys (x k)) t))⟩
 
 theorem spec (tys : Fin (pinTypes c).length → Ty := (pinTypes c).get) :
     Spec (block c tys) (fun x t =>
-      ⟨fun _ => BitVec.ofNat (outTy c).w (state c (fun k => read tys (x k)) t),
+      ⟨fun _ => BitVec.ofNat (outTy c).w (output c (state c (fun k => read tys (x k)) t)),
        (pinTypes c).length == 0 && (x t).sync⟩) := fun _ => rfl
 
 theorem shape (tys : Fin (pinTypes c).length → Ty := (pinTypes c).get) :

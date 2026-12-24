@@ -1010,7 +1010,7 @@ fn check_xeng_schedule(
 
     let mut writes = lower_writes;
     writes.extend(upper_writes.into_iter().map(|w| w + frame));
-    let start_slot = (3 * valid_slots + 3) / 4 - 1;
+    let start_slot = (3 * valid_slots).div_ceil(4) - 1;
     let read_start = (start_slot / taps) * acc + (start_slot % taps) + 3;
     for (addr, &w) in writes.iter().enumerate() {
         let first_read = read_start + ((addr as u64) * factor + 1) * word_period;

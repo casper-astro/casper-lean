@@ -136,6 +136,39 @@ theorem addFullEval_signed (x y : TV) (hx : SignedFitted x) (hy : SignedFitted y
   rw [h]
   exact ⟨hw, hbpz, hfit, hval⟩
 
+/-- Subtracting fitted unsigned words gives the exact signed difference, even
+when the operands must first be aligned to different binary points. -/
+theorem addFullEval_unsigned_sub (x y : TV)
+    (hsx : x.ty.arith = .unsigned) (hsy : y.ty.arith = .unsigned)
+    (hx : x.bits < 2 ^ x.ty.w) (hy : y.bits < 2 ^ y.ty.w) :
+    (Prim.addFullEval true x y).val =
+      x.val * 2 ^ (max x.ty.bp y.ty.bp - x.ty.bp).toNat -
+      y.val * 2 ^ (max x.ty.bp y.ty.bp - y.ty.bp).toNat := by
+  let b := max x.ty.bp y.ty.bp
+  let k (z : TV) := (b - z.ty.bp).toNat
+  let m := max (x.ty.w + k x) (y.ty.w + k y)
+  have scaled (z : TV) (hs : z.ty.arith = .unsigned) (hz : z.bits < 2 ^ z.ty.w)
+      (hw : z.ty.w + k z ≤ m) :
+      0 ≤ z.val * 2 ^ k z ∧ z.val * 2 ^ k z < (2 : ℤ) ^ m := by
+    have hv : z.val = (z.bits : ℤ) := by simp [TV.val, hs, Casper.Fixed.ofBits]
+    rw [hv]
+    constructor
+    · positivity
+    · refine lt_of_lt_of_le ?_ (pow_le_pow_right₀ (by norm_num : (1 : ℤ) ≤ 2) hw)
+      rw [pow_add]
+      exact mul_lt_mul_of_pos_right (by exact_mod_cast hz) (by positivity)
+  have xb := scaled x hsx hx (le_max_left _ _)
+  have yb := scaled y hsy hy (le_max_right _ _)
+  have hw : (Prim.addFullEval true x y).ty.w = m + 1 := by
+    simp [Prim.addFullEval, hsx, hsy, m, k, b]
+    omega
+  let d := x.val * 2 ^ k x - y.val * 2 ^ k y
+  change Casper.Fixed.ofBits true (Prim.addFullEval true x y).ty.w
+    (Casper.Fixed.toBits (Prim.addFullEval true x y).ty.w d) = d
+  rw [hw]
+  exact Casper.Fixed.ofBits_toBits_signed (m + 1) d (by omega)
+    (by dsimp [d]; omega) (by dsimp [d]; omega)
+
 /-- `AddTree` uses the same full-precision addition rule. -/
 theorem evalComb_addTree_signed (x y : TV) (hx : SignedFitted x) (hy : SignedFitted y)
     (hbp : x.ty.bp = y.ty.bp) (latency : ℕ) (behavioral : Bool) (hw : String) :

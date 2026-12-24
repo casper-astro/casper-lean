@@ -231,6 +231,8 @@ impl Local<'_> {
                     .get(&src)
                     .cloned()
                     .unwrap_or_else(|| self.symbol(env, src));
+                // A pin check may have rejected the producer after inference.
+                self.types.insert(src, ty.clone());
                 let mut signal = r.input(0, format!("external {src}"), ty);
                 signal.delay = None;
                 r.sources.insert(src, signal);

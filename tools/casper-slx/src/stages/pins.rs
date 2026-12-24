@@ -169,10 +169,10 @@ impl Instance<'_> {
     }
 }
 
-// Full precision as in Prim.addFullEval and Prim.mux, including the
-// additional integer bit when unsigned data shares a signed result.
-fn common(ts: &[Ty], carry: bool) -> Option<Ty> {
-    if !carry && ts[0].known.is_some() && ts.iter().all(|t| t == &ts[0]) {
+// None for a mux, Some(sub) for full AddSub. Only mixed operands need
+// extra sign padding. Subtraction uses the carry bit as a sign bit.
+fn common(ts: &[Ty], sub: Option<bool>) -> Option<Ty> {
+    if sub.is_none() && ts[0].known.is_some() && ts.iter().all(|t| t == &ts[0]) {
         return ts.first().cloned();
     }
     let fs = ts.iter().map(Ty::format).collect::<Option<Vec<_>>>()?;
@@ -183,9 +183,11 @@ fn common(ts: &[Ty], carry: bool) -> Option<Ty> {
         .map(|&(w, b, s)| i64::from(w) - i64::from(b) + i64::from(signed && !s))
         .max()?;
     Some(fixed(
-        (int + i64::from(bp) + i64::from(carry)).try_into().ok()?,
+        (int + i64::from(bp) + i64::from(sub.is_some()))
+            .try_into()
+            .ok()?,
         bp,
-        signed,
+        signed || sub == Some(true),
     ))
 }
 
@@ -214,24 +216,20 @@ fn derived(op: &str, p: &Fields, ts: &[Ty]) -> Option<Ty> {
         }
         "Scale" => {
             let (w, b, s) = t.format()?;
-            (t.known != Some(Output::Flag)).then_some(fixed(
-                w,
-                b.checked_sub(p.int("scale_factor").ok()?)?,
-                s,
-            ))
+            Some(fixed(w, b.checked_sub(p.int("scale_factor").ok()?)?, s))
         }
         "Slice" => {
             let w = i64::try_from(t.width()?).ok()? + i64::from(p.int("bit1").ok()?)
                 - i64::from(p.int("bit0").ok()?);
             Some(Output::Packed(w.max(0) as u64).into())
         }
-        "AddSub" => common(&ts[..2], true),
+        "AddSub" => common(&ts[..2], Some(p.get("mode").ok()? == "Subtraction")),
         "Mult" => {
             let (w, b, s) = t.format()?;
             let (v, c, r) = ts[1].format()?;
             Some(fixed(w.checked_add(v)?, b.checked_add(c)?, s || r))
         }
-        "Mux" => common(&ts[1..=p.nat("inputs").ok()? as usize], false),
+        "Mux" => common(&ts[1..=p.nat("inputs").ok()? as usize], None),
         "BitBasher" => {
             let ws = ts
                 .iter()
@@ -257,9 +255,7 @@ impl StreamStage {
         p: &Fields,
         x: &mut Instance,
     ) -> Result<Option<Signature>> {
-        let op = b
-            .family
-            .unwrap_or_else(|| b.source.trim_start_matches("xbsIndex_r4/").trim());
+        let op = b.family.unwrap_or_else(|| b.sysgen_op());
         let m = Mask(p);
         let flag = Ty::from(Output::Flag);
         let mut sig = Signature {
@@ -274,10 +270,29 @@ impl StreamStage {
                     _ => (1, Output::Derived),
                 };
                 let mut ts = (1..=n).map(|j| x.input(j)).collect::<Vec<_>>();
+                if op == "Scale" {
+                    ensure!(
+                        ts[0].known != Some(Output::Flag),
+                        "Scale requires numeric input"
+                    );
+                    if let Some((w, b, _)) = ts[0].format() {
+                        let point = i64::from(b) - i64::from(p.int("scale_factor")?);
+                        ensure!(
+                            (0..=i64::from(w)).contains(&point),
+                            "Scale output binary point {point} outside 0..={w}"
+                        );
+                    }
+                } else if op == "Relational" {
+                    ensure!(
+                        ts[..2].iter().all(|t| t.known != Some(Output::Flag)),
+                        "Relational requires numeric inputs"
+                    );
+                }
                 if op == "Counter" || op == "LFSR" {
                     ts.fill(flag.clone());
                     if op == "Counter" && m.flag("load_pin", false)? {
-                        ts[usize::from(m.flag("rst", false)?) + 1] = out.into();
+                        // Physical order is load, din, rst, en.
+                        ts[1] = out.into();
                     }
                     if op == "LFSR" && m.flag("reloadable_seed", false)? {
                         ts[0] = Output::Packed(if m.flag("input_type", true)? {

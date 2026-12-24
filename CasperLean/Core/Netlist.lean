@@ -39,7 +39,7 @@ def ovfStr : Ovf → String
   | .wrap => "Wrap" | .saturate => "Saturate"
 
 /-- A free-running `Counter`: width `w` (unsigned), direction, step (`cnt_by_val`), start value,
-and which of the optional ports it has. Ports in order: `rst`, `load`, `din`, `en`. -/
+and which of the optional ports it has. Ports in order: `load`, `din`, `rst`, `en`. -/
 structure CounterCfg where
   w : ℕ
   up : Bool := true
@@ -300,7 +300,7 @@ def concatOk (v : TV) : Bool := v.ty.bool || (v.ty.arith == .unsigned && v.ty.bp
 def sliceTy (n : ℕ) (bo : Bool) : Ty := if bo then { w := 1, bool := true } else { w := n }
 
 /-- Full-precision `AddSub`: the exact sum or difference. Integer bits: the larger operand's plus
-a carry, plus a sign bit for an unsigned operand of a signed result. -/
+a carry/sign bit. Only mixed operands need an extra sign pad. Subtraction is always signed. -/
 def addFullEval (sub : Bool) (x y : TV) : TV :=
   let s := x.ty.arith = .signed ∨ y.ty.arith = .signed
   let b := max x.ty.bp y.ty.bp
@@ -308,7 +308,8 @@ def addFullEval (sub : Bool) (x y : TV) : TV :=
   let w := (max (ib x.ty) (ib y.ty) + 1 + b).toNat
   let xv := x.val * 2 ^ (b - x.ty.bp).toNat
   let yv := y.val * 2 ^ (b - y.ty.bp).toNat
-  ⟨{ w := w, arith := if s then .signed else .unsigned, bp := b },
+  -- Split on sub first so addition reduces definitionally to the original type.
+  ⟨{ w := w, arith := if sub then .signed else if s then .signed else .unsigned, bp := b },
     toBits w (if sub then xv - yv else xv + yv)⟩
 
 /-- SysGen semantics of the combinational primitives; `none` is a type/parameter error. -/
@@ -442,9 +443,9 @@ def stepState : Prim → Option TV → List (Option TV) → Option TV
     let p ← s
     let xs ← ins.mapM id
     let bit (v : TV) : Bool := v.bits % 2 = 1
-    let (rst, xs) := if c.rst then (xs.head?.map bit |>.getD false, xs.drop 1) else (false, xs)
     let (ld, din, xs) := if c.load then (xs.head?.map bit |>.getD false, xs[1]?, xs.drop 2)
       else (false, none, xs)
+    let (rst, xs) := if c.rst then (xs.head?.map bit |>.getD false, xs.drop 1) else (false, xs)
     let en := if c.en then xs.head?.map bit |>.getD false else true
     if rst then pure ⟨{ w := c.w }, c.start % 2 ^ c.w⟩
     else if !en then pure p
@@ -641,7 +642,6 @@ def run (nl : Netlist ι) (ins : Array (Array (Option TV))) (T : ℕ) : Array (A
       let (s, q) ← nl.driver b (j + 1)
       pure ((← idx s), q)).toArray
   let none' : Array (Option TV) := Array.replicate (T + 1) none
-  let isLib (p : Prim) : Bool := match p with | .lib .. => true | _ => false
   let nPorts (p : Prim) : ℕ := max 1 p.outPorts
   let inStream (k : ℕ) (t : ℕ) : Option TV := (ins[k - 1]?.bind (·[t]?)).getD none
   -- `st[i]`: the output streams of block `i` (a tap also keeps its input streams after its outputs)

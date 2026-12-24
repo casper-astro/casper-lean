@@ -270,9 +270,7 @@ impl Local<'_> {
         self.stages.get(&i).is_some_and(|stage| {
             matches!(stage.flow, Flow::Pass | Flow::NoSync)
                 || matches!(
-                    self.selection.system.blocks[i]
-                        .source
-                        .trim_start_matches("xbsIndex_r4/"),
+                    self.selection.system.blocks[i].sysgen_op(),
                     "Logical" | "Register" | "FIFO" | "Inverter" | "Shift"
                 )
         })
@@ -364,7 +362,7 @@ impl Compiler {
     ) -> Compiled {
         let s = sel.system;
         let mut graph = Graph::new(s, tags);
-        let (native, stages) =
+        let (mut native, stages) =
             emit_pipeline::resolve(sel, &mut self.modules, &mut graph.diagnostics);
         let mut nodes: BTreeSet<_> = stages.keys().copied().collect();
         nodes.extend(
@@ -462,6 +460,7 @@ impl Compiler {
                         continue;
                     }
                     Err(e) => {
+                        native.remove(&i);
                         here.graph
                             .diagnostics
                             .push(format!("node{i} ({}): {e}", b.name));
@@ -504,7 +503,14 @@ impl Compiler {
             );
         }
         code += &emit_pipeline::topology(s);
-        code += &native;
+        // Only compose stages that passed the connected pin checks.
+        here.stages.retain(|i, _| native.contains_key(i));
+        let chains = emit_pipeline::compose(s, &here.stages);
+        self.modules.chains |= !chains.is_empty();
+        for declaration in native.values() {
+            code += declaration;
+        }
+        code += &chains;
         code += &children;
         code += &diagram;
         Compiled { code, signature }

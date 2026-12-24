@@ -49,7 +49,8 @@ def sumTy (sub : Bool) (x y : TV) : Ty :=
   let b := max x.ty.bp y.ty.bp
   { w := (max ((x.ty.w : ℤ) - x.ty.bp + signPad x y x.ty)
         ((y.ty.w : ℤ) - y.ty.bp + signPad x y y.ty) + 1 + b).toNat,
-    arith := if sub ∨ x.ty.arith = .signed ∨ y.ty.arith = .signed then .signed else .unsigned,
+    arith := if sub then .signed else
+      if x.ty.arith = .signed ∨ y.ty.arith = .signed then .signed else .unsigned,
     bp := b }
 
 /-- The complete raw-word formula, with no interpreter or primitive call. -/
@@ -77,7 +78,8 @@ theorem sum_metadata (sub : Bool) (x y : TV) :
     (sumWord sub x y).ty.bp = max x.ty.bp y.ty.bp ∧
     (sumWord sub x y).ty.arith =
       (if sub ∨ x.ty.arith = .signed ∨ y.ty.arith = .signed then .signed else .unsigned) ∧
-    (sumWord sub x y).ty.bool = false := ⟨rfl, rfl, rfl, rfl⟩
+    (sumWord sub x y).ty.bool = false := by
+  cases sub <;> simp [sumWord, sumTy]
 
 theorem product_bits_fit (x y : TV) :
     (productWord x y).bits < 2 ^ (productWord x y).ty.w :=
@@ -96,15 +98,9 @@ theorem sum_width_pos (sub : Bool) (x y : TV) : 0 < (sumTy sub x y).w := by
   dsimp [sumTy]
   omega
 
-/-- Agreement with `Casper.HW.Prim.addFullEval` outside the legacy unsigned-subtraction
-wrap case (whenever addition is selected or at least one operand is signed). -/
-theorem sum_core_agree (sub : Bool) (x y : TV)
-    (h : sub = false ∨ x.ty.arith = .signed ∨ y.ty.arith = .signed) :
-    sumWord sub x y = Prim.addFullEval sub x y := by
-  rcases h with rfl | hx | hy
-  · simp [sumWord, sumTy, signPad, sumCode, Prim.addFullEval]
-  · simp [sumWord, sumTy, signPad, sumCode, Prim.addFullEval, hx]
-  · simp [sumWord, sumTy, signPad, sumCode, Prim.addFullEval, hy]
+/-- The independent formula agrees with the shared primitive for all inputs. -/
+theorem sum_core_agree (sub : Bool) (x y : TV) :
+    sumWord sub x y = Prim.addFullEval sub x y := by rfl
 
 theorem decode_toBits (s : Bool) (w : ℕ) (z : ℤ) :
     ofBits s w (toBits w z) = decodeCode s w z := by
@@ -130,8 +126,10 @@ theorem sum_decoded (sub : Bool) (x y : TV) :
     (sumWord sub x y).val =
       decodeCode (sub ∨ x.ty.arith = .signed ∨ y.ty.arith = .signed)
         (sumTy sub x y).w (sumCode sub x y) := by
-  by_cases h : sub = true ∨ x.ty.arith = .signed ∨ y.ty.arith = .signed <;>
-    simp [sumWord, sumTy, TV.val, h, decode_toBits]
+  cases sub
+  · by_cases h : x.ty.arith = .signed ∨ y.ty.arith = .signed <;>
+      simp [sumWord, sumTy, TV.val, h, decode_toBits]
+  · simp [sumWord, sumTy, TV.val, decode_toBits]
 
 /-- Source-level fixed-point inputs with actual bits in their declared positive width. -/
 structure Fitted (x : TV) : Prop where
@@ -309,8 +307,7 @@ theorem sum_exact_signed (sub : Bool) (x y : TV) (hx : Fitted x) (hy : Fitted y)
     simpa [sum_width_aligned, sumCode] using hr.1
   have hhi : sumCode sub x y < (2 : ℤ)^((sumTy sub x y).w-1) := by
     simpa [sum_width_aligned, sumCode] using hr.2
-  have hs' : sub = true ∨ x.ty.arith = .signed ∨ y.ty.arith = .signed := Or.inr hs
-  simpa [sumWord, sumTy, TV.val, hs'] using
+  simpa [sumWord, sumTy, TV.val, hs] using
     ofBits_toBits_signed (sumTy sub x y).w (sumCode sub x y) (sum_width_pos sub x y) hlo hhi
 
 /-- Pure unsigned addition is exact, producing an unsigned result with one carry bit
@@ -363,40 +360,11 @@ theorem sum_exact_unsigned_sub (x y : TV) (hx : Fitted x) (hy : Fitted y)
     (sumWord true x y).ty.bp = max x.ty.bp y.ty.bp ∧
     SignedFitted (sumWord true x y) ∧
     (sumWord true x y).val = sumCode true x y := by
-  let kx := (max x.ty.bp y.ty.bp - x.ty.bp).toNat
-  let ky := (max x.ty.bp y.ty.bp - y.ty.bp).toNat
-  let wx := x.ty.w + kx
-  let wy := y.ty.w + ky
-  let m := max wx wy
-  have scaled (z : TV) (hz : Fitted z) (hs : z.ty.arith = .unsigned) (k : ℕ) :
-      0 ≤ z.val * 2^k ∧ z.val * 2^k < (2 : ℤ)^(z.ty.w+k) := by
-    have hzv := hz.unsigned_bounds hs
-    constructor
-    · exact mul_nonneg hzv.1 (by positivity)
-    · rw [pow_add]
-      exact mul_lt_mul_of_pos_right hzv.2 (by positivity)
-  have xb := scaled x hx hsx kx
-  have yb := scaled y hy hsy ky
-  have hxpow : (2 : ℤ)^wx ≤ (2 : ℤ)^m :=
-    pow_le_pow_right₀ (by norm_num) (le_max_left _ _)
-  have hypow : (2 : ℤ)^wy ≤ (2 : ℤ)^m :=
-    pow_le_pow_right₀ (by norm_num) (le_max_right _ _)
-  have hxu : x.val * 2^kx < (2 : ℤ)^m := lt_of_lt_of_le xb.2 hxpow
-  have hyu : y.val * 2^ky < (2 : ℤ)^m := lt_of_lt_of_le yb.2 hypow
-  have hw : (sumTy true x y).w = m + 1 := by
+  refine ⟨rfl, ?_, rfl, ⟨sum_width_pos true x y, rfl, rfl, sum_bits_fit true x y⟩, ?_⟩
+  · change (sumTy true x y).w = _
     rw [sum_width_aligned]
-    simp [m, wx, wy, kx, ky, signPad, hsx, hsy]
-  have hlo : -(2 : ℤ)^((sumTy true x y).w - 1) ≤ sumCode true x y := by
-    rw [hw, Nat.add_sub_cancel]
-    change -(2 : ℤ)^m ≤ x.val * 2^kx - y.val * 2^ky
-    omega
-  have hhi : sumCode true x y < (2 : ℤ)^((sumTy true x y).w - 1) := by
-    rw [hw, Nat.add_sub_cancel]
-    change x.val * 2^kx - y.val * 2^ky < (2 : ℤ)^m
-    omega
-  refine ⟨rfl, hw, rfl, ⟨sum_width_pos true x y, rfl, rfl, sum_bits_fit true x y⟩, ?_⟩
-  simpa [sumWord, sumTy, TV.val] using
-    ofBits_toBits_signed (sumTy true x y).w (sumCode true x y) (sum_width_pos true x y) hlo hhi
+    simp [signPad, hsx, hsy]
+  · exact addFullEval_unsigned_sub x y hsx hsy hx.bits_lt hy.bits_lt
 
 /-- Full-precision addition and subtraction are exact for ALL canonical `Fitted` inputs,
 across every width, binary point, and signedness combination. -/
@@ -468,12 +436,7 @@ theorem sum_signed (sub : Bool) (x y : TV) (hx : SignedFitted x) (hy : SignedFit
     (sumWord sub x y).ty.bp = x.ty.bp ∧
     SignedFitted (sumWord sub x y) ∧
     (sumWord sub x y).val = (if sub then x.val-y.val else x.val+y.val) := by
-  obtain ⟨z, he, hw, hb, hf, hv⟩ := evalComb_addFull_signed x y hx hy hbp sub 0
-  have hagree : Prim.evalComb (.addFull sub 0) [x, y] = some (sumWord sub x y) := by
-    simpa [Prim.evalComb] using (sum_core_agree sub x y (Or.inr (Or.inl hx.signed))).symm
-  rw [hagree] at he
-  cases Option.some.inj he
-  exact ⟨hw, hb, hf, hv⟩
+  exact addFullEval_signed x y hx hy hbp sub
 
 /-- Exact complex multiplication for positive-width signed complex operands with paired metadata. -/
 theorem signed_complex_exact (a b c d : TV)
@@ -581,10 +544,9 @@ theorem arithmetic_complete (a b c d : TV)
     simp only [sumCode, hac, hbd]; rfl
   have hi : sumCode false (productWord b c) (productWord a d) = imagCode a b c d := by
     simp only [sumCode, hbc, had]; rfl
-  refine ⟨?_, ?_, rfl, ?_, sum_bits_fit _ _ _, sum_bits_fit _ _ _⟩
+  refine ⟨?_, ?_, rfl, rfl, sum_bits_fit _ _ _, sum_bits_fit _ _ _⟩
   · rw [realWord, sum_exact true _ _ (product_fitted a c ha hc) (product_fitted b d hb hd), hr]
   · rw [imagWord, sum_exact false _ _ (product_fitted b c hb hc) (product_fitted a d ha hd), hi]
-  · simp [imagWord, sumWord, sumTy, productWord]
 
 /-- Raw-word residue decoding for arbitrary represented `TV` inputs, including zero-width
 or noncanonical words outside `Fitted`. -/
@@ -683,17 +645,12 @@ theorem mixed_signedness_witness :
     (imagWord a b c d).ty = { w := 9, arith := .signed, bp := 0 } ∧
     (imagWord a b c d).val = -15 := by decide
 
-/-- The shared legacy core retains unsigned arithmetic for unsigned subtraction;
-the source-faithful family primitive preserves its negative result instead. -/
-theorem legacy_unsigned_subtraction_counterexample :
+/-- VMC 2025.1 infers Fix_9_0 for UFix_8_0 operands 3 and 8. -/
+theorem core_unsigned_subtraction_witness :
     let x := unsignedWord 8 0 3
     let y := unsignedWord 8 0 8
-    (Prim.addFullEval true x y).ty = { w := 9, arith := .unsigned, bp := 0 } ∧
-    (Prim.addFullEval true x y).val = 507 ∧
-    (sumWord true x y).ty = { w := 9, arith := .signed, bp := 0 } ∧
-    (sumWord true x y).val = -5 ∧
-    Prim.addFullEval true x y ≠ sumWord true x y := by
-  decide
+    (Prim.addFullEval true x y).ty = { w := 9, arith := .signed, bp := 0 } ∧
+    (Prim.addFullEval true x y).val = -5 := by decide
 
 /-- Every positive-width non-Boolean format has a canonical legal zero word,
 including width one, arbitrary integer binary point and both signedness choices. -/

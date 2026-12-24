@@ -158,10 +158,9 @@ theorem arithmetic_complete (a b c d : TV)
     simp only [sumCode, hac, hbd]; rfl
   have hi : sumCode true (productWord b c) (productWord a d) = imagCode a b c d := by
     simp only [sumCode, hbc, had]; rfl
-  refine ⟨?_, ?_, ?_, rfl, sum_bits_fit _ _ _, sum_bits_fit _ _ _⟩
+  refine ⟨?_, ?_, rfl, rfl, sum_bits_fit _ _ _, sum_bits_fit _ _ _⟩
   · rw [realWord, sum_exact false _ _ (product_fitted a c ha hc) (product_fitted b d hb hd), hr]
   · rw [imagWord, sum_exact true _ _ (product_fitted b c hb hc) (product_fitted a d ha hd), hi]
-  · simp [realWord, sumWord, sumTy, productWord]
 
 /-- Raw-word residue decoding for every represented input, including zero-width
 and noncanonical words. Exact mathematical multiplication is claimed separately
@@ -288,13 +287,12 @@ theorem unsigned_subtraction_witness :
     r.ty = { w := 9, arith := .unsigned, bp := 0 } ∧ r.val = 10 ∧
     i.ty = { w := 9, arith := .signed, bp := 0 } ∧ i.val = -5 := by decide
 
-/-- The shared legacy primitive wraps unsigned subtraction. The local source model
-uses the accepted full-precision signed-difference arithmetic, and never claims an
-unconditional bridge to that legacy primitive or to `Netlist.run`. -/
-theorem legacy_unsigned_subtraction_counterexample :
+/-- VMC 2025.1 infers Fix_9_0 for UFix_8_0 operands 3 and 8. -/
+theorem core_unsigned_subtraction_witness :
     let x := unsignedWord 8 0 3
     let y := unsignedWord 8 0 8
-    (sumWord true x y).val = -5 ∧ (Prim.addFullEval true x y).val = 507 := by decide
+    (Prim.addFullEval true x y).ty = { w := 9, arith := .signed, bp := 0 } ∧
+    (Prim.addFullEval true x y).val = -5 := by decide
 
 /-- Unsigned four-bit extrema exercise carry, positive subtraction and negative subtraction. -/
 theorem unsigned_extremes_witness :

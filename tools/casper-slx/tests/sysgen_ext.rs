@@ -92,26 +92,37 @@ fn limited_counts_wrap_and_control_priority_while_free_running_stays_inline() {
         counter(
             2,
             &[
-                ("cnt_to", "35"),
+                ("cnt_type", "Count limited"),
+                ("cnt_to", "7"),
                 ("operation", "Down"),
                 ("rst", "on"),
-                ("load_pin", "on"),
                 ("en", "on"),
-                ("start_count", "33"),
-                ("cnt_by_val", "34"),
+                ("start_count", "19"),
+                ("cnt_by_val", "3"),
             ],
         ),
         counter(3, &[("cnt_type", "Free Running")]),
+        counter(
+            5,
+            &[
+                ("cnt_type", "Free running"),
+                ("load_pin", "on"),
+                ("rst", "on"),
+                ("en", "on"),
+                ("start_count", "3"),
+            ],
+        ),
         block(4, "Delay", &[("latency", "2"), ("reg_retiming", "off")]),
         wire(0, 4, 1),
     ]
     .concat();
-    let lean = resolved(&graph);
+    let lean = resolved(&graph.replace("xbsIndex_r4/", "hdlBasic/"));
     assert!(lean.contains("limit := 199999999"));
     assert!(lean.contains("def op3 : Casper.HW.Prim := .counter"));
     assert!(lean.contains("inlineBlock op3 noData (packed 5) (some 0)"));
     assert!(lean.contains("theorem sync0 : SyncContract (stage0) 0"));
-    assert!(lean.contains("theorem chain4_sync : SyncContract (chain4).block 2"));
+    assert!(lean.contains("theorem chain5_sync : SyncContract (chain5).block 2"));
+    assert!(lean.contains("stage4 ([flagTy, (packed 5), flagTy, flagTy] : List Casper.HW.Ty).get"));
     assert!(!lean.contains("theorem sync1 "));
     assert!(!lean.contains("theorem sync2 "));
     check(
@@ -121,13 +132,46 @@ def reset : Stream (single flagTy) := fun t => ⟨fun _ => if t == 24 then 1 els
 #guard [0, 21, 22, 23, 24, 25].map (fun t => (((stage1 flagTy).run reset t).data ()).toNat)
     == [0, 21, 22, 0, 1, 0]
 #guard !((stage1 flagTy).run reset 5).sync
-def controls : Stream (pins (n := 4) (fun _ => packed 8)) := fun t =>
-  let rows := [[0,0,0,1], [0,1,35,1], [0,1,4,0], [0,0,0,1], [0,1,9,1], [1,1,8,0]]
+def controls : Stream (pins (n := 2) (fun _ => flagTy)) := fun t =>
+  ⟨fun i => if i.val == 0 then (if t == 6 then 1 else 0) else (if t == 1 || t == 6 then 0 else 1), true⟩
+#guard (List.range 8).map (fun t => (((stage2 (fun _ => flagTy)).run controls t).data ()).toNat)
+    == [19,16,16,13,10,7,19,19]
+def ctrTy := ([flagTy, packed 5, flagTy, flagTy] : List Casper.HW.Ty).get
+def ctrPins : Stream (pins ctrTy) := fun t =>
+  let rows := [[0,5,0,1], [1,27,0,1], [1,17,0,0], [0,2,0,1], [1,18,1,0], [1,27,1,1]]
   ⟨fun i => BitVec.ofNat _ ((rows.getD t []).getD i.val 0), true⟩
-#guard (List.range 7).map (fun t => (((stage2 (fun _ => packed 8)).run controls t).data ()).toNat)
-    == [1,31,3,3,1,9,1]
+#guard (List.range 7).map (fun t => (((stage4 ctrTy).run ctrPins t).data ()).toNat)
+    == [3,4,27,27,28,3,3]
 "#,
     );
+}
+
+#[test]
+fn limited_counter_requires_reachable_terminal_and_no_load() {
+    for (edits, reason) in [
+        (vec![("load_pin", "on")], "load_pin"),
+        (vec![("cnt_by_val", "0")], "positive"),
+        (vec![("cnt_by_val", "5")], "unreachable"),
+        (vec![("start_count", "23")], "unreachable"),
+        (vec![("operation", "Down")], "unreachable"),
+        (
+            vec![
+                ("operation", "Down"),
+                ("start_count", "31"),
+                ("cnt_by_val", "2"),
+            ],
+            "unreachable",
+        ),
+    ] {
+        let t = translate(&counter(0, &edits));
+        assert!(
+            t.diagnostics.iter().any(|d| d.contains(reason)),
+            "{:?}",
+            t.diagnostics
+        );
+        assert!(!t.lean.contains("def stage0"));
+    }
+    resolved(&counter(0, &[("start_count", "22"), ("cnt_by_val", "3")]));
 }
 
 fn fifo(id: u32, mode: &str, depth: &str, latency: &str) -> String {
@@ -308,19 +352,23 @@ fn lfsr_feedback_seed_reload_serial_and_parallel_ports() {
 def lfsrReset : Stream (single flagTy) := fun t => ⟨fun _ => if t == 2 then 1 else 0, false⟩
 example : SimulinkBlock (single flagTy) (single (signedTy 64 63)) := stage0 flagTy
 #guard (List.range 4).map (fun t => (((stage0 flagTy).run lfsrReset t).data ()).toNat)
-    == [0x0fffffffffffffff, 0x07ffffffffffffff, 0x83ffffffffffffff, 0x0fffffffffffffff]
+    == [0x0fffffffffffffff, 0x1fffffffffffffff, 0x3fffffffffffffff, 0x0fffffffffffffff]
 def seedIn : Stream (pins (n := 4) (fun _ => packed 8)) := fun t =>
   let rows := [[0,0,0,1], [0,0,0,1], [19,1,0,1], [5,1,0,0], [5,1,1,0]]
   ⟨fun i => BitVec.ofNat _ ((rows.getD t []).getD i.val 0), false⟩
 #guard (List.range 6).map (fun t => (((stage1 (fun _ => packed 8)).run seedIn t).data ()).toNat)
-    == [1,12,6,3,3,1]
+    == [1,2,4,3,3,1]
 def clockIn : Stream syncOnly := fun _ => ⟨fun i => Empty.elim i, true⟩
 #guard (List.range 4).map (fun t => ((stage2.run clockIn t).data ()).toNat)
-    == [0x12345678,0x891a2b3c,0xc48d159e,0xe2468acf]
+    == [0x12345678,0x2468acf1,0x48d159e2,0x91a2b3c5]
 example : SimulinkBlock (pins (n := 2) (fun _ => flagTy)) (single (packed 1)) :=
   stage3 (fun _ => flagTy)
-#guard SysgenExt.Lfsr.advance cfg3 2 == 5
-#guard SysgenExt.Lfsr.step cfg3 2 (fun _ => 1) == 9
+#guard SysgenExt.Lfsr.advance cfg3 2 == 12
+#guard SysgenExt.Lfsr.advance cfg3 8 == 1
+#guard SysgenExt.Lfsr.step cfg3 2 (fun _ => 1) == 5
+def serial : Stream (pins (n := 2) (fun _ => flagTy)) := fun _ => ⟨fun _ => 1, false⟩
+#guard (List.range 4).map (fun t => (((stage3 (fun _ => flagTy)).run serial t).data ()).toNat)
+    == [0,0,1,0]
 "#,
     );
 }
@@ -455,4 +503,172 @@ fn invalid_masks_and_expressions_remain_diagnostics() {
         );
         assert!(!t.lean.contains("def stage0"));
     }
+}
+
+fn numeric(id: u32, kind: &str, bp: &str) -> String {
+    block(
+        id,
+        "Constant",
+        &[
+            ("const", "0"),
+            ("arith_type", kind),
+            ("bin_pt", bp),
+            ("n_bits", "8"),
+        ],
+    )
+}
+
+#[test]
+fn full_subtraction_signs_only_the_result() {
+    for (mode, left, bp, expected) in [
+        ("Subtraction", "Unsigned", "0", "(signedTy 9 (0))"),
+        ("Addition", "Unsigned", "0", "(packed 9)"),
+        ("Subtraction", "Unsigned", "4", "(signedTy 13 (4))"),
+        ("Subtraction", "Signed", "0", "(signedTy 10 (0))"),
+    ] {
+        let graph = [
+            numeric(0, left, bp),
+            numeric(1, "Unsigned", "0"),
+            block(
+                2,
+                "AddSub",
+                &[("precision", "Full"), ("mode", mode), ("latency", "0")],
+            ),
+            block(3, "Delay", &[("latency", "1"), ("reg_retiming", "off")]),
+            wire(0, 2, 1),
+            wire(1, 2, 2),
+            wire(2, 3, 1),
+        ]
+        .concat()
+        .replace("xbsIndex_r4/", "hdlBasic/");
+        let t = translate(&graph);
+        assert!(t.diagnostics.is_empty(), "{:?}", t.diagnostics);
+        let sub = mode == "Subtraction";
+        assert!(t.lean.contains(&format!("Prim.addFullEval {sub} ")));
+        assert!(
+            t.lean
+                .contains(&format!("Diagram.drive (stage3 {expected})"))
+        );
+        check(&t.lean, "");
+    }
+}
+
+#[test]
+fn scale_checks_numeric_input_and_inclusive_binary_point_range() {
+    for (kind, factor, error) in [
+        ("Boolean", "0", Some("numeric input")),
+        ("Unsigned", "-5", Some("binary point 9")),
+        ("Signed", "5", Some("binary point -1")),
+        ("Signed", "-2147483648", Some("binary point 2147483652")),
+        ("Unsigned", "-4", None),
+        ("Signed", "4", None),
+    ] {
+        let graph = [
+            numeric(0, kind, "4"),
+            block(1, "Scale", &[("scale_factor", factor)]),
+            block(2, "Delay", &[("latency", "1"), ("reg_retiming", "off")]),
+            wire(0, 1, 1),
+            wire(1, 2, 1),
+        ]
+        .concat();
+        let t = translate(&graph);
+        if let Some(fragment) = error {
+            assert!(
+                t.diagnostics.iter().any(|d| d.contains(fragment)),
+                "{:?}",
+                t.diagnostics
+            );
+            assert!(!t.lean.contains("def stage1 "));
+            assert!(!t.lean.contains("def chain"));
+        } else {
+            assert!(t.diagnostics.is_empty(), "{:?}", t.diagnostics);
+            assert!(t.lean.contains("def stage1 "));
+        }
+        check(&t.lean, "");
+    }
+}
+
+#[test]
+fn relational_rejects_either_boolean_data_pin_but_accepts_boolean_enable() {
+    for (left, right) in [
+        ("Boolean", "Unsigned"),
+        ("Signed", "Boolean"),
+        ("Signed", "Unsigned"),
+    ] {
+        let t = translate(
+            &[
+                numeric(0, left, "0"),
+                numeric(1, right, "0"),
+                numeric(2, "Boolean", "0"),
+                block(
+                    3,
+                    "Relational",
+                    &[("mode", "a=b"), ("latency", "1"), ("en", "on")],
+                ),
+                wire(0, 3, 1),
+                wire(1, 3, 2),
+                wire(2, 3, 3),
+            ]
+            .concat(),
+        );
+        if left == "Boolean" || right == "Boolean" {
+            assert!(
+                t.diagnostics
+                    .iter()
+                    .any(|d| d.contains("Relational requires numeric inputs"))
+            );
+            assert!(!t.lean.contains("def stage3 "));
+            assert!(!t.lean.contains("def gather "));
+        } else {
+            assert!(t.diagnostics.is_empty(), "{:?}", t.diagnostics);
+            assert!(t.lean.contains("def stage3 "));
+        }
+    }
+}
+
+#[test]
+fn direct_even_rounding_is_only_supported_on_convert() {
+    for op in ["AddSub", "Mult", "Convert"] {
+        let t = translate(&block(
+            0,
+            op,
+            &[
+                ("mode", "Subtraction"),
+                ("precision", "User Defined"),
+                ("arith_type", "Signed"),
+                ("n_bits", "6"),
+                ("bin_pt", "2"),
+                ("quantization", "Round  (unbiased: Even Values)"),
+                ("overflow", "Wrap"),
+                ("latency", "2"),
+                ("use_behavioral_HDL", "off"),
+                ("use_embedded", "on"),
+            ],
+        ));
+        if op == "Convert" {
+            assert!(t.diagnostics.is_empty(), "{:?}", t.diagnostics);
+            assert!(t.lean.contains(".roundEven"));
+        } else {
+            assert!(t.diagnostics.iter().any(|d| d.contains("even rounding")));
+            assert!(!t.lean.contains("def stage0 "));
+        }
+    }
+}
+
+#[test]
+fn zero_latency_delay_cannot_have_an_enable() {
+    let delay = |en| {
+        translate(&block(
+            0,
+            "Delay",
+            &[("latency", "0"), ("reg_retiming", "off"), ("en", en)],
+        ))
+    };
+    assert!(
+        delay("on")
+            .diagnostics
+            .iter()
+            .any(|d| d.contains("positive latency"))
+    );
+    assert!(delay("off").diagnostics.is_empty());
 }

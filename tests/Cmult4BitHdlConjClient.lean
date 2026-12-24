@@ -28,7 +28,7 @@ open Casper.Fixed Casper.HW Casper.Blocks.Cmult4BitHdl
 #check Casper.Blocks.Cmult4BitHdlConj.execute_state
 #check Casper.Blocks.Cmult4BitHdlConj.repeated_payload_identity
 #check Casper.Blocks.Cmult4BitHdlConj.latency_partition_witnesses
-#check Casper.Blocks.Cmult4BitHdlConj.legacy_unsigned_subtraction_counterexample
+#check Casper.Blocks.Cmult4BitHdlConj.core_unsigned_subtraction_witness
 
 example (c : Config) (inp : Inputs) (t : Nat) :
     execute c inp t = specification c inp t := complete_contract c inp t

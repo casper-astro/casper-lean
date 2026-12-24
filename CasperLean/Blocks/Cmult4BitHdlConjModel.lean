@@ -163,14 +163,14 @@ def BlockPrim.evalComb : BlockPrim → List TV → Option TV
             Casper.Fixed.toBits w (x.val * y.val)⟩
   | .addSub sub _ _ _ _, [x, y] =>
       let anySigned := x.ty.arith = .signed ∨ y.ty.arith = .signed
-      let outSigned := sub ∨ anySigned
+      let outArith : Arith := if sub then .signed else if anySigned then .signed else .unsigned
       let b := max x.ty.bp y.ty.bp
       let ib (t : Ty) : ℤ :=
         (t.w : ℤ) - t.bp + (if anySigned ∧ t.arith = .unsigned then 1 else 0)
       let w := (max (ib x.ty) (ib y.ty) + 1 + b).toNat
       let xv := x.val * 2 ^ (b - x.ty.bp).toNat
       let yv := y.val * 2 ^ (b - y.ty.bp).toNat
-      some ⟨{ w := w, arith := if outSigned then .signed else .unsigned, bp := b },
+      some ⟨{ w := w, arith := outArith, bp := b },
             Casper.Fixed.toBits w (if sub then xv - yv else xv + yv)⟩
   | _, _ => none
 
@@ -185,14 +185,10 @@ theorem mult_core_agree (x y : TV) (l : Nat) (beh emb optPipe pipe : Bool) :
     BlockPrim.evalComb (.mult l beh emb optPipe pipe) [x, y] =
       Prim.evalComb (.mult l beh emb) [x, y] := rfl
 
-/-- AddSub combinational semantics agrees with `Casper.HW.Prim.addFull` everywhere outside
-the legacy unsigned-subtraction wrap case. -/
-theorem addSub_core_agree (sub : Bool) (x y : TV) (l : Nat) (beh : Bool) (hw : String) (pipe : Bool)
-    (h : sub = false ∨ x.ty.arith = .signed ∨ y.ty.arith = .signed) :
+/-- AddSub combinational semantics agrees unconditionally with `Casper.HW.Prim.addFull`. -/
+theorem addSub_core_agree (sub : Bool) (x y : TV) (l : Nat) (beh : Bool) (hw : String) (pipe : Bool) :
     BlockPrim.evalComb (.addSub sub l beh hw pipe) [x, y] =
-      Prim.evalComb (.addFull sub l) [x, y] := by
-  rw [primitive_sum, sum_core_agree sub x y h]
-  rfl
+      Prim.evalComb (.addFull sub l) [x, y] := rfl
 
 structure CircuitWire where
   src : Node

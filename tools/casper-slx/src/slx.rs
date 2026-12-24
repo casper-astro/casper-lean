@@ -87,7 +87,20 @@ pub struct Block {
     pub system: Option<System>,
 }
 
+// R2025a saves VMC references under hdlBasic. Preserve the original
+// SourceBlock in the topology and normalize only at dispatch.
+fn sysgen_name(source: &str) -> Option<&str> {
+    source
+        .strip_prefix("xbsIndex_r4/")
+        .or_else(|| source.strip_prefix("hdlBasic/"))
+        .map(str::trim)
+}
+
 impl Block {
+    pub(crate) fn sysgen_op(&self) -> &str {
+        sysgen_name(&self.source).unwrap_or(self.source.trim())
+    }
+
     pub fn entry(&self) -> Option<&'static Entry> {
         self.family.and_then(catalog::lookup)
     }
@@ -526,7 +539,7 @@ impl<R: Read + Seek> Archive<'_, R> {
             {
                 Kind::Annotation
             }
-            _ if source.starts_with("xbsIndex_r4/") => Kind::Sysgen,
+            _ if sysgen_name(&source).is_some() => Kind::Sysgen,
             _ => {
                 let fallback = if !user_system && matches!(block_type, "Reference" | "SubSystem") {
                     name

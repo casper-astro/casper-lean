@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn resolve(i: usize, b: &Block, scope: &Scope) -> Result<StageSpec> {
     let p = Fields(&b.params, scope);
-    match b.source.trim_start_matches("xbsIndex_r4/").trim() {
+    match b.sysgen_op() {
         "Counter" => counter(i, &p),
         "FIFO" => fifo(i, &p),
         "LFSR" => lfsr(i, &p),
@@ -122,7 +122,18 @@ fn counter(i: usize, p: &Fields) -> Result<StageSpec> {
     let step = natural("cnt_by_val")?;
     let limit = natural("cnt_to")?;
     let (rst, load, en) = (flag(p, "rst")?, flag(p, "load_pin")?, flag(p, "en")?);
-    let n = u32::from(rst) + 2 * u32::from(load) + u32::from(en);
+    ensure!(!load, "Count Limited does not support load_pin");
+    ensure!(step > 0u32.into(), "Count Limited step must be positive");
+    let reachable = if up {
+        limit >= start && (&limit - &start) % &step == 0u32.into()
+    } else {
+        start >= limit && (&start - &limit) % &step == 0u32.into()
+    };
+    ensure!(
+        reachable,
+        "Count Limited terminal is unreachable from start_count by cnt_by_val"
+    );
+    let n = u32::from(rst) + u32::from(en);
     check_ports(p, n, 1)?;
     register_stage(
         i,

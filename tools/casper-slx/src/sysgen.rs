@@ -261,11 +261,23 @@ fn lower(b: &Block, scope: &crate::expr::Scope, inline: bool) -> Result<String> 
         Kind::Annotation => return Ok(format!(".inert {}", quote(b.reference()))),
         _ => bail!("no saved implementation for {}", b.reference()),
     }
-    let op = b.source.trim_start_matches("xbsIndex_r4/").trim();
+    let op = b.sysgen_op();
     let p = Fields(&b.params, scope);
     let enabled =
         !matches!(op, "Register" | "Counter") && b.params.contains_key("en") && p.flag("en")?;
+    if matches!(op, "AddSub" | "Mult") && b.params.contains_key("quantization") {
+        ensure!(
+            p.get("quantization")? != "Round  (unbiased: Even Values)",
+            "{op} does not support direct even rounding, use Convert"
+        );
+    }
     if enabled {
+        // Positive-latency enabled Delay still needs a stateful implementation.
+        // Prim.enabled only wraps combinational primitives.
+        ensure!(
+            op != "Delay" || p.nat("latency")? > 0,
+            "enabled Delay requires positive latency"
+        );
         ensure!(
             matches!(
                 op,
@@ -423,7 +435,11 @@ fn lower(b: &Block, scope: &crate::expr::Scope, inline: bool) -> Result<String> 
             }
         }
         "Counter" => {
-            p.require("cnt_type", "Free Running")?;
+            let kind = p.get("cnt_type")?;
+            ensure!(
+                matches!(kind, "Free Running" | "Free running"),
+                "unsupported cnt_type={kind:?}"
+            );
             p.require("arith_type", "Unsigned")?;
             ensure!(
                 p.int("bin_pt")? == 0,

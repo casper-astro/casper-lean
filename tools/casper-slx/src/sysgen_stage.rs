@@ -67,10 +67,10 @@ pub fn resolve(i: usize, b: &Block, scope: &Scope) -> Result<StageSpec> {
     let op = if b.kind == Kind::Constant {
         "Simulink Constant"
     } else {
-        b.source.trim_start_matches("xbsIndex_r4/").trim()
+        b.sysgen_op()
     };
     if matches!(op, "FIFO" | "LFSR" | "BitBasher")
-        || (op == "Counter" && p.get("cnt_type")? == "Count Limited")
+        || (op == "Counter" && matches!(p.get("cnt_type")?, "Count Limited" | "Count limited"))
     {
         return crate::sysgen_ext::resolve(i, b, scope);
     }
@@ -170,7 +170,12 @@ pub fn resolve(i: usize, b: &Block, scope: &Scope) -> Result<StageSpec> {
         "Reinterpret" => derived(format!("{{ ty with bp := {} }}", p.int("bin_pt")?)),
         "Concat" => derived("(packed ((List.ofFn tys).map Casper.HW.Ty.w).sum)".into()),
         "Mult" | "AddSub" | "Mux" if p.get("precision")? == "User Defined" => fixed(&p)?,
-        "AddSub" => derived("(Casper.HW.Prim.addFullEval false ⟨tys 0, 0⟩ ⟨tys 1, 0⟩).ty".into()),
+        "AddSub" => {
+            let sub = p.get("mode")? == "Subtraction";
+            derived(format!(
+                "(Casper.HW.Prim.addFullEval {sub} ⟨tys 0, 0⟩ ⟨tys 1, 0⟩).ty"
+            ))
+        }
         "Mult" => derived(
             "{ w := (tys 0).w + (tys 1).w, bp := (tys 0).bp + (tys 1).bp, \
             arith := if (tys 0).arith = .signed ∨ (tys 1).arith = .signed \

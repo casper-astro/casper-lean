@@ -389,7 +389,7 @@ fn fan_in(
     Some((sources, code))
 }
 
-fn compose(s: &System, stages: &BTreeMap<usize, Stage>) -> String {
+pub(crate) fn compose(s: &System, stages: &BTreeMap<usize, Stage>) -> String {
     let ids: BTreeMap<_, _> = s
         .blocks
         .iter()
@@ -514,10 +514,10 @@ pub(crate) fn resolve(
     selection: &Selection,
     modules: &mut Modules,
     diagnostics: &mut Vec<String>,
-) -> (String, BTreeMap<usize, Stage>) {
+) -> (BTreeMap<usize, String>, BTreeMap<usize, Stage>) {
     let s = selection.system;
     let mut stages = BTreeMap::new();
-    let mut native = String::new();
+    let mut native = BTreeMap::new();
     for (i, b) in s.blocks.iter().enumerate() {
         let label = format!("node{i} ({})", b.name);
         let resolved = match b.kind {
@@ -551,12 +551,14 @@ pub(crate) fn resolve(
                 if matches!(b.kind, Kind::Sysgen | Kind::Constant) {
                     modules.inline = true;
                 }
+                let mut code = String::new();
                 if b.family == Some("snapshot") {
-                    native.push_str(
+                    code.push_str(
                         "-- public mask forces provide_outputs off, gateways remain inputs\n",
                     );
                 }
-                native.push_str(&spec.render(i));
+                code.push_str(&spec.render(i));
+                native.insert(i, code);
                 if let StageSpec::Streaming(stage) = spec {
                     if stage.flow == Flow::Sync && stage.sync.is_none() {
                         diagnostics.push(format!(
@@ -569,9 +571,6 @@ pub(crate) fn resolve(
             Err(e) => diagnostics.push(format!("{label}: {e}")),
         }
     }
-    let chains = compose(s, &stages);
-    modules.chains |= !chains.is_empty();
-    native.push_str(&chains);
     (native, stages)
 }
 

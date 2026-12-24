@@ -43,21 +43,25 @@ example (c : Config) (a b : LayoutEntry) (hd : c.direction = .toProcessor)
   to_source_distinct_outports c a b hd hs ha hb hne
 
 
-example (initVal : BitVec 32) (events : List WishboneCdc.CdcEvent)
-    (hnr : ∀ e ∈ events, WishboneCdc.nonResetEvent e) :
-    (WishboneCdc.cdcRun initVal (events ++ [.user, .user, .user])).deliveredWrites =
-      (WishboneCdc.cdcRun initVal events).ackedWrites ∧
-    (WishboneCdc.cdcRun initVal events).state.userDataOut ∈
-      initVal :: (WishboneCdc.cdcRun initVal events).ackedWrites :=
-  ⟨(WishboneCdc.lossless_tearing_free_cdc_contract initVal events hnr).2.2.2.1,
-   (WishboneCdc.lossless_tearing_free_cdc_contract initVal events hnr).2.1⟩
+example (initVal : BitVec 32) (events : List WishboneCdc.CdcEvent) :
+    let tr := WishboneCdc.cdcRun initVal events
+    let drained := WishboneCdc.cdcRun initVal (events ++ WishboneCdc.quiescentDrain)
+    tr.state.pending.length ≤ 4 ∧
+    tr.state.userDataOut ∈ initVal :: tr.committedWords ∧
+    drained.state.userDataOut = tr.state.regBuffer ∧
+    drained.state.pending = [] ∧
+    WishboneCdc.cdcIdle drained.state = true := by
+  have h := WishboneCdc.nonblocking_coalescing_cdc_contract initVal events
+  exact ⟨h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2⟩
 
-#check WishboneCdc.slave_delivery
-#check WishboneCdc.read_during_cdc
-#check WishboneCdc.pending_ack_bound
-#check WishboneCdc.slave_invariant
-#check WishboneCdc.queued_service
-#check WishboneCdc.pulse_retained
+#check WishboneCdc.shiftQueue_refines_listQueue
+#check WishboneCdc.zero_wait_ack_and_no_phantom_ack
+#check WishboneCdc.in_flight_freezes_cdc_data
+#check WishboneCdc.nonblocking_coalescing_cdc_contract
+#check WishboneCdc.idle_write_flushes_in_three_user_clks
+#check WishboneCdc.three_write_arm_pulse_delivered_in_order
+#check WishboneCdc.five_write_burst_delivered_in_order
+#check WishboneCdc.cdcRun_invariant
 
 #guard resolvedInit "dec2hex(42)" == some 42
 #guard resolvedInit "42" == some 42

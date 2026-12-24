@@ -165,6 +165,8 @@ import CasperLean.Verification.Audit
   "Casper.SharedBram.complete_contract",
   "Casper.SimpleBramVacc.complete_contract",
   "Casper.SoftwareRegister.complete_contract",
+  "Casper.SoftwareRegister.WishboneCdc.nonblocking_coalescing_cdc_contract",
+  "Casper.SoftwareRegister.WishboneCdc.three_write_arm_pulse_delivered_in_order",
   "Casper.SpeadPack.full_contract",
   "Casper.SpectPower.resolved_family_complete",
   "Casper.TapReal.complete_contract",

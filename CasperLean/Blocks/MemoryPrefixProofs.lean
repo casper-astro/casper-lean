@@ -43,8 +43,9 @@ theorem spramState_prefix (depth T : ℕ) (en : Bool)
   | zero => simp [spramState,hty]
   | succ t ih =>
     rw [spramState,spramState,ih (by omega)]
-    simp only [spramAdvance,H 0 (by omega) t (by omega),H 1 (by omega) t (by omega),
+    simp only [spramAdvance,spramEnabled,H 0 (by omega) t (by omega),H 1 (by omega) t (by omega),
       H 2 (by omega) t (by omega),H 3 (by omega) t (by omega),hty]
+    rfl
 
 theorem spramSem_prefix (depth L T : ℕ) (en : Bool)
     (ins other : Array (Array (Option TV)))
@@ -58,11 +59,13 @@ theorem spramSem_prefix (depth L T : ℕ) (en : Bool)
   apply Array.map_congr_left
   intro t ht
   have ht' : t<T+1 := by simpa using ht
-  by_cases hl : t<L
-  · simp [hl,hty]
-  · simp only [hl,↓reduceIte,Array.getD_eq_getD_getElem?,Array.getElem?_map,
-      List.getElem?_toArray,List.getElem?_range (show t-L<T+1 by omega),Option.map_some,
-      Option.getD_some]
-    rw [spramState_prefix depth T en ins other H (t-L+1) (by omega)]
+  rw [hty]
+  apply servicedOutput_congr
+  · intro s hs
+    unfold spramRead
+    rw [spramState_prefix depth T en ins other H (s+1) (by omega)]
+  · intro s hs
+    unfold spramEnabled
+    rw [H 3 (by omega) s (by omega)]
 
 end Casper.Blocks

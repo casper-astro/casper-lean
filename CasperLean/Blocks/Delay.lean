@@ -48,29 +48,53 @@ def countLimitedSem (w lim : ℕ) (en : Bool) (ins : Array (Array (Option TV))) 
     (c', out.push (some ⟨{ w := w }, c⟩))
   #[((List.range (T + 1)).foldl step (0, #[])).2]
 
-/-- Stream meaning of a Single Port RAM (`addr`, `din`, `we`, optional `en`), "Read before
-write", `depth` words all initially 0, read latency `lat`: `dout[t + lat] = mem_t[addr[t]]` where
-`mem_t` is the contents before cycle `t`'s write; a low `en` freezes the port. The output type is
-`din`'s; the first `lat` outputs are `0` of that type. -/
+/-- The actual library's optional input lookup. -/
+def spramInput (ins : Array (Array (Option TV))) (j t : ℕ) : Option TV :=
+  (ins.getD j #[]).getD t none
+
+/-- The output format is latched from the initial data sample, with the model's fallback. -/
+def spramInitialTy (ins : Array (Array (Option TV))) : Ty :=
+  match spramInput ins 1 0 with | some v => v.ty | none => {w:=1}
+
+/-- A missing optional enable is low. Without an enable port every edge is admitted. -/
+def spramEnabled (en : Bool) (ins : Array (Array (Option TV))) (t : ℕ) : Bool :=
+  !en || (match spramInput ins 3 t with
+    | some v => v.bits != 0 | none => false)
+
+/-- Memory and most recent unpipelined read. The read occurs before the write;
+missing inputs preserve memory and yield none, while a disabled complete input holds the read. -/
+def spramAdvance (depth : ℕ) (en : Bool) (ins : Array (Array (Option TV))) (t : ℕ)
+    (st : Array ℕ × Option TV) : Array ℕ × Option TV :=
+  match spramInput ins 0 t, spramInput ins 1 t, spramInput ins 2 t with
+  | some a, some d, some we =>
+    let addr := a.bits % depth
+    if spramEnabled en ins t then
+      (if we.bits != 0 then st.1.set! addr d.bits else st.1,
+       some ⟨spramInitialTy ins,st.1.getD addr 0⟩)
+    else st
+  | _,_,_ => (st.1,none)
+
+/-- Shift oldest-first on an admitted edge only. The empty pipeline bypasses storage. -/
+def spramShift (lat : ℕ) (enabled : Bool) (pipe : Array (Option TV)) (rd : Option TV) :=
+  if enabled && lat != 0 then (pipe.extract 1 lat).push rd else pipe
+
+/-- Port, read pipeline and accumulated output prefix for one simulation edge. -/
+def spramStep (depth lat : ℕ) (en : Bool) (ins : Array (Array (Option TV)))
+    (st : (Array ℕ × Option TV) × Array (Option TV) × Array (Option TV)) (t : ℕ) :=
+  let (port, pipe, out) := st
+  let next := spramAdvance depth en ins t port
+  let visible := if lat = 0 then next.2 else pipe.getD 0 none
+  (next, spramShift lat (spramEnabled en ins t) pipe next.2, out.push visible)
+
+/-- A zero-initialized read-before-write RAM. At positive latency the visible word is the
+oldest stage before the current edge. A low enable suppresses writes and freezes every
+stage, even if another input is missing. An admitted incomplete read shifts in none.
+Latency zero exposes the original unregistered observation from `spramAdvance`. -/
 def spramSem (depth lat : ℕ) (en : Bool) (ins : Array (Array (Option TV))) (T : ℕ) :
     Array (Array (Option TV)) :=
-  let get (j t : ℕ) : Option TV := (ins.getD j #[]).getD t none
-  let dinTy : Ty := match get 1 0 with | some v => v.ty | none => { w := 1 }
-  let step (st : Array ℕ × Array (Option TV)) (t : ℕ) : Array ℕ × Array (Option TV) :=
-    let (mem, rd) := st
-    let enabled : Bool := !en || (match get 3 t with | some v => v.bits != 0 | none => false)
-    match get 0 t, get 1 t, get 2 t with
-    | some a, some d, some we =>
-      let addr := a.bits % depth
-      let r := mem.getD addr 0
-      if enabled then
-        let mem' := if we.bits != 0 then mem.set! addr d.bits else mem
-        (mem', rd.push (some ⟨dinTy, r⟩))
-      else (mem, rd.push (rd.getD (t - 1) (some ⟨dinTy, 0⟩)))
-    | _, _, _ => (mem, rd.push none)
-  let rd := ((List.range (T + 1)).foldl step (Array.replicate depth 0, #[])).2
-  #[(Array.range (T + 1)).map fun t =>
-    if t < lat then some ⟨dinTy, 0⟩ else rd.getD (t - lat) none]
+  let zero : Option TV := some ⟨spramInitialTy ins, 0⟩
+  let init := ((Array.replicate depth 0, zero), Array.replicate lat zero, #[])
+  #[((List.range (T + 1)).foldl (spramStep depth lat en ins) init).2.2]
 
 /-- Enabled one-cycle `Delay` (input 1 data, input 2 `en`) as a stream function. -/
 def delayEnSem (ins : Array (Array (Option TV))) (T : ℕ) : Array (Array (Option TV)) :=

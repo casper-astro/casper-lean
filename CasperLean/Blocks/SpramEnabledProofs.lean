@@ -89,7 +89,7 @@ theorem spramState_enabled_ring_memory (depth R T : ℕ) (hR : 0 < R) (hdepth : 
     have ht' : t ≤ T := by omega
     have hadr : enabledCount en t%R < depth := lt_of_lt_of_le (Nat.mod_lt _ hR) hdepth
     cases he : en t <;>
-      simp [spramState,spramAdvance,spramInput_eq_sample,hin.addr t ht',hin.data t ht',
+      simp [spramState,spramAdvance,spramEnabled,spramInput_eq_sample,hin.addr t ht',hin.data t ht',
         hin.write t ht',hin.enable t ht',he,Nat.mod_eq_of_lt hadr,
         ih (by omega),spramEnabledMemory]
 
@@ -107,7 +107,7 @@ theorem spramState_enabled_ring_read (depth R T : ℕ) (hR : 0 < R) (hdepth : R 
     have hadr : enabledCount en t%R < depth := lt_of_lt_of_le (Nat.mod_lt _ hR) hdepth
     have hmem := spramState_enabled_ring_memory depth R T hR hdepth ins ty x addrTy en hin t (by omega)
     cases he : en t <;>
-      simp [spramState,spramAdvance,spramInput_eq_sample,hin.addr t ht',hin.data t ht',
+      simp [spramState,spramAdvance,spramEnabled,spramInput_eq_sample,hin.addr t ht',hin.data t ht',
         hin.write t ht',hin.enable t ht',he,Nat.mod_eq_of_lt hadr,hty,
         ih (by omega),enabledPipeline_succ_time,hmem,spramEnabledMemory_read depth R hR hdepth]
 
@@ -118,11 +118,11 @@ theorem spramSem_enabled_ring_value (depth R T t : ℕ) (hR : 0 < R) (hdepth : R
     (hin : SpramEnabledRingInputs R T ins ty x addrTy en) (ht : t ≤ T) :
     ((spramSem depth 1 true ins T)[0]?.bind (·[t]?)).getD none =
       some ⟨ty,enabledPipeline (R+1) x en t⟩ := by
-  rw [spramSem_trace_value depth 1 T t true ins ht]
-  cases t with
-  | zero => simp [spramInitialTy,spramInput_eq_sample,hin.data 0 (by omega),enabledPipeline_initial]
-  | succ t =>
-    simp only [Nat.add_sub_cancel]
-    exact spramState_enabled_ring_read depth R T hR hdepth ins ty x addrTy en hin (t+1) (by omega)
+  rw [spramSem_lat1_trace_value depth T t true ins ht]
+  · exact spramState_enabled_ring_read depth R T hR hdepth ins ty x addrTy en hin t (by omega)
+  · intro s hs _
+    simp only [spramInput_eq_sample, hin.addr s (by omega), hin.data s (by omega),
+      hin.write s (by omega)]
+    exact ⟨_, _, _, rfl, rfl, rfl⟩
 
 end Casper.Blocks

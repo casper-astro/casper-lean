@@ -284,7 +284,9 @@ theorem resolved_drawing (a ws : Args) (c : Config) (h : resolve (raw (readMask 
     let p := plan .asyncRam a ws
     let b := bindings ws (raw (readMask a))
     p.lengths =
-     [("Dual Port RAM",[("depth",numberExpr b.vec (depth c) "2^double(vec_len)")]),
+     [("Dual Port RAM",[("depth",numberExpr b.vec (depth c) "2^double(vec_len)"),
+                        ("write_mode_A", .popup (.text "Read Before Write")),
+                        ("write_mode_B", .popup (.text "Read Before Write"))]),
       ("Constant1",[("const",numberExpr b.vec ((depth c : Int)-1) "2^double(vec_len) - 1"),
         ("n_bits",numberExpr b.vec c.exponent "double(vec_len)")]),
       ("spect_cnt2",[("n_bits",numberExpr b.vec c.exponent "double(vec_len)")])] ∧
@@ -316,6 +318,7 @@ def defaultDrawing : Drawing where
       | "Constant","n_bits" | "Adder","n_bits" => dbl 64
       | "Constant","bin_pt" | "Adder","bin_pt" => dbl 32
       | "Dual Port RAM","depth" => dbl 256
+      | "Dual Port RAM","write_mode_A" | "Dual Port RAM","write_mode_B" => .text "Read Before Write"
       | "Constant1","const" => dbl 255
       | "Constant1","n_bits" | "spect_cnt2","n_bits" => dbl 8
       | _,_ => .nan
@@ -375,7 +378,9 @@ theorem default_first_draw :
     initializationPlan (defaultContext none) defaultCallback =
       .written .asyncRam
         [.detach,
-         .set ("Dual Port RAM",[("depth",.numeric 256 "2^double(vec_len)")]),
+         .set ("Dual Port RAM",[("depth",.numeric 256 "2^double(vec_len)"),
+            ("write_mode_A", .popup (.text "Read Before Write")),
+            ("write_mode_B", .popup (.text "Read Before Write"))]),
          .set ("Constant1",[("const",.numeric 255 "2^double(vec_len) - 1"),
            ("n_bits",.numeric 8 "double(vec_len)")]),
          .set ("spect_cnt2",[("n_bits",.numeric 8 "double(vec_len)")]),
@@ -388,6 +393,19 @@ theorem default_first_draw :
 theorem default_reuse :
     initializationPlan (defaultContext (some ⟨.number "uint8" 3, some 17, some defaultKey⟩))
       defaultCallback = .reused .asyncRam := rfl
+
+/-- A matching version-3 snapshot cannot hide a stale or absent mode on either port. -/
+theorem async_reuse_requires_rbw (ctx : Context) (a : Args)
+    (hit : runPlan ctx a (plan .asyncRam a ctx.ws) = .reused .asyncRam)
+    (key : String) (hk : key = "write_mode_A" ∨ key = "write_mode_B") :
+    ∃ f, ctx.before.field "Dual Port RAM" key = some f ∧ f.literal = .text "Read Before Write" := by
+  have hd := ((reuse_iff ctx a _).mp hit).2.2
+  have hl := ((drawing_matches_iff _ _).mp hd).2.2
+  simp only [plan, async_expressions, List.forall_mem_cons] at hl
+  have hm := ((block_matches_iff _ _).mp hl.1).2
+  obtain ⟨f, hf, hv⟩ := hm (key, .popup (.text "Read Before Write")) (by
+    rcases hk with rfl | rfl <;> simp)
+  exact ⟨f, hf, (child_popup_iff _ _).mp hv⟩
 
 theorem class_change_rebuilds :
     let args := callback (.number "uint8" 8) (.text "Signed") (dbl 64) (dbl 32)

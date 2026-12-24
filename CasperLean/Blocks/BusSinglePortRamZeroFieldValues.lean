@@ -69,11 +69,11 @@ theorem busSpramZeroBankRead_fit (p : BusSinglePortRamZeroP) (word : ℕ)
     (hi : i<busSpramZeroCount p word) :
     busSpramZeroBankRead p word ins T i t h hi <
       2^(busSpramZeroBankData p word ins T i 0 h hi).ty.w := by
-  by_cases hs : t<p.bramLatency
-  · simp [busSpramZeroBankRead,hs]
-  · simpa [busSpramZeroBankRead,hs] using
-      (busSpramZeroBankState_fit p word ins T i
-        (t-p.bramLatency+1) h hi).2
+  unfold busSpramZeroBankRead
+  apply servicedOutput_preserves
+    (fun n => n < 2^(busSpramZeroBankData p word ins T i 0 h hi).ty.w)
+  · exact Nat.two_pow_pos _
+  · exact fun s _ => (busSpramZeroBankState_fit p word ins T i (s+1) h hi).2
 
 theorem busSpramZeroBankWord_fit (p : BusSinglePortRamZeroP) (word : ℕ)
     (ins : Array BszStream) (T t i : ℕ) (h : BusSpramZeroTypedPrefix p word ins T)

@@ -211,7 +211,10 @@ def sourceChildInput (c : Config) (s : State c) (i : Input)
     else none
   | 1228 => do
     let address ← sourceAddressInput c s i 1228 4
-    pure (.word (s.memory address))
+    if sourceSetting 1228 "write_mode_A" = some "Read Before Write" ∧
+        sourceSetting 1228 "write_mode_B" = some "Read Before Write" then
+      pure (.word (s.memory address))
+    else none
   | 1232 => sourceBinaryFlag c s i 1232
   | _ => sourceInput c s i sid 1
 

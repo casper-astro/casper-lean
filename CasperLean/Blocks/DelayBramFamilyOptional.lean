@@ -55,12 +55,12 @@ def optionalRead (depth : ℕ) (gated : Bool) (ins : Array (Array (Option TV))) 
       else optionalRead depth gated ins t
     | _, _, _ => none
 
-/-- Public read-latency specification: the RAM read pipeline advances by clocks,
-including when a complete disabled input causes the unpipelined read to hold. -/
+/-- At positive latency count only admitted reads. Disabled edges hold every stage,
+even if the raw unregistered observation is missing. Zero latency bypasses the queue. -/
 def optionalRamSpec (depth latency : ℕ) (gated : Bool)
     (ins : Array (Array (Option TV))) (t : ℕ) : Option TV :=
-  if t < latency then some ⟨spramInitialTy ins, 0⟩
-  else optionalRead depth gated ins (t-latency+1)
+  servicedOutput latency (some ⟨spramInitialTy ins, 0⟩)
+    (fun s => optionalRead depth gated ins (s+1)) (optionalRamEnabled gated ins) t
 
 private theorem optional_set_getD (a : Array ℕ) (i j v : ℕ) :
     (a.set! i v).getD j 0 =
@@ -103,7 +103,7 @@ theorem optional_memory_refinement (depth : ℕ) (gated : Bool)
   | succ t ih =>
     cases ha : spramInput ins 0 t <;> cases hd : spramInput ins 1 t <;>
       cases hw : spramInput ins 2 t <;> cases h3 : spramInput ins 3 t
-    all_goals simp only [spramState, spramAdvance, optionalMemory, optionalWrite,
+    all_goals simp only [spramState, spramAdvance, spramEnabled, optionalMemory, optionalWrite,
       optionalRamEnabled, optionalHigh, ha, hd, hw, h3]
     all_goals (try split_ifs) <;>
       simp_all [optional_setIfInBounds_getD, optional_ram_size,
@@ -119,7 +119,7 @@ theorem optional_read_refinement (depth : ℕ) (gated : Bool)
   | succ t ih =>
     cases ha : spramInput ins 0 t <;> cases hd : spramInput ins 1 t <;>
       cases hw : spramInput ins 2 t <;> cases h3 : spramInput ins 3 t
-    all_goals simp only [spramState, spramAdvance, optionalRead,
+    all_goals simp only [spramState, spramAdvance, spramEnabled, optionalRead,
       optionalRamEnabled, optionalHigh, ha, hd, hw, h3]
     all_goals (try split_ifs) <;>
       simp_all [optional_memory_refinement, -Array.getD_eq_getD_getElem?]
@@ -134,10 +134,13 @@ theorem optional_ram_contract (depth latency T : ℕ) (gated : Bool)
   rw [spramSem_trace]
   apply congrArg (fun a : Array (Option TV) => #[a])
   apply Array.map_congr_left
-  intro t ht
-  have ht' : t < T+1 := by simpa using ht
-  simp [optionalRamSpec, optional_read_refinement, Array.getD_eq_getD_getElem?,
-    show t-latency < T+1 by omega]
+  intro t _
+  unfold optionalRamSpec
+  apply servicedOutput_congr
+  · exact fun s _ => optional_read_refinement depth gated ins (s+1)
+  · intro s _
+    unfold spramEnabled optionalRamEnabled optionalHigh
+    cases spramInput ins 3 s <;> rfl
 
 theorem optional_ram_value (depth latency T t : ℕ) (gated : Bool)
     (ins : Array (Array (Option TV))) (ht : t ≤ T) :
@@ -246,8 +249,14 @@ theorem optional_ram_prefix (depth latency horizon t : ℕ) (gated : Bool)
     optionalRamSpec depth latency gated ins t = optionalRamSpec depth latency gated ins' t := by
   have hty : spramInitialTy ins = spramInitialTy ins' := by
     simp only [spramInitialTy, h 1 (by omega) 0 (by omega)]
-  have hr := optional_read_prefix depth horizon (t-latency+1) gated ins ins' h (by omega)
-  simp only [optionalRamSpec, hty, hr]
+  unfold optionalRamSpec
+  rw [hty]
+  apply servicedOutput_congr
+  · intro s hs
+    exact optional_read_prefix depth horizon (s+1) gated ins ins' h (by omega)
+  · intro s hs
+    unfold optionalRamEnabled
+    rw [h 3 (by omega) s (by omega)]
 
 theorem optional_register_prefix (horizon t : ℕ)
     (ins ins' : Array (Array (Option TV)))
@@ -267,7 +276,7 @@ theorem optional_register_prefix (horizon t : ℕ)
     (by intro s hs; rw [he s (by omega)])
   simp only [optionalRegisterSpec, hh, hty]
 
-/-- Missing data takes priority over enable hold at the RAM interface. -/
+/-- Missing data yields no raw observation. A stalled register ignores it. -/
 theorem optional_missing_read (depth t : ℕ) (gated : Bool)
     (ins : Array (Array (Option TV))) (hd : spramInput ins 1 t = none) :
     optionalRead depth gated ins (t+1) = none := by

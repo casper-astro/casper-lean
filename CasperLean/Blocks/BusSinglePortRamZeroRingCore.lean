@@ -23,7 +23,7 @@ theorem spramState_sync_ring_delayed_memory (depth F T n : ℕ) (hd : 0<depth)
   | succ s ih =>
     have hs : s≤T := by omega
     rw [spramState]
-    simp only [spramAdvance,spramInput_eq_sample,ha s hs,hx s hs,hw s hs,
+    simp only [spramAdvance,spramEnabled,spramInput_eq_sample,ha s hs,hx s hs,hw s hs,
       Bool.not_false,Bool.true_or,↓reduceIte]
     by_cases hF : F ≤ s
     · have hmod : (s-F)%depth<depth := Nat.mod_lt _ hd
@@ -52,7 +52,7 @@ theorem spramState_sync_ring_delayed_read (depth F T t : ℕ) (hd : 0<depth)
   have hmem := spramState_sync_ring_delayed_memory depth F T t hd ins x
     addrTy dataTy weTy ha hx hw (by omega)
   rw [spramState]
-  simp only [spramAdvance,spramInput_eq_sample,ha t ht,hx t ht,hw t ht,
+  simp only [spramAdvance,spramEnabled,spramInput_eq_sample,ha t ht,hx t ht,hw t ht,
     Bool.not_false,Bool.true_or,↓reduceIte,hty]
   by_cases hF : F ≤ t
   · have hmod : (t-F)%depth<depth := Nat.mod_lt _ hd
@@ -83,7 +83,7 @@ theorem spramSem_sync_ring_delayed_value (depth F L T t : ℕ) (hd : 0<depth)
     (ht : t≤T) :
     ((spramSem depth L false ins T)[0]?.bind (·[t]?)).getD none =
       some ⟨dataTy,delayed (depth+F+L) 0 x t⟩ := by
-  rw [spramSem_trace_value depth L T t false ins ht]
+  rw [spramSem_no_en_trace_value depth L T t ins ht]
   have hty : spramInitialTy ins=dataTy := by
     simp [spramInitialTy,spramInput_eq_sample,hx 0 (by omega)]
   by_cases hL : t<L

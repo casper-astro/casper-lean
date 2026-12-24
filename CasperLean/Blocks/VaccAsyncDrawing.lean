@@ -64,7 +64,9 @@ def lengthUpdates (v : Variant) (e : Int) (bound : Bool) : List Update :=
   let width := numberExpr bound e "double(vec_len)"
   if v = .asyncRam then
     let d : Int := 2 ^ e.toNat
-    [("Dual Port RAM", [("depth", numberExpr bound d "2^double(vec_len)")]),
+    [("Dual Port RAM", [("depth", numberExpr bound d "2^double(vec_len)"),
+                        ("write_mode_A", .popup (.text "Read Before Write")),
+                        ("write_mode_B", .popup (.text "Read Before Write"))]),
      ("Constant1", [("const", numberExpr bound (d - 1) "2^double(vec_len) - 1"),
                      ("n_bits", width)]),
      ("spect_cnt2", [("n_bits", width)])]
@@ -87,7 +89,9 @@ theorem async_expressions (e : Int) (b : Bool) :
     lengthUpdates .asyncRam e b =
       let d : Int := 2 ^ e.toNat
       let width := Setting.numeric e (if b then "double(vec_len)" else toString e)
-      [("Dual Port RAM", [("depth", .numeric d (if b then "2^double(vec_len)" else toString d))]),
+      [("Dual Port RAM", [("depth", .numeric d (if b then "2^double(vec_len)" else toString d)),
+                          ("write_mode_A", .popup (.text "Read Before Write")),
+                          ("write_mode_B", .popup (.text "Read Before Write"))]),
        ("Constant1", [("const", .numeric (d-1)
            (if b then "2^double(vec_len) - 1" else toString (d-1))), ("n_bits",width)]),
        ("spect_cnt2", [("n_bits",width)])] := rfl

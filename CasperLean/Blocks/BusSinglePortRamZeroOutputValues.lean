@@ -134,6 +134,17 @@ private theorem bsz_concat_zero_of (xs : List (ℕ × ℕ))
     cases pair with
     | mk b w => simp [Casper.concat] at hp ⊢; simp [hp,ih hr]
 
+private theorem bsz_serviced_startup (L t : ℕ) (x : ℕ → ℕ) (go : ℕ → Bool)
+    (ht : t < L) : servicedOutput L 0 x go t = 0 := by
+  induction t generalizing L with
+  | zero => cases L <;> first | omega | rfl
+  | succ t ih =>
+    cases L with
+    | zero => omega
+    | succ L =>
+      rw [servicedOutput_succ_time]
+      split <;> apply ih <;> omega
+
 /-- All zero-initialized banks emit zero before the RAM read pipeline fills. -/
 theorem busSinglePortRamZero_sem_data_startup (p : BusSinglePortRamZeroP)
     (word : ℕ) (ins : Array BszStream) (T t fuel : ℕ)
@@ -148,7 +159,7 @@ theorem busSinglePortRamZero_sem_data_startup (p : BusSinglePortRamZeroP)
     intro pair hp
     obtain ⟨i,hi,rfl⟩ := List.mem_map.mp hp
     have hi' : i<busSpramZeroCount p word := List.mem_range.mp hi
-    simp [busSpramZeroBankWord,hi',busSpramZeroBankRead,hstart]
+    simp [busSpramZeroBankWord,hi',busSpramZeroBankRead,bsz_serviced_startup _ _ _ _ hstart]
   simpa [hzero] using busSinglePortRamZero_sem_data_bits p word ins T t fuel h ht
 
 /-- Fixed-type finite-prefix value of an actual runner delay. The current

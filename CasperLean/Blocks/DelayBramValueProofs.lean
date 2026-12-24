@@ -89,7 +89,7 @@ theorem delayBramSync_sem_fixed (D L : ℕ) (dsp : Bool) (hD : L+1 < D)
   apply Array.ext_getElem?
   intro t
   have hsize : (delayBramSyncRunStream D L ins T).size = T+1 := by
-    simp [delayBramSyncRunStream,spramSem]
+    simp [delayBramSyncRunStream,spramSem_trace]
   by_cases ht : t ≤ T
   · have ht' : t < (delayBramSyncRunStream D L ins T).size := by omega
     have h := delayBramSyncRunStream_value D L T t hD ins ty x hx ht

@@ -28,7 +28,7 @@ theorem spramState_hwMem {N : ℕ} [NeZero N]
   | succ t ih =>
     have ht' : t≤T := by omega
     rw [spramState,Reorder.HW.mem_succ]
-    simp only [spramAdvance,spramInput_eq_sample]
+    simp only [spramAdvance,spramEnabled,spramInput_eq_sample]
     rw [← spramInput_eq_sample ins 0 t,← spramInput_eq_sample ins 1 t,
       ← spramInput_eq_sample ins 2 t]
     rw [ha t ht',hd t ht',hw t ht']
@@ -80,7 +80,7 @@ theorem spramSem_hw {N : ℕ} [NeZero N]
       some ⟨ty,Reorder.HW.spram L 0 (fun _ : Fin N => 0) we addr data t⟩ := by
   have hty : spramInitialTy ins=ty := by
     simp [spramInitialTy,hd 0 (by omega)]
-  rw [spramSem_trace_value N L T t false ins ht]
+  rw [spramSem_no_en_trace_value N L T t ins ht]
   by_cases h : t<L
   · simp [h,hty,Reorder.HW.spram,Reorder.HW.dly,show ¬ L≤t by omega]
   · simp only [h,↓reduceIte]

@@ -2,12 +2,14 @@ import Init
 
 /-! Pinned SLX topology, explicitly stored primitive settings, and public mask.
 These finite structural facts are separate from the executable circuit proof.
-The source checker binds every literal below to the pinned archive and initializer. -/
+The topology and mask follow the base revision. SID 1228 includes the two
+Read Before Write overrides from the matching vacc_async library repair. -/
 
 namespace Casper.VaccAsync
 
 def sourceCatalog : String := "casper_library_accumulators/vacc_async"
 
+/-- Base revision before the two SID 1228 mode overrides. -/
 def sourcePin : String := "6989d899ee09873333fdad1b6c182869bcfa027f"
 
 def sourceInputs : List String := ["din",
@@ -254,8 +256,8 @@ def sourceNodeSettings : List (Nat × String × String) := [(1216, "mode", "Addi
     (1228, "en_a", "off"),
     (1228, "en_b", "off"),
     (1228, "latency", "3"),
-    (1228, "write_mode_A", "Read After Write"),
-    (1228, "write_mode_B", "Read After Write"),
+    (1228, "write_mode_A", "Read Before Write"),
+    (1228, "write_mode_B", "Read Before Write"),
     (1228, "optimize", "Area"),
     (1228, "xl_use_area", "off"),
     (1228, "xl_area", "[0,0,0,0,0,0,0]"),
@@ -384,7 +386,7 @@ def sourceLatencies : List (Nat × Nat) := [(1216, 1),
 
 def sourceAdderFormat : String × String × String × String := ("n_bits", "bin_pt", "Truncate", "Wrap")
 
-def sourceMemoryModes : String × String × Nat := ("Read After Write", "Read After Write", 3)
+def sourceMemoryModes : String × String × Nat := ("Read Before Write", "Read Before Write", 3)
 
 theorem source_interface : sourceInputs = ["din", "valid_in", "new_acc"] ∧
     sourceOutputs = ["dout", "valid_out", "sync_out"] := by decide
@@ -410,7 +412,7 @@ theorem source_timing : sourceLatencies = [(1216, 1),
     (1234, 0)] := by decide
 
 theorem source_arithmetic_settings : sourceAdderFormat = ("n_bits", "bin_pt", "Truncate", "Wrap") ∧
-    sourceMemoryModes = ("Read After Write", "Read After Write", 3) ∧
+    sourceMemoryModes = ("Read Before Write", "Read Before Write", 3) ∧
     (1219, "arith_type", "Signed (2's comp)") ∈ sourceNodeSettings ∧
     (1219, "n_bits", "16") ∈ sourceNodeSettings ∧
     (1219, "bin_pt", "0") ∈ sourceNodeSettings := by decide
@@ -588,8 +590,8 @@ theorem source_all_settings :
        (1228, ("en_a", "off")),
        (1228, ("en_b", "off")),
        (1228, ("latency", "3")),
-       (1228, ("write_mode_A", "Read After Write")),
-       (1228, ("write_mode_B", "Read After Write")),
+       (1228, ("write_mode_A", "Read Before Write")),
+       (1228, ("write_mode_B", "Read Before Write")),
        (1228, ("optimize", "Area")),
        (1228, ("xl_use_area", "off")),
        (1228, ("xl_area", "[0,0,0,0,0,0,0]")),

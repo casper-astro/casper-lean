@@ -181,7 +181,7 @@ theorem busSpramZeroBank_state_value (p : BusSinglePortRamZeroP) (word : ℕ)
     change spramAdvance p.depth p.async (busSpramZeroBankInputArray p word ins T i)
       s (busSpramZeroBankState p word ins T i s) = _
     rw [hprev]
-    unfold spramAdvance
+    unfold spramAdvance spramEnabled
     rw [ha,hd,hw,hty]
     cases hasync : p.async
     · simp [hasync,busSpramZeroBankValueState]
@@ -194,8 +194,21 @@ theorem busSpramZeroBank_state_value (p : BusSinglePortRamZeroP) (word : ℕ)
 def busSpramZeroBankRead (p : BusSinglePortRamZeroP) (word : ℕ)
     (ins : Array BszStream) (T i t : ℕ) (h : BusSpramZeroTypedPrefix p word ins T)
     (hi : i<busSpramZeroCount p word) : ℕ :=
-  if t<p.bramLatency then 0
-  else (busSpramZeroBankValueState p word ins T i h hi (t-p.bramLatency+1)).2
+  servicedOutput p.bramLatency 0
+    (fun s => (busSpramZeroBankValueState p word ins T i h hi (s+1)).2)
+    (fun s => !p.async || (busSpramZeroBankEn p word ins T i s h).bits != 0) t
+
+private theorem bsz_serviced_typed (ty : Ty) (L t : ℕ) (x : ℕ → ℕ) (go : ℕ → Bool) :
+    servicedOutput L (some ⟨ty,0⟩) (fun s => some (⟨ty,x s⟩ : TV)) go t =
+      some ⟨ty,servicedOutput L 0 x go t⟩ := by
+  induction t generalizing L with
+  | zero => cases L <;> rfl
+  | succ t ih =>
+    cases L with
+    | zero => rfl
+    | succ L =>
+      rw [servicedOutput_succ_time, servicedOutput_succ_time]
+      split <;> apply ih
 
 /-- Every bank output is present under a typed physical input prefix. The
 bit value is obtained from the exact zero-initialized read-before-write state. -/
@@ -207,10 +220,15 @@ theorem busSpramZeroBank_output_value (p : BusSinglePortRamZeroP) (word : ℕ)
         busSpramZeroBankRead p word ins T i t h hi⟩ := by
   rw [busSpramZeroBank_trace p word ins T i t ht]
   rw [busSpramZeroBank_initialTy p word ins T i h hi]
-  by_cases hlat : t<p.bramLatency
-  · simp [busSpramZeroBankRead,hlat]
-  · have hn : t-p.bramLatency+1≤T+1 := by omega
-    rw [busSpramZeroBank_state_value p word ins T i _ h hi hn]
-    simp [busSpramZeroBankRead,hlat]
+  unfold busSpramZeroBankRead
+  rw [← bsz_serviced_typed]
+  apply servicedOutput_congr
+  · intro s hs
+    rw [busSpramZeroBank_state_value p word ins T i (s+1) h hi (by omega)]
+  · intro s hs
+    unfold spramEnabled
+    cases ha : p.async
+    · rfl
+    · rw [busSpramZeroBank_en_input p word ins T i s h ha (by omega)]
 
 end Casper.Blocks

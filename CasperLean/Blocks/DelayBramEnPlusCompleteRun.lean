@@ -63,7 +63,7 @@ theorem memory_size (D : ℕ) (ins : Inputs) (T t : ℕ) :
   | zero => simp [spramState]
   | succ t ih =>
     rw [spramState]
-    unfold spramAdvance
+    unfold spramAdvance spramEnabled
     cases ha : spramInput (ramInputs D ins T) 0 t <;>
       cases hd : spramInput (ramInputs D ins T) 1 t <;>
       cases hw : spramInput (ramInputs D ins T) 2 t <;>
@@ -83,7 +83,7 @@ theorem memory_contract (D : ℕ) (hD : 0 < D) (ins : Inputs) (T t a : ℕ)
     have hadr : address D ins t < 2^delayBramBitwidth D :=
       lt_of_lt_of_le (address_lt D hD ins t) (delayBramBitwidth_fits D)
     rw [spramState,cellValue_step]
-    simp only [spramAdvance,ram_address D hD ins T t hs,ram_data D ins T t hs,
+    simp only [spramAdvance,spramEnabled,ram_address D hD ins T t hs,ram_data D ins T t hs,
       ram_write D ins T t hs,Bool.not_false,Bool.true_or,ite_true]
     cases hd : sample ins 0 t <;> cases he : sample ins 1 t <;> simp only
     all_goals try exact ih (by omega)
@@ -111,7 +111,7 @@ theorem read_contract (D : ℕ) (hD : 0 < D) (ins : Inputs) (T t : ℕ) (ht : t 
     lt_of_lt_of_le (address_lt D hD ins t) (delayBramBitwidth_fits D)
   have hm := memory_contract D hD ins T t (address D ins t) (by omega) hadr
   rw [spramState]
-  simp only [spramAdvance,ram_address D hD ins T t ht,ram_data D ins T t ht,
+  simp only [spramAdvance,spramEnabled,ram_address D hD ins T t ht,ram_data D ins T t ht,
     ram_write D ins T t ht,Bool.not_false,Bool.true_or,ite_true,ram_type]
   cases hd : sample ins 0 t <;> cases he : sample ins 1 t <;> simp only
   all_goals try rfl
@@ -122,7 +122,7 @@ theorem read_contract (D : ℕ) (hD : 0 < D) (ins : Inputs) (T t : ℕ) (ht : t 
 theorem data_sample (D L : ℕ) (hD : 0 < D) (ins : Inputs) (T t : ℕ) (ht : t ≤ T) :
     sample ((delayBramEnPlusDrawing D L).run ins T) 0 t = optionalDataSpec D L ins t := by
   rw [delayBramEnPlusDrawing_run]
-  have hr := spramSem_trace_value (2^delayBramBitwidth D) L T t false (ramInputs D ins T) ht
+  have hr := spramSem_no_en_trace_value (2^delayBramBitwidth D) L T t (ramInputs D ins T) ht
   have hdata : sample (bpeOutputs D L ins T) 0 t =
       ((spramSem (2^delayBramBitwidth D) L false (ramInputs D ins T) T)[0]?.bind (·[t]?)).getD none := by
     simp [sample,bpeOutputs,bpeAt,bpeRam,delayBramEnPlusRam,runBlockStreams,ramInputs,

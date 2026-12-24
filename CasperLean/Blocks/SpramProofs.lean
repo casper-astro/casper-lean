@@ -1,36 +1,16 @@
 /- Exact optional SPRAM state trace and read-before-write cyclic-buffer law. -/
-import CasperLean.Blocks.Delay
+import CasperLean.Blocks.BusDelayCompleteOptional
 import CasperLean.Core.EvalLemmas
 
 namespace Casper.Blocks
 open Casper.HW
 
-/-- The actual library's optional input lookup. -/
-def spramInput (ins : Array (Array (Option TV))) (j t : ℕ) : Option TV :=
-  (ins.getD j #[]).getD t none
+@[simp] theorem spramEnabled_no_en (ins : Array (Array (Option TV))) (t : ℕ) :
+    spramEnabled false ins t = true := rfl
 
 theorem spramInput_eq_sample (ins : Array (Array (Option TV))) (j t : ℕ) :
     spramInput ins j t = (ins[j]?.bind (·[t]?)).getD none := by
   cases h : ins[j]? <;> simp [spramInput,Array.getD_eq_getD_getElem?,h]
-
-/-- The output format is latched from the initial data sample, with the model's fallback. -/
-def spramInitialTy (ins : Array (Array (Option TV))) : Ty :=
-  match spramInput ins 1 0 with | some v => v.ty | none => {w:=1}
-
-/-- Memory and most recent unpipelined read. The read occurs before the write;
-missing inputs preserve memory and yield none, while a disabled complete input holds the read. -/
-def spramAdvance (depth : ℕ) (en : Bool) (ins : Array (Array (Option TV))) (t : ℕ)
-    (st : Array ℕ × Option TV) : Array ℕ × Option TV :=
-  let enabled := !en || (match spramInput ins 3 t with
-    | some v => v.bits != 0 | none => false)
-  match spramInput ins 0 t, spramInput ins 1 t, spramInput ins 2 t with
-  | some a, some d, some we =>
-    let addr := a.bits % depth
-    if enabled then
-      (if we.bits != 0 then st.1.set! addr d.bits else st.1,
-       some ⟨spramInitialTy ins,st.1.getD addr 0⟩)
-    else st
-  | _,_,_ => (st.1,none)
 
 /-- State after n input cycles, with initially zero memory and held read. -/
 def spramState (depth : ℕ) (en : Bool) (ins : Array (Array (Option TV))) :
@@ -38,74 +18,168 @@ def spramState (depth : ℕ) (en : Bool) (ins : Array (Array (Option TV))) :
   | 0 => (Array.replicate depth 0,some ⟨spramInitialTy ins,0⟩)
   | t+1 => spramAdvance depth en ins t (spramState depth en ins t)
 
-private theorem spram_fold (depth : ℕ) (en : Bool)
-    (ins : Array (Array (Option TV))) (n : ℕ) :
-    (List.range n).foldl (fun st t =>
-      let enabled := !en || (match spramInput ins 3 t with
-        | some v => v.bits != 0 | none => false)
-      match spramInput ins 0 t, spramInput ins 1 t, spramInput ins 2 t with
-      | some a,some d,some we =>
-        let addr := a.bits % depth
-        let r := st.1.getD addr 0
-        if enabled then
-          (if we.bits != 0 then st.1.set! addr d.bits else st.1,
-           st.2.push (some ⟨spramInitialTy ins,r⟩))
-        else (st.1,st.2.push (st.2.getD (t-1) (some ⟨spramInitialTy ins,0⟩)))
-      | _,_,_ => (st.1,st.2.push none))
-      (Array.replicate depth 0,#[]) =
-    ((spramState depth en ins n).1,
-      (List.range n).toArray.map fun t => (spramState depth en ins (t+1)).2) := by
-  induction n with
-  | zero => simp [spramState]
-  | succ n ih =>
-    rw [List.range_succ,List.foldl_append,ih]
-    simp only [List.foldl_cons,List.foldl_nil]
-    have hprev : ((List.range n).toArray.map fun t => (spramState depth en ins (t+1)).2).getD
-        (n-1) (some ⟨spramInitialTy ins,0⟩) = (spramState depth en ins n).2 := by
-      cases n with
-      | zero => simp [spramState]
-      | succ n => simp [Array.getD_eq_getD_getElem?]
-    have harr : (List.range (n+1)).toArray.map (fun t => (spramState depth en ins (t+1)).2) =
-        ((List.range n).toArray.map fun t => (spramState depth en ins (t+1)).2).push
-          (spramState depth en ins (n+1)).2 := by
-      apply Array.toList_inj.mp
-      simp [List.range_succ]
-    rw [List.range_succ] at harr
-    rw [harr]
-    rw [hprev]
-    rw [show spramState depth en ins (n+1) =
-      spramAdvance depth en ins n (spramState depth en ins n) from rfl]
-    unfold spramAdvance
-    cases ha : spramInput ins 0 n <;> cases hd : spramInput ins 1 n <;>
-      cases hw : spramInput ins 2 n
-    all_goals simp only
-    all_goals split_ifs <;> rfl
+/-- Queue index j is the (lat-j)th most recent admitted read, with typed zero fill. -/
+private def spramQueue (lat : ℕ) (z : Option TV) (rd : ℕ → Option TV)
+    (go : ℕ → Bool) (t : ℕ) :=
+  (Array.range lat).map fun j => servicedOutput (lat-j) z rd go t
 
-/-- The actual library fold is exactly the optional state trace followed by its
-unconditional read-latency pipeline. This includes missing inputs and enable stalls. -/
+private theorem spramQueue_init (lat : ℕ) (z : Option TV) (rd : ℕ → Option TV)
+    (go : ℕ → Bool) :
+    spramQueue lat z rd go 0 = Array.replicate lat z := by
+  apply Array.ext
+  · simp [spramQueue]
+  · intro j hj _
+    simp only [spramQueue, Array.size_map, Array.size_range] at hj
+    simp [spramQueue, servicedOutput, Nat.sub_ne_zero_of_lt hj, admittedHistory]
+
+private theorem spramQueue_step (lat : ℕ) (z : Option TV) (rd : ℕ → Option TV)
+    (go : ℕ → Bool) (t : ℕ) :
+    spramShift lat (go t) (spramQueue lat z rd go t) (rd t) =
+      spramQueue lat z rd go (t+1) := by
+  cases lat with
+  | zero => simp [spramShift, spramQueue]
+  | succ L =>
+    apply Array.ext
+    · cases go t <;> simp [spramShift, spramQueue]
+    · intro j h h'
+      simp only [spramQueue, Array.size_map, Array.size_range] at h'
+      have hl : L+1-j = (L-j)+1 := by omega
+      simp only [spramQueue, Array.getElem_map, Array.getElem_range, hl,
+        servicedOutput_succ_time]
+      by_cases he : go t = true
+      · simp [spramShift, he, Array.getElem_push]
+        split
+        · simp [show L+1-(1+j) = L-j by omega]
+        · rename_i hn
+          rw [show L-j = 0 by omega]
+          rfl
+      · simp [spramShift, he, hl]
+
+/-- Unregistered observations retain the legacy latency-zero boundary. Only admitted
+ones enter the queue, so an absent read on a stalled edge cannot poison a register. -/
+def spramRead (depth : ℕ) (en : Bool) (ins : Array (Array (Option TV))) (t : ℕ) :=
+  (spramState depth en ins (t+1)).2
+
+private theorem spram_fold (depth lat : ℕ) (en : Bool)
+    (ins : Array (Array (Option TV))) (n : ℕ) :
+    let z : Option TV := some ⟨spramInitialTy ins, 0⟩
+    let rd := spramRead depth en ins
+    let go := spramEnabled en ins
+    (List.range n).foldl (spramStep depth lat en ins)
+        ((Array.replicate depth 0, z), Array.replicate lat z, #[]) =
+      (spramState depth en ins n, spramQueue lat z rd go n,
+        (Array.range n).map (servicedOutput lat z rd go)) := by
+  dsimp only
+  induction n with
+  | zero => simp [spramState, spramQueue_init]
+  | succ n ih =>
+    rw [List.range_succ, List.foldl_append, ih, List.foldl_cons, List.foldl_nil]
+    have head (z : Option TV) (rd : ℕ → Option TV) (go : ℕ → Bool) :
+        (if lat = 0 then rd n else (spramQueue lat z rd go n).getD 0 none) =
+          servicedOutput lat z rd go n := by
+      cases lat with
+      | zero => rfl
+      | succ L => simp [spramQueue, Array.getD_eq_getD_getElem?]
+    rw [Array.range_succ, Array.map_append, Array.map_singleton, Array.append_singleton,
+      ← head, ← spramQueue_step]
+    rfl
+
+/-- All optional outputs in admitted-edge time. For positive latency the history
+excludes the current edge, including when it resumes a stalled pipeline. -/
 theorem spramSem_trace (depth lat : ℕ) (en : Bool)
     (ins : Array (Array (Option TV))) (T : ℕ) :
     spramSem depth lat en ins T =
-      #[(Array.range (T+1)).map fun t =>
-        if t < lat then some ⟨spramInitialTy ins,0⟩
-        else (((List.range (T+1)).toArray.map fun s =>
-          (spramState depth en ins (s+1)).2).getD (t-lat) none)] := by
-  have hf := spram_fold depth en ins (T+1)
-  have hh := congrArg (fun st : Array ℕ × Array (Option TV) =>
-    #[(Array.range (T+1)).map fun t => if t < lat then some ⟨spramInitialTy ins,0⟩
-      else st.2.getD (t-lat) none]) hf
-  convert hh using 1
-  unfold spramSem
-  congr 4
+      #[(Array.range (T+1)).map (servicedOutput lat (some ⟨spramInitialTy ins,0⟩)
+        (spramRead depth en ins) (spramEnabled en ins))] := by
+  simp only [spramSem, spram_fold]
 
-/-- Pointwise exact state-trace interface on any finite prefix. -/
 theorem spramSem_trace_value (depth lat T t : ℕ) (en : Bool)
     (ins : Array (Array (Option TV))) (ht : t ≤ T) :
     ((spramSem depth lat en ins T)[0]?.bind (·[t]?)).getD none =
-      if t < lat then some ⟨spramInitialTy ins,0⟩
-      else (spramState depth en ins (t-lat+1)).2 := by
+      servicedOutput lat (some ⟨spramInitialTy ins,0⟩)
+        (spramRead depth en ins) (spramEnabled en ins) t := by
   rw [spramSem_trace]
-  simp [show t < T+1 by omega,Array.getD_eq_getD_getElem?,show t-lat < T+1 by omega]
+  simp [show t < T+1 by omega]
+
+/-- A disabled edge freezes every positive latency, regardless of input presence. -/
+theorem spramSem_stall (depth L T t : ℕ) (ins : Array (Array (Option TV)))
+    (ht : t+1 ≤ T) (he : spramEnabled true ins t = false) :
+    ((spramSem depth (L+1) true ins T)[0]?.bind (·[t+1]?)).getD none =
+      ((spramSem depth (L+1) true ins T)[0]?.bind (·[t]?)).getD none := by
+  rw [spramSem_trace_value _ _ _ _ _ _ ht, spramSem_trace_value _ _ _ _ _ _ (by omega),
+    servicedOutput_succ_time, he]
+  rfl
+
+private theorem spram_no_en (depth lat t : ℕ) (ins : Array (Array (Option TV))) :
+    servicedOutput lat (some ⟨spramInitialTy ins,0⟩)
+        (spramRead depth false ins) (spramEnabled false ins) t =
+      if t < lat then some ⟨spramInitialTy ins,0⟩
+      else (spramState depth false ins (t-lat+1)).2 := by
+  induction t generalizing lat with
+  | zero => cases lat <;> rfl
+  | succ t ih =>
+    cases lat with
+    | zero => rfl
+    | succ lat =>
+      rw [servicedOutput_succ_time, ite_eq_left (by rfl), ih]
+      simp
+
+/-- With no enable the original wall-clock trace holds for all optional inputs. -/
+theorem spramSem_no_en_trace (depth lat : ℕ) (ins : Array (Array (Option TV))) (T : ℕ) :
+    spramSem depth lat false ins T =
+      #[(Array.range (T+1)).map fun t =>
+        if t < lat then some ⟨spramInitialTy ins,0⟩
+        else (spramState depth false ins (t-lat+1)).2] := by
+  rw [spramSem_trace]
+  exact congrArg (fun f => #[(Array.range (T+1)).map f])
+    (funext fun t => spram_no_en depth lat t ins)
+
+theorem spramSem_no_en_trace_value (depth lat T t : ℕ)
+    (ins : Array (Array (Option TV))) (ht : t ≤ T) :
+    ((spramSem depth lat false ins T)[0]?.bind (·[t]?)).getD none =
+      if t < lat then some ⟨spramInitialTy ins,0⟩
+      else (spramState depth false ins (t-lat+1)).2 := by
+  rw [spramSem_trace_value _ _ _ _ _ _ ht, spram_no_en]
+
+/-- At latency one the queue agrees with the held read on complete stalled edges.
+Enabled edges can admit an absent read. -/
+theorem spramSem_lat1_trace_value (depth T t : ℕ) (en : Bool)
+    (ins : Array (Array (Option TV))) (ht : t ≤ T)
+    (hc : ∀ s < t, spramEnabled en ins s = false →
+      ∃ a d w, spramInput ins 0 s = some a ∧ spramInput ins 1 s = some d ∧
+        spramInput ins 2 s = some w) :
+    ((spramSem depth 1 en ins T)[0]?.bind (·[t]?)).getD none =
+      (spramState depth en ins t).2 := by
+  rw [spramSem_trace_value _ _ _ _ _ _ ht]
+  induction t with
+  | zero => rfl
+  | succ t ih =>
+    rw [servicedOutput_succ_time]
+    cases he : spramEnabled en ins t
+    · obtain ⟨a,d,w,ha,hd,hw⟩ := hc t (by omega) he
+      simp only [Bool.false_eq_true, ↓reduceIte, spramState, spramAdvance, ha, hd, hw, he]
+      exact ih (by omega) (fun s hs => hc s (by omega))
+    · rfl
+
+/-- Reduced VMC se2/sd2 and se3/sd3 witness. Write 90, read it, then stall with a
+conflicting write of 99. Both the in-flight 90 and the stored 90 must survive. -/
+theorem spramSem_stall_witness :
+    let v := fun n => some (⟨{w := 8}, n⟩ : TV)
+    let ins := #[#[v 0, v 0, v 0, v 1, v 0, v 1, v 1, v 1],
+                 #[v 90, v 0, v 99, v 0, v 0, v 0, v 0, v 0],
+                 #[v 1, v 0, v 1, v 0, v 0, v 0, v 0, v 0],
+                 #[v 1, v 1, v 0, v 1, v 1, v 1, v 1, v 1]]
+    spramSem 2 2 true ins 7 = #[#[v 0, v 0, v 0, v 0, v 90, v 0, v 90, v 0]] ∧
+    spramSem 2 3 true ins 7 = #[#[v 0, v 0, v 0, v 0, v 0, v 90, v 0, v 90]] := by
+  decide +kernel
+
+/-- Missing controls stall the queue. Only the enabled incomplete read admits none. -/
+theorem spramSem_optional_witness :
+    let v := fun n => some (⟨{w := 8}, n⟩ : TV)
+    let ins := #[#[none, none, v 0, none], #[v 0, none, v 0, none],
+                 #[none, none, v 0, none], #[none, v 1, v 1, v 0]]
+    spramSem 2 1 true ins 4 = #[#[v 0, v 0, none, v 0, v 0]] := by
+  decide +kernel
 
 /-- Memory of an always-writing cyclic port, using the actual Array.set! update. -/
 def spramRingMemory (depth R : ℕ) (x : ℕ → ℕ) : ℕ → Array ℕ
@@ -172,7 +246,7 @@ theorem spramState_sync_ring_memory (depth R T : ℕ) (hR : 0 < R) (hdepth : R �
   | succ t ih =>
     have ht' : t ≤ T := by omega
     have hadr : t%R < depth := lt_of_lt_of_le (Nat.mod_lt t hR) hdepth
-    simp [spramState,spramAdvance,spramInput_eq_sample,ha t ht',hx t ht',hw t ht',
+    simp [spramState,spramAdvance,spramEnabled,spramInput_eq_sample,ha t ht',hx t ht',hw t ht',
       hwe t ht',Nat.mod_eq_of_lt hadr,ih (by omega),spramRingMemory]
 
 /-- The actual synchronous port reads the old word before replacing it. -/
@@ -189,7 +263,7 @@ theorem spramState_sync_ring_read (depth R T : ℕ) (hR : 0 < R) (hdepth : R ≤
   have hmem := spramState_sync_ring_memory depth R T hR hdepth ins ty x addrTy we
     ha hx hw hwe t (by omega)
   rw [spramState]
-  simp only [spramAdvance,spramInput_eq_sample,ha t ht,hx t ht,hw t ht,
+  simp only [spramAdvance,spramEnabled,spramInput_eq_sample,ha t ht,hx t ht,hw t ht,
     Bool.not_false,Bool.true_or,↓reduceIte,Nat.mod_eq_of_lt hadr,hty]
   rw [hmem,spramRingMemory_read depth R hR hdepth x t]
 
@@ -203,7 +277,7 @@ theorem spramSem_sync_ring_value (depth R L T t : ℕ) (hR : 0 < R) (hdepth : R 
     (hwe : ∀ s ≤ T, (we s).bits ≠ 0) (ht : t ≤ T) :
     ((spramSem depth L false ins T)[0]?.bind (·[t]?)).getD none =
       some ⟨ty,delayed (R+L) 0 x t⟩ := by
-  rw [spramSem_trace_value depth L T t false ins ht]
+  rw [spramSem_no_en_trace_value depth L T t ins ht]
   have hty : spramInitialTy ins = ty := by
     simp [spramInitialTy,spramInput_eq_sample,hx 0 (by omega)]
   by_cases htL : t < L

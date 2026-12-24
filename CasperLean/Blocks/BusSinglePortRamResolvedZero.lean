@@ -3,6 +3,7 @@ with the existing zero RAM graph. This is an equality of actual semantics for
 all optional streams, not a post-washout or desired-delay replacement. -/
 import CasperLean.Blocks.BusSinglePortRamPackZero
 import CasperLean.Blocks.BusSinglePortRamSourcePlanBridge
+import CasperLean.Blocks.ReorderRunOrder2InitMemCore
 
 namespace Casper.Blocks
 open Casper.HW Casper.HW.Netlist
@@ -19,9 +20,28 @@ theorem spramInitSem_resolved_zero (depth L : ℕ) (init : Ty → List ℕ)
     · intro i hi hi'
       simp only [Array.size_map,Array.size_range] at hi
       simpa using hz ty i hi
-  unfold spramInitSem spramSem
-  simp only [hm,Bool.not_false,Bool.true_or,↓reduceIte]
-  rfl
+  have fold (n : ℕ) :
+      (List.range n).foldl (fun st t => rdoInitStep depth ins t st)
+        (Array.replicate depth 0, #[]) =
+      ((spramState depth false ins n).1, (Array.range n).map (spramRead depth false ins)) := by
+    induction n with
+    | zero => simp [spramState]
+    | succ n ih =>
+      rw [List.range_succ, List.foldl_append, ih, List.foldl_cons, List.foldl_nil,
+        Array.range_succ, Array.map_append, Array.map_singleton, Array.append_singleton]
+      simp only [spramRead, spramState, rdoInitStep, spramAdvance, spramEnabled_no_en, ↓reduceIte]
+      cases spramInput ins 0 n <;> cases spramInput ins 1 n <;> cases spramInput ins 2 n <;> rfl
+  rw [spramSem_no_en_trace]
+  simp only [spramInitSem, hm]
+  apply congrArg (fun a : Array (Option TV) => #[a])
+  apply Array.map_congr_left
+  intro t ht
+  have ht' : t < T+1 := by simpa using ht
+  change (if t < L then some ⟨spramInitialTy ins,0⟩ else
+    ((List.range (T+1)).foldl (fun st u => rdoInitStep depth ins u st)
+      (Array.replicate depth 0, #[])).2.getD (t-L) none) = _
+  rw [fold]
+  simp [Array.getD_eq_getD_getElem?, show t-L < T+1 by omega, spramRead]
 
 /-- Every actual initialized child primitive is the original zero child when
 its physical memory image is zero. The source metadata remains unchanged. -/

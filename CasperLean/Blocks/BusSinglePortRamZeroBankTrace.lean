@@ -23,16 +23,16 @@ read-before-write, and the primitive's read pipeline. -/
 theorem busSpramZeroBank_trace (p : BusSinglePortRamZeroP) (word : ℕ)
     (ins : Array BszStream) (T i t : ℕ) (ht : t≤T) :
     (busSpramZeroPort T (busSpramZeroBram p word ins T i) 1)[t]?.getD none =
-      if t<p.bramLatency then
-        some ⟨spramInitialTy (busSpramZeroBankInputArray p word ins T i),0⟩
-      else (busSpramZeroBankState p word ins T i (t-p.bramLatency+1)).2 := by
+      servicedOutput p.bramLatency
+        (some ⟨spramInitialTy (busSpramZeroBankInputArray p word ins T i),0⟩)
+        (fun s => (busSpramZeroBankState p word ins T i (s+1)).2)
+        (spramEnabled p.async (busSpramZeroBankInputArray p word ins T i)) t := by
   rw [busSpramZeroPort_sample _ T 0 t]
   change ((runBlockStreams ins T (busSpramZeroRam p)
     (busSpramZeroBramInputs p word ins T i))[0]?.bind (·[t]?)).getD none = _
   simp only [busSpramZeroRam]
   rw [run_lib_sample]
-  simpa only [busSpramZeroBankInputArray,busSpramZeroBankState]
-    using spramSem_trace_value p.depth p.bramLatency T t p.async
+  exact spramSem_trace_value p.depth p.bramLatency T t p.async
       (busSpramZeroBankInputArray p word ins T i) ht
   all_goals omega
 

@@ -184,6 +184,7 @@ import CasperLean.Verification.Audit
   "CasperLean.ComplexConjFull.complete_contract",
   "CasperLean.CorrelationControlBlock.complete_contract",
   "CasperLean.DecFirAsync.complete_family_contract",
+  "CasperLean.DelayBramProgDp.Circuit.classified_runtime_contract",
   "CasperLean.DelayBramProgDp.family_contract",
   "CasperLean.FirColAsync.family_contract",
   "CasperLean.FirTapAsync.runFamily_contract",

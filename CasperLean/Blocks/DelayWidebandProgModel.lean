@@ -28,15 +28,11 @@ def lanes (c : RuntimeConfig) : Nat := 2 ^ c.n
 
 def depth (c : RuntimeConfig) : Nat := 2 ^ c.ramBits
 
-/-- The mask width is the exponent of the rounded frame count. DP needs
-one more bit for the inclusive quotient and the carry into the next frame. -/
-def addressBits (c : RuntimeConfig) : Nat := c.ramBits + (if c.singlePort then 0 else 1)
-
-def addressDepth (c : RuntimeConfig) : Nat := 2 ^ addressBits c
-
 def offset (c : RuntimeConfig) : Nat := (c.bramLatency + 1) * lanes c
 
-def cap (c : RuntimeConfig) : Nat := depth c * lanes c - offset c - 1
+def cap (c : RuntimeConfig) : Nat :=
+  if c.singlePort then depth c * lanes c - offset c - 1
+  else (depth c - 2) * lanes c
 
 def selectorLatency (c : RuntimeConfig) : Nat :=
   if c.singlePort then c.bramLatency + 2 else c.bramLatency + 1
@@ -88,10 +84,10 @@ structure Seed (α : Type) where
   barrel : Casper.Blocks.BarrelSwitcher.State (Option (Sample α))
 
 def effective (c : RuntimeConfig) (s : ControlState) : Nat :=
-  if c.singlePort then s.adder else s.delayReg
+  if c.singlePort then s.adder else min s.delayReg (cap c)
 
 def quotient (c : RuntimeConfig) (s : ControlState) : Nat :=
-  (effective c s / lanes c) % addressDepth c
+  (effective c s / lanes c) % depth c
 
 def remainder (c : RuntimeConfig) (s : ControlState) : Nat :=
   effective c s % lanes c
@@ -102,7 +98,7 @@ def carryBit (c : RuntimeConfig) (s : ControlState) (lane : Nat) : Bool :=
 
 def laneAddress (c : RuntimeConfig) (s : ControlState) (lane : Nat) : Nat :=
   if lane = 0 then quotient c s
-  else (quotient c s + if carryBit c s lane then 1 else 0) % addressDepth c
+  else (quotient c s + if carryBit c s lane then 1 else 0) % depth c
 
 def shift {β : Type} (sample : β) (registers : Nat → β) (i : Nat) : β :=
   if i = 0 then sample else registers (i - 1)
@@ -212,7 +208,8 @@ theorem reverseLane_bound (c : RuntimeConfig) (lane : Nat) :
 theorem dimensions_exact (c : RuntimeConfig) :
     lanes c = 2^c.n ∧ depth c = 2^c.ramBits ∧
     offset c = (c.bramLatency+1) * 2^c.n ∧
-    cap c = 2^c.ramBits * 2^c.n - (c.bramLatency+1) * 2^c.n - 1 ∧
+    cap c = (if c.singlePort then 2^c.ramBits * 2^c.n - (c.bramLatency+1) * 2^c.n - 1
+             else (2^c.ramBits - 2) * 2^c.n) ∧
     spConfig c = ⟨c.ramBits,c.bramLatency⟩ ∧
     dpConfig c = ⟨c.ramBits,c.bramLatency,c.async⟩ ∧
     barrelConfig c = ⟨c.n,c.async,c.n⟩ := ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩

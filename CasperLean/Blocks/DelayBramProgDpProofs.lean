@@ -23,16 +23,16 @@ theorem depth_positive (c : Config) : 0 < c.depth := by
     | succ bits ih =>
       simp only [Nat.pow_succ]
       omega
-  exact h (c.ramBits + 1)
+  exact h c.ramBits
 
-theorem depth_gt_one (c : Config) : 1 < c.depth := by
+theorem runtime_depth_at_least_two (c : Config) (hc : RuntimeConfig c) :
+    2 ≤ c.depth := by
+  unfold RuntimeConfig at hc
   unfold Config.depth
-  rw [Nat.pow_succ]
-  have hp : 0 < 2 ^ c.ramBits := Nat.pow_pos (by decide)
+  have hsplit : c.ramBits = (c.ramBits - 1) + 1 := by omega
+  rw [hsplit, Nat.pow_succ]
+  have hp : 0 < 2 ^ (c.ramBits - 1) := Nat.pow_pos (by decide)
   omega
-
-theorem runtime_depth_at_least_two (c : Config) (_hc : RuntimeConfig c) :
-    2 ≤ c.depth := depth_gt_one c
 
 theorem wrapSub_bounded (depth address delay : Nat) (hd : 0 < depth) :
     wrapSub depth address delay < depth := by
@@ -186,7 +186,7 @@ theorem run_clock (c : Config) (zero : α) (xs : Nat → Input α) (t : Nat) :
 theorem run_writeAddress (c : Config) (zero : α) (xs : Nat → Input α) (t : Nat) :
     (run c zero xs t).wrAddr = writeAddress c xs t := by
   induction t with
-  | zero => simp [run, initialState, writeAddress, advanceCount, Nat.mod_eq_of_lt (depth_gt_one c)]
+  | zero => simp [run, initialState, writeAddress, advanceCount]
   | succ t ih =>
     cases ha : advances c (xs t) <;>
       simp [run, step, ih, writeAddress, advanceCount, tickIncrement, ha, ← Nat.add_assoc,
@@ -456,11 +456,13 @@ theorem writeAddress_every_clock (c : Config) (xs : Nat → Input α)
 
 /-- Even before the first enabled subtraction, the addresses are distinct.
 Covers arbitrary retuning and stalls, with no memory collision convention. -/
-theorem addresses_distinct (c : Config) (zero : α) (xs : Nat → Input α)
+theorem addresses_distinct (c : Config) (hc : RuntimeConfig c) (zero : α) (xs : Nat → Input α)
     (margin : ∀ t, (xs t).delay + 1 < c.depth) (t : Nat) :
     (run c zero xs t).wrAddr ≠ (run c zero xs t).rdAddr := by
   induction t with
-  | zero => simp [run, initialState]
+  | zero =>
+    have h2 := runtime_depth_at_least_two c hc
+    simp [run, initialState, Nat.mod_eq_of_lt h2]
   | succ t ih =>
     simp only [run, step]
     split
@@ -474,16 +476,15 @@ theorem addresses_distinct (c : Config) (zero : α) (xs : Nat → Input α)
       exact residue_ne_inside_period c.depth a (a + 1 + d) (by omega) (by omega) ar
     · exact ih
 
-theorem advertised_collision_free (c : Config) (zero : α) (xs : Nat → Input α)
+theorem advertised_collision_free (c : Config) (hc : RuntimeConfig c) (zero : α) (xs : Nat → Input α)
     (within : ∀ t, (xs t).delay ≤ c.maxDelay) (t : Nat) :
     (run c zero xs t).wrAddr ≠ (run c zero xs t).rdAddr := by
-  apply addresses_distinct
+  apply addresses_distinct c hc
   intro u
   have h := within u
+  have h2 := runtime_depth_at_least_two c hc
   unfold Config.maxDelay at h
-  unfold Config.depth
-  rw [Nat.pow_succ]
-  have hp : 0 < 2 ^ c.ramBits := Nat.pow_pos (by decide)
+  unfold Config.depth at h2 ⊢
   omega
 
 /-- Only the command sampled at the request clock matters. -/

@@ -84,7 +84,7 @@ theorem productive_address (c : RuntimeConfig) (data : Nat → Nat → α)
   have hn : 0 < lanes c := Nat.pow_pos (by decide)
   simp only [addressSpec, quotientSpec, productive_effective, productive_carry]
   cases hm : c.singlePort <;>
-    simp [offset, hn, addressDepth, addressBits, depth, hm]
+    simp [offset, hn, depth]
 
 theorem productive_selector (c : RuntimeConfig) (zero : α) (data : Nat → Nat → α)
     (sync enable : Nat → Bool) (t : Nat) :
@@ -110,7 +110,7 @@ theorem single_port_offset_fits (c : RuntimeConfig) (hc : SourceLegal c)
   have h := (hc.2.2.2.2.2 hm).2
   have hmul : offset c < depth c * lanes c :=
     Nat.mul_lt_mul_of_pos_right h (Nat.pow_pos (by decide))
-  unfold cap
+  simp only [cap, hm, ↓reduceIte]
   exact ⟨h, by omega, fun cmd => by omega⟩
 
 theorem productive_sp_command (c : RuntimeConfig) (hc : SourceLegal c)

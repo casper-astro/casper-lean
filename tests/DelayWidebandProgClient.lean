@@ -50,14 +50,15 @@ example (r : SourceRawConfig) (h : sourceClassify r = .populated)
     (dp : (sourceRuntimeConfig r).singlePort = false)
     (seed : ControlState) (xs : Nat → Input Nat) (t d j : Nat)
     (hj : j < lanes (sourceRuntimeConfig r)) (cmd : registerSpec seed xs t = d)
-    (hd : d ≤ maxRequest r) :
+    (hd : d ≤ cap (sourceRuntimeConfig r)) :
     addressSpec (sourceRuntimeConfig r) seed xs t j = frameDelay (sourceRuntimeConfig r) d j :=
-  (dual_address_exact _ (source_productive_runtime_legal r h) dp seed xs t d j hj cmd
-    (advertised_domain r d hd)).1
+  (dual_address_exact _ (source_productive_runtime_legal r h) dp seed xs t d j hj cmd hd).1
 
 #guard (List.range 4).map (laneAddress ⟨2,4,2,false,false⟩
-  ⟨63,0,fun _ => 0,fun _ => false,fun _ => false⟩) = [15,16,16,16]
+  ⟨55,0,fun _ => 0,fun _ => false,fun _ => false⟩) = [13,14,14,14]
 #guard (List.range 4).map (laneAddress ⟨2,4,2,false,false⟩
-  ⟨64,0,fun _ => 0,fun _ => false,fun _ => false⟩) = [16,16,16,16]
+  ⟨56,0,fun _ => 0,fun _ => false,fun _ => false⟩) = [14,14,14,14]
+#guard (List.range 4).map (laneAddress ⟨2,4,2,false,false⟩
+  ⟨64,0,fun _ => 0,fun _ => false,fun _ => false⟩) = [14,14,14,14]
 
 end Casper.DelayWidebandProg.PublicClient

@@ -12,9 +12,9 @@ interval. The host supplies evaluated, class-valid MATLAB values.
 -/
 namespace Casper.DelayWidebandProg
 
-def sourceRevision : String := "a181a2872ccaace36670f217adc313c27888a39e"
+def sourceRevision : String := "ff5db9dc8f73e1312635293fdeb1617d12d48d46"
 def sourceCatalogEntry : String := "casper_library_delays/delay_wideband_prog"
-def sourceReference : String := "refs/heads/fix/nonb4-bus-delay"
+def sourceReference : String := "refs/heads/m2025a-lean"
 def sourceReferenceKind : String := "branch"
 
 /-- Fuel-bounded doubling. With fuel = target and positive initial capacity,
@@ -138,7 +138,7 @@ open Casper.Blocks.BarrelSwitcher (Value NumericClass Component Scalar textValue
 def sourceDefaults : List Value :=
   [textValue "max_delay", number 1024, textValue "n_inputs_bits", number 2,
    textValue "bram_latency", number 2, textValue "bram_type", textValue "Dual Port",
-   textValue "async", textValue "off", textValue "block_version", number 3]
+   textValue "async", textValue "off", textValue "block_version", number 4]
 
 def serialized (args : List Value) : List Value :=
   textValue "defaults" :: cellRow sourceDefaults :: args
@@ -403,7 +403,8 @@ theorem positive_slice_width (r : SourceRawConfig) (h : sourceClassify r = .popu
     (c.singlePort = true → c.bramLatency + 2 ≤ depth c) ∧
     (c.singlePort = false → CasperLean.DelayBramProgDp.Source.construction
       ⟨c.ramBits, c.bramLatency, if c.async then "on" else "off"⟩ =
-      CasperLean.DelayBramProgDp.Source.nonemptyGraph c.async) := by
+      CasperLean.DelayBramProgDp.Source.nonemptyGraph c.async
+        (CasperLean.DelayBramProgDp.Source.hasTrailingStages c.bramLatency)) := by
   let c := sourceRuntimeConfig r
   have legal := source_productive_runtime_legal r h
   have w : 0 < c.ramBits := legal.2.2.1
@@ -554,15 +555,15 @@ theorem typed_guard_examples :
         .evaluationError := by decide +kernel
 
 theorem source_identity :
-    sourceRevision = "a181a2872ccaace36670f217adc313c27888a39e" ∧
+    sourceRevision = "ff5db9dc8f73e1312635293fdeb1617d12d48d46" ∧
     sourceCatalogEntry = "casper_library_delays/delay_wideband_prog" ∧
-    sourceReference = "refs/heads/fix/nonb4-bus-delay" ∧ sourceReferenceKind = "branch" := by decide
+    sourceReference = "refs/heads/m2025a-lean" ∧ sourceReferenceKind = "branch" := by decide
 
 theorem sourceDefaults_exact :
     sourceDefaults = (
       [textValue "max_delay", number 1024, textValue "n_inputs_bits", number 2,
        textValue "bram_latency", number 2, textValue "bram_type", textValue "Dual Port",
-       textValue "async", textValue "off", textValue "block_version", number 3]) := rfl
+       textValue "async", textValue "off", textValue "block_version", number 4]) := rfl
 
 theorem serialized_exact (args : List Value) :
     serialized args = (
@@ -730,7 +731,7 @@ def sourceLanePlan (c : RuntimeConfig) (lane : Nat) : SourceLanePlan where
   carryThreshold := lanes c - 1 - lane
   carryLatency := 0
   addLatency := 0
-  addWidth := addressBits c
+  addWidth := c.ramBits
 
 theorem source_lane_children (c : RuntimeConfig) (lane : Nat) :
     (sourceLanePlan c lane).memoryBits = c.ramBits ∧
@@ -740,7 +741,7 @@ theorem source_lane_children (c : RuntimeConfig) (lane : Nat) :
     (sourceLanePlan c lane).carryThreshold = lanes c - 1 - lane ∧
     (sourceLanePlan c lane).carryLatency = 0 ∧
     (sourceLanePlan c lane).addLatency = 0 ∧
-    (sourceLanePlan c lane).addWidth = addressBits c := by
+    (sourceLanePlan c lane).addWidth = c.ramBits := by
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem source_sync_and_selector_latencies (c : RuntimeConfig) :
@@ -779,7 +780,7 @@ def inputOps (c : RuntimeConfig) : List DrawOp :=
    .place ⟨"delay_reg","xbsIndex_r4/Register",(105,266,160,324),[("en","on")]⟩,
    .connect ⟨"delay",1,"delay_reg",1⟩ true,
    .connect ⟨"ld_delay",1,"delay_reg",2⟩ true,
-   .place ⟨"bram_rd_addrs","xbsIndex_r4/Slice",(420,282,450,308),sliceParams (addressBits c) c.n⟩]
+   .place ⟨"bram_rd_addrs","xbsIndex_r4/Slice",(420,282,450,308),sliceParams c.ramBits c.n⟩]
 
 def clippingOps (c : RuntimeConfig) : List DrawOp :=
   if c.singlePort then
@@ -800,11 +801,18 @@ def clippingOps (c : RuntimeConfig) : List DrawOp :=
      .connect ⟨"max_delay_chk",1,"mux_delay",1⟩ true,
      .connect ⟨"max_delay",1,"mux_delay",2⟩ true,
      .connect ⟨"delay_reg",1,"mux_delay",3⟩ true]
-  else [.place ⟨"delay_word","xbsIndex_r4/Convert",(310,276,345,304),
-         [("arith_type","Unsigned"),("n_bits",Nat.repr (addressBits c + c.n)),
-          ("bin_pt","0"),("latency","0"),("overflow","Wrap"),("quantization","Truncate")]⟩,
-        .connect ⟨"delay_reg",1,"delay_word",1⟩ false,
-        .connect ⟨"delay_word",1,"bram_rd_addrs",1⟩ false]
+  else
+    [.place ⟨"max_delay","xbsIndex_r4/Constant",(115,230,145,250),
+       constantParams (cap c) (c.ramBits + c.n)⟩,
+     .place ⟨"max_delay_chk","xbsIndex_r4/Relational",(185,234,225,276),
+       [("latency","0"),("mode","a<=b")]⟩,
+     .connect ⟨"delay_reg",1,"max_delay_chk",1⟩ true,
+     .connect ⟨"max_delay",1,"max_delay_chk",2⟩ true,
+     .place ⟨"mux_delay","xbsIndex_r4/Mux",(250,245,275,315),[("inputs","2"),("latency","0")]⟩,
+     .connect ⟨"max_delay_chk",1,"mux_delay",1⟩ true,
+     .connect ⟨"max_delay",1,"mux_delay",2⟩ true,
+     .connect ⟨"delay_reg",1,"mux_delay",3⟩ true,
+     .connect ⟨"mux_delay",1,"bram_rd_addrs",1⟩ true]
 
 def barrelOps (c : RuntimeConfig) : List DrawOp :=
   if c.n > 0 then
@@ -813,7 +821,7 @@ def barrelOps (c : RuntimeConfig) : List DrawOp :=
      .connect ⟨"sync_delay",1,"barrel_switcher",2⟩ false,
      .connect ⟨"barrel_switcher",1,"sync_out",1⟩ false,
      .place ⟨"shift_sel","xbsIndex_r4/Slice",(190,153,220,177),sliceParams c.n 0⟩,
-     .connect ⟨if c.singlePort then "delay_adder" else "delay_reg",1,"shift_sel",1⟩ c.singlePort,
+     .connect ⟨if c.singlePort then "delay_adder" else "mux_delay",1,"shift_sel",1⟩ c.singlePort,
      .place ⟨"delay_sel","xbsIndex_r4/Delay",(705,152,745,178),
        [("latency",Nat.repr (selectorLatency c)),("reg_retiming","on"),("en",modeText c)]⟩,
      .connect ⟨"shift_sel",1,"delay_sel",1⟩ false,
@@ -864,7 +872,7 @@ def carryOps (c : RuntimeConfig) (j : Nat) : List DrawOp :=
        [("arith_type","Unsigned"),("n_bits","1"),("bin_pt","0"),("latency","0")]⟩,
      .connect ⟨rel,1,conv,1⟩ false,
      .place ⟨add,"xbsIndex_r4/AddSub",(515,y+17,550,y+53),
-       [("en","off"),("mode","Addition"),("arith_type","Unsigned"),("precision","User Defined"),("n_bits",Nat.repr (addressBits c)),
+       [("en","off"),("mode","Addition"),("arith_type","Unsigned"),("precision","User Defined"),("n_bits",Nat.repr c.ramBits),
         ("bin_pt","0"),("quantization","Truncate"),("overflow","Wrap"),("latency","0")]⟩,
      .connect ⟨"bram_rd_addrs",1,add,1⟩ false,
      .connect ⟨conv,1,add,2⟩ false,
@@ -966,7 +974,7 @@ theorem inputOps_exact (c : RuntimeConfig) :
        .place ⟨"delay_reg","xbsIndex_r4/Register",(105,266,160,324),[("en","on")]⟩,
        .connect ⟨"delay",1,"delay_reg",1⟩ true,
        .connect ⟨"ld_delay",1,"delay_reg",2⟩ true,
-       .place ⟨"bram_rd_addrs","xbsIndex_r4/Slice",(420,282,450,308),sliceParams (addressBits c) c.n⟩]) := rfl
+       .place ⟨"bram_rd_addrs","xbsIndex_r4/Slice",(420,282,450,308),sliceParams c.ramBits c.n⟩]) := rfl
 
 theorem clippingOps_exact (c : RuntimeConfig) :
     clippingOps c = (
@@ -988,11 +996,18 @@ theorem clippingOps_exact (c : RuntimeConfig) :
          .connect ⟨"max_delay_chk",1,"mux_delay",1⟩ true,
          .connect ⟨"max_delay",1,"mux_delay",2⟩ true,
          .connect ⟨"delay_reg",1,"mux_delay",3⟩ true]
-      else [.place ⟨"delay_word","xbsIndex_r4/Convert",(310,276,345,304),
-         [("arith_type","Unsigned"),("n_bits",Nat.repr (addressBits c + c.n)),
-          ("bin_pt","0"),("latency","0"),("overflow","Wrap"),("quantization","Truncate")]⟩,
-        .connect ⟨"delay_reg",1,"delay_word",1⟩ false,
-        .connect ⟨"delay_word",1,"bram_rd_addrs",1⟩ false]) := rfl
+      else
+        [.place ⟨"max_delay","xbsIndex_r4/Constant",(115,230,145,250),
+           constantParams (cap c) (c.ramBits + c.n)⟩,
+         .place ⟨"max_delay_chk","xbsIndex_r4/Relational",(185,234,225,276),
+           [("latency","0"),("mode","a<=b")]⟩,
+         .connect ⟨"delay_reg",1,"max_delay_chk",1⟩ true,
+         .connect ⟨"max_delay",1,"max_delay_chk",2⟩ true,
+         .place ⟨"mux_delay","xbsIndex_r4/Mux",(250,245,275,315),[("inputs","2"),("latency","0")]⟩,
+         .connect ⟨"max_delay_chk",1,"mux_delay",1⟩ true,
+         .connect ⟨"max_delay",1,"mux_delay",2⟩ true,
+         .connect ⟨"delay_reg",1,"mux_delay",3⟩ true,
+         .connect ⟨"mux_delay",1,"bram_rd_addrs",1⟩ true]) := rfl
 
 theorem barrelOps_exact (c : RuntimeConfig) :
     barrelOps c = (
@@ -1002,7 +1017,7 @@ theorem barrelOps_exact (c : RuntimeConfig) :
          .connect ⟨"sync_delay",1,"barrel_switcher",2⟩ false,
          .connect ⟨"barrel_switcher",1,"sync_out",1⟩ false,
          .place ⟨"shift_sel","xbsIndex_r4/Slice",(190,153,220,177),sliceParams c.n 0⟩,
-         .connect ⟨if c.singlePort then "delay_adder" else "delay_reg",1,"shift_sel",1⟩ c.singlePort,
+         .connect ⟨if c.singlePort then "delay_adder" else "mux_delay",1,"shift_sel",1⟩ c.singlePort,
          .place ⟨"delay_sel","xbsIndex_r4/Delay",(705,152,745,178),
            [("latency",Nat.repr (selectorLatency c)),("reg_retiming","on"),("en",modeText c)]⟩,
          .connect ⟨"shift_sel",1,"delay_sel",1⟩ false,
@@ -1057,7 +1072,7 @@ theorem carryOps_exact (c : RuntimeConfig) (j : Nat) :
            [("arith_type","Unsigned"),("n_bits","1"),("bin_pt","0"),("latency","0")]⟩,
          .connect ⟨rel,1,conv,1⟩ false,
          .place ⟨add,"xbsIndex_r4/AddSub",(515,y+17,550,y+53),
-           [("en","off"),("mode","Addition"),("arith_type","Unsigned"),("precision","User Defined"),("n_bits",Nat.repr (addressBits c)),
+           [("en","off"),("mode","Addition"),("arith_type","Unsigned"),("precision","User Defined"),("n_bits",Nat.repr c.ramBits),
             ("bin_pt","0"),("quantization","Truncate"),("overflow","Wrap"),("latency","0")]⟩,
          .connect ⟨"bram_rd_addrs",1,add,1⟩ false,
          .connect ⟨conv,1,add,2⟩ false,
@@ -1183,7 +1198,7 @@ theorem barrel_child_present (c : RuntimeConfig) (hn : 0 < c.n) :
 one direct-child search and the old mask state of each retained handle.
 An add or replacement starts with the library's empty key. -/
 def dpArgs (c : RuntimeConfig) : List Value :=
-  [textValue "defaults",cellRow [textValue "drawing_revision",number 2,textValue "ram_bits",number 10,
+  [textValue "defaults",cellRow [textValue "drawing_revision",number 3,textValue "ram_bits",number 10,
     textValue "bram_latency",number 2,textValue "async",textValue "off"],
    textValue "ram_bits",number c.ramBits,textValue "bram_latency",number c.bramLatency,
    textValue "async",textValue (modeText c)]
@@ -1370,7 +1385,7 @@ theorem sourceReverse_exact (c : RuntimeConfig) (lane : Nat) :
 
 theorem dpArgs_exact (c : RuntimeConfig) :
     dpArgs c = (
-      [textValue "defaults",cellRow [textValue "drawing_revision",number 2,textValue "ram_bits",number 10,
+      [textValue "defaults",cellRow [textValue "drawing_revision",number 3,textValue "ram_bits",number 10,
         textValue "bram_latency",number 2,textValue "async",textValue "off"],
        textValue "ram_bits",number c.ramBits,textValue "bram_latency",number c.bramLatency,
        textValue "async",textValue (modeText c)]) := rfl
@@ -1430,6 +1445,7 @@ Expand the symbolic graph here so that dropping a child parameter or a RAM pin
 also breaks the parent's certificate. -/
 theorem dp_child_inventory (c : RuntimeConfig) (hc : SourceLegal c)
     (dp : c.singlePort = false) (j : Nat) :
+    let split := c.async && CasperLean.DelayBramProgDp.Source.hasTrailingStages c.bramLatency
     bankChild c j = Child.dp ("delay_dp" ++ Nat.repr j) ⟨c.ramBits,c.bramLatency,c.async⟩
       ⟨c.ramBits,c.bramLatency,modeText c⟩
       { nodes :=
@@ -1437,10 +1453,10 @@ theorem dp_child_inventory (c : RuntimeConfig) (hc : SourceLegal c)
            ⟨.delay,.inport,[(.port,.integer 2),(.position,.rectangle 115 83 145 97)]⟩] ++
           (if c.async then
              [⟨.en,.inport,[(.port,.integer 3),(.position,.rectangle 15 28 45 42)]⟩] else []) ++
-          [⟨.writeAddress,.counter,[(.nBits,.addressBits),(.startCount,.integer 1),(.useBehavioralHDL,.text "on"),
+          [⟨.writeAddress,.counter,[(.nBits,.ramBits),(.startCount,.integer 1),(.useBehavioralHDL,.text "on"),
              (.useRpm,.text "on"),(.enable,.async),(.position,.rectangle 75 18 110 52)]⟩,
            ⟨.subtract,.addSub,[(.mode,.text "Subtraction"),(.latency,.integer 1),
-             (.precision,.text "User Defined"),(.nBits,.addressBits),(.binPoint,.integer 0),
+             (.precision,.text "User Defined"),(.nBits,.ramBits),(.binPoint,.integer 0),
              (.arithType,.text "Unsigned"),(.overflow,.text "Wrap"),(.enable,.async),
              (.useBehavioralHDL,.text "on"),(.useRpm,.text "on"),(.position,.rectangle 175 52 225 103)]⟩] ++
           (if c.async then [] else [⟨.writeEnable,.constant,[(.guiDataType,.text "Boolean"),(.arithType,.text "Boolean"),
@@ -1449,11 +1465,16 @@ theorem dp_child_inventory (c : RuntimeConfig) (hc : SourceLegal c)
           [⟨.readDisable,.constant,[(.guiDataType,.text "Boolean"),(.arithType,.text "Boolean"),
              (.constValue,.integer 0),(.nBits,.integer 1),(.binPoint,.integer 0),
              (.explicitPeriod,.text "on"),(.position,.rectangle 285 102 300 118)]⟩,
-           ⟨.ram,.dualPortRam,[(.depth,.twoPowAddressBits),(.initVector,.integer 0),
-             (.enA,.async),(.enB,.async),(.latency,.bramLatency),(.writeModeB,.text "Read Before Write"),
+           ⟨.ram,.dualPortRam,[(.depth,.twoPowRamBits),(.initVector,.integer 0),
+             (.enA,.async),(.enB,.async),(.latency,if split then .integer 1 else .bramLatency),
+             (.writeModeA,.text "Read Before Write"),(.writeModeB,.text "Read Before Write"),
              (.optimize,.text "Area"),(.position,.rectangle 315 26 385 119)]⟩,
-           ⟨.terminator,.terminator,[(.position,.rectangle 420 40 440 60)]⟩,
-           ⟨.dout,.outport,[(.port,.integer 1),(.position,.rectangle 415 88 445 102)]⟩]
+           ⟨.terminator,.terminator,[(.position,.rectangle 420 40 440 60)]⟩] ++
+          (if split then
+             [⟨.doutDelay,.delay,[(.latency,.bramLatencyMinusOne),(.enable,.text "on"),
+               (.regRetiming,.text "on"),(.position,.rectangle 405 82 440 108)]⟩] else []) ++
+          [⟨.dout,.outport,[(.port,.integer 1),
+             (.position,if split then .rectangle 465 88 495 102 else .rectangle 415 88 445 102)]⟩]
         wires :=
           (if c.async then [⟨⟨.en,1⟩,⟨.writeAddress,1⟩⟩] else []) ++
           [⟨⟨.delay,1⟩,⟨.subtract,2⟩⟩,⟨⟨.writeAddress,1⟩,⟨.subtract,1⟩⟩] ++
@@ -1462,15 +1483,21 @@ theorem dp_child_inventory (c : RuntimeConfig) (hc : SourceLegal c)
            ⟨⟨.writeAddress,1⟩,⟨.ram,1⟩⟩,⟨⟨.subtract,1⟩,⟨.ram,4⟩⟩,
            ⟨⟨if c.async then .en else .writeEnable,1⟩,⟨.ram,3⟩⟩,⟨⟨.readDisable,1⟩,⟨.ram,6⟩⟩] ++
           (if c.async then [⟨⟨.en,1⟩,⟨.ram,7⟩⟩,⟨⟨.en,1⟩,⟨.ram,8⟩⟩] else []) ++
-          [⟨⟨.ram,1⟩,⟨.terminator,1⟩⟩,⟨⟨.ram,2⟩,⟨.dout,1⟩⟩] } := by
+          [⟨⟨.ram,1⟩,⟨.terminator,1⟩⟩] ++
+          (if split then
+             [⟨⟨.ram,2⟩,⟨.doutDelay,1⟩⟩,⟨⟨.en,1⟩,⟨.doutDelay,2⟩⟩,⟨⟨.doutDelay,1⟩,⟨.dout,1⟩⟩]
+           else [⟨⟨.ram,2⟩,⟨.dout,1⟩⟩]) } := by
   have w := hc.2.2.1
   have ne := Nat.ne_of_gt w
   have eq : CasperLean.DelayBramProgDp.Source.construction ⟨c.ramBits,c.bramLatency,modeText c⟩ =
-      CasperLean.DelayBramProgDp.Source.nonemptyGraph c.async := by
-    cases m : c.async <;> simp [modeText, m, CasperLean.DelayBramProgDp.Source.construction, ne]
+      CasperLean.DelayBramProgDp.Source.nonemptyGraph c.async
+        (CasperLean.DelayBramProgDp.Source.hasTrailingStages c.bramLatency) := by
+    cases m : c.async <;> simp [modeText, m, CasperLean.DelayBramProgDp.Source.construction,
+      CasperLean.DelayBramProgDp.Source.nonemptyGraph, ne]
+  dsimp only
   rw [bankChild_exact, eq, bankName, dp]
   unfold dpConfig
-  cases c.async <;> rfl
+  cases c.async <;> cases CasperLean.DelayBramProgDp.Source.hasTrailingStages c.bramLatency <;> rfl
 
 theorem sp_child_inventory (c : RuntimeConfig) (sp : c.singlePort = true) (j : Nat) :
     bankChild c j = Child.sp ("delay_sp" ++ Nat.repr j)
@@ -1494,12 +1521,12 @@ theorem cache_examples :
       .populated ∧
     sourceClassify {r with old := old, mask := "wrong"} = .maskMismatch := by decide +kernel
 
-/-- At every supported mask delay, the serial output index is the input
-index plus d, apart from the common bank and barrel pipeline latency.
-The request clock is the clock at which this bank sees the registered command. -/
+/-- At every collision-free dual-port command `d <= cap c` (`(2^ramBits - 2)*N`),
+the serial output index is the input index plus d, apart from the common bank
+and barrel pipeline latency, while preserving stock `2^ramBits` BRAM depth. -/
 theorem advertised_serial_delay (r : SourceRawConfig) (h : sourceClassify r = .populated)
     (zero : α) (seed : Seed α) (xs : Nat → Input α) (d event j : Nat)
-    (hd : d ≤ maxRequest r) (dp : (sourceRuntimeConfig r).singlePort = false)
+    (hd : d ≤ cap (sourceRuntimeConfig r)) (dp : (sourceRuntimeConfig r).singlePort = false)
     (continuous : Continuous (sourceRuntimeConfig r) xs)
     (hj : j < lanes (sourceRuntimeConfig r))
     (cmd : registerSpec seed.control xs (event + frameDelay (sourceRuntimeConfig r) d j) = d) :
@@ -1519,7 +1546,7 @@ theorem advertised_serial_delay (r : SourceRawConfig) (h : sourceClassify r = .p
       (request + (c.bramLatency + 1)) (c.bramLatency + 1) = some request := by
     simp [service]
   have result := dual_coherent_delivery c (source_productive_runtime_legal r h) dp zero seed xs
-    event request _ d j hj cmd (advertised_domain r d hd) (continuous event) serviced
+    event request _ d j hj cmd hd (continuous event) serviced
     (by simp only [count]; rfl)
   simpa only [count] using result
 

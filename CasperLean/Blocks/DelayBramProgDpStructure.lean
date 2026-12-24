@@ -22,16 +22,16 @@ namespace CasperLean.DelayBramProgDp.Source
 
 def catalogEntry : String := "casper_library_delays/delay_bram_prog_dp"
 
-def sourceRevision : String := "a181a2872ccaace36670f217adc313c27888a39e"
+def sourceRevision : String := "ff5db9dc8f73e1312635293fdeb1617d12d48d46"
 
-def sourceRef : String := "refs/heads/fix/nonb4-bus-delay"
+def sourceRef : String := "refs/heads/m2025a-lean"
 
 def initializerPath : String := "casper_library/delay_bram_prog_dp_init.m"
 
 def libraryPath : String := "casper_library/casper_library_delays.slx"
 
 def initializerSha256 : String :=
-  "89b8f9e117230fd3d13520d5b9404ede6f7d7d470e74e06e68494fc83fec27c2"
+  "10bfbbdff3be6bda11402e0f2997ab66aee4421812c122f3d1a507ed74bf88d7"
 
 def librarySha256 : String :=
   "dcdb6e059f6affb09214f1020b7c250e82c8e5f39983abf8bfd3cbae73031211"
@@ -197,7 +197,7 @@ theorem configuration_partition (raw : RawParameters) :
 
 inductive NodeId where
   | din | delay | en | writeAddress | subtract | writeEnable | readDisable
-  | ram | terminator | dout
+  | ram | terminator | doutDelay | dout
   deriving DecidableEq, BEq, Repr
 
 def NodeId.sourceName : NodeId → String
@@ -210,10 +210,11 @@ def NodeId.sourceName : NodeId → String
   | .readDisable => "Constant4"
   | .ram => "Dual Port RAM"
   | .terminator => "Terminator"
+  | .doutDelay => "dout_delay"
   | .dout => "dout"
 
 inductive Primitive where
-  | inport | counter | addSub | constant | dualPortRam | terminator | outport
+  | inport | counter | addSub | constant | dualPortRam | delay | terminator | outport
   deriving DecidableEq, BEq, Repr
 
 def Primitive.sourcePath : Primitive → String
@@ -222,6 +223,7 @@ def Primitive.sourcePath : Primitive → String
   | .addSub => "xbsIndex_r4/AddSub"
   | .constant => "xbsIndex_r4/Constant"
   | .dualPortRam => "xbsIndex_r4/Dual Port RAM"
+  | .delay => "xbsIndex_r4/Delay"
   | .terminator => "built-in/Terminator"
   | .outport => "built-in/Outport"
 
@@ -229,7 +231,7 @@ inductive ParameterKey where
   | port | position | nBits | useBehavioralHDL | useRpm | enable
   | mode | latency | precision | binPoint | guiDataType | arithType
   | explicitPeriod | constValue | depth | initVector | writeModeB | optimize
-  | enA | enB | startCount | writeModeA | quantization | overflow
+  | enA | enB | startCount | writeModeA | regRetiming | quantization | overflow
   deriving DecidableEq, BEq, Repr
 
 def ParameterKey.sourceName : ParameterKey → String
@@ -255,6 +257,7 @@ def ParameterKey.sourceName : ParameterKey → String
   | .enB => "en_b"
   | .startCount => "start_count"
   | .writeModeA => "write_mode_A"
+  | .regRetiming => "reg_retiming"
   | .quantization => "quantization"
   | .overflow => "overflow"
 
@@ -263,10 +266,11 @@ inductive ParameterValue where
   | integer (value : Int)
   | text (value : String)
   | rectangle (left top right bottom : Nat)
-  | addressBits
+  | ramBits
   | bramLatency
+  | bramLatencyMinusOne
   | async
-  | twoPowAddressBits
+  | twoPowRamBits
   deriving DecidableEq, BEq, Repr
 
 structure Node where
@@ -295,14 +299,14 @@ def enableNode : Node :=
 
 def counterNode : Node :=
   ⟨.writeAddress, .counter,
-    [(.nBits, .addressBits), (.startCount, .integer 1), (.useBehavioralHDL, .text "on"),
+    [(.nBits, .ramBits), (.startCount, .integer 1), (.useBehavioralHDL, .text "on"),
      (.useRpm, .text "on"), (.enable, .async),
      (.position, .rectangle 75 18 110 52)]⟩
 
 def subtractNode : Node :=
   ⟨.subtract, .addSub,
     [(.mode, .text "Subtraction"), (.latency, .integer 1),
-     (.precision, .text "User Defined"), (.nBits, .addressBits),
+     (.precision, .text "User Defined"), (.nBits, .ramBits),
      (.binPoint, .integer 0), (.arithType, .text "Unsigned"), (.overflow, .text "Wrap"),
      (.enable, .async), (.useBehavioralHDL, .text "on"),
      (.useRpm, .text "on"), (.position, .rectangle 175 52 225 103)]⟩
@@ -319,17 +323,26 @@ def readDisableNode : Node :=
      (.constValue, .integer 0), (.nBits, .integer 1), (.binPoint, .integer 0),
      (.explicitPeriod, .text "on"), (.position, .rectangle 285 102 300 118)]⟩
 
-def ramNode : Node :=
+def ramNode (split : Bool) : Node :=
   ⟨.ram, .dualPortRam,
-    [(.depth, .twoPowAddressBits), (.initVector, .integer 0),
-     (.enA, .async), (.enB, .async), (.latency, .bramLatency), (.writeModeB, .text "Read Before Write"),
+    [(.depth, .twoPowRamBits), (.initVector, .integer 0),
+     (.enA, .async), (.enB, .async),
+     (.latency, if split then .integer 1 else .bramLatency),
+     (.writeModeA, .text "Read Before Write"), (.writeModeB, .text "Read Before Write"),
      (.optimize, .text "Area"), (.position, .rectangle 315 26 385 119)]⟩
 
 def terminatorNode : Node :=
   ⟨.terminator, .terminator, [(.position, .rectangle 420 40 440 60)]⟩
 
-def doutNode : Node :=
-  ⟨.dout, .outport, [(.port, .integer 1), (.position, .rectangle 415 88 445 102)]⟩
+def doutDelayNode : Node :=
+  ⟨.doutDelay, .delay,
+    [(.latency, .bramLatencyMinusOne), (.enable, .text "on"),
+     (.regRetiming, .text "on"), (.position, .rectangle 405 82 440 108)]⟩
+
+def doutNode (split : Bool) : Node :=
+  ⟨.dout, .outport,
+    [(.port, .integer 1),
+     (.position, if split then .rectangle 465 88 495 102 else .rectangle 415 88 445 102)]⟩
 
 structure OutputPin where
   node : NodeId
@@ -348,7 +361,7 @@ structure Wire where
 
 def enableWire : Wire := ⟨⟨.en, 1⟩, ⟨.writeAddress, 1⟩⟩
 
-def fixedWires (async : Bool) : List Wire :=
+def fixedWires (async split : Bool) : List Wire :=
   [⟨⟨.delay, 1⟩, ⟨.subtract, 2⟩⟩,
    ⟨⟨.writeAddress, 1⟩, ⟨.subtract, 1⟩⟩] ++ (if async then [⟨⟨.en, 1⟩, ⟨.subtract, 3⟩⟩] else []) ++
   [⟨⟨.din, 1⟩, ⟨.ram, 2⟩⟩,
@@ -358,8 +371,13 @@ def fixedWires (async : Bool) : List Wire :=
    ⟨⟨if async then .en else .writeEnable, 1⟩, ⟨.ram, 3⟩⟩,
    ⟨⟨.readDisable, 1⟩, ⟨.ram, 6⟩⟩] ++
   (if async then [⟨⟨.en, 1⟩, ⟨.ram, 7⟩⟩, ⟨⟨.en, 1⟩, ⟨.ram, 8⟩⟩] else []) ++
-  [⟨⟨.ram, 1⟩, ⟨.terminator, 1⟩⟩,
-   ⟨⟨.ram, 2⟩, ⟨.dout, 1⟩⟩]
+  [⟨⟨.ram, 1⟩, ⟨.terminator, 1⟩⟩] ++
+  (if async && split then
+     [⟨⟨.ram, 2⟩, ⟨.doutDelay, 1⟩⟩,
+      ⟨⟨.en, 1⟩, ⟨.doutDelay, 2⟩⟩,
+      ⟨⟨.doutDelay, 1⟩, ⟨.dout, 1⟩⟩]
+   else
+     [⟨⟨.ram, 2⟩, ⟨.dout, 1⟩⟩])
 
 structure Graph where
   nodes : List Node
@@ -368,21 +386,44 @@ structure Graph where
 
 def emptyGraph : Graph := ⟨[], []⟩
 
-def nonemptyGraph (async : Bool) : Graph :=
+def nonemptyGraph (async : Bool) (split : Bool := false) : Graph :=
+  let s := async && split
   { nodes := [dinNode, delayNode] ++ (if async then [enableNode] else []) ++
       [counterNode, subtractNode] ++ (if async then [] else [writeEnableNode]) ++
-      [readDisableNode, ramNode,
-       terminatorNode, doutNode]
-    wires := (if async then [enableWire] else []) ++ fixedWires async }
+      [readDisableNode, ramNode s, terminatorNode] ++
+      (if s then [doutDelayNode] else []) ++
+      [doutNode s]
+    wires := (if async then [enableWire] else []) ++ fixedWires async s }
+
+def hasTrailingStages : Int → Bool
+  | .ofNat (_ + 2) => true
+  | _ => false
+
+theorem hasTrailingStages_iff (z : Int) :
+    hasTrailingStages z = true ↔ 1 < z := by
+  cases z with
+  | negSucc _ =>
+      simp [hasTrailingStages]
+      omega
+  | ofNat n =>
+      cases n with
+      | zero => simp [hasTrailingStages]
+      | succ n =>
+          cases n with
+          | zero => simp [hasTrailingStages]
+          | succ m =>
+              simp [hasTrailingStages]
+              omega
 
 /--
 The initializer's symbolic graph request after mask/cache checks.  A nonzero
 negative width still takes the nonempty branch in the source; successful vendor
-elaboration of such a request is not claimed.  Only exact text `on` adds `en`.
+elaboration of such a request is not claimed.  Only exact text `on` adds `en`,
+and `dout_delay` is added only when `async = "on"` and `bram_latency > 1`.
 -/
 def construction (raw : RawParameters) : Graph :=
   if raw.ramBits = 0 then emptyGraph
-  else nonemptyGraph (raw.async == "on")
+  else nonemptyGraph (raw.async == "on") (hasTrailingStages raw.bramLatency)
 
 def Graph.inputIds (graph : Graph) : List NodeId :=
   (graph.nodes.filter (fun node => node.primitive == .inport)).map Node.id
@@ -400,17 +441,17 @@ theorem empty_has_no_ports :
   decide
 
 theorem synchronous_construction (bits latency : Int) (hb : bits ≠ 0) :
-    construction ⟨bits, latency, "off"⟩ = nonemptyGraph false := by
-  simp [construction, hb]
+    construction ⟨bits, latency, "off"⟩ = nonemptyGraph false false := by
+  simp [construction, nonemptyGraph, hb]
 
 theorem asynchronous_construction (bits latency : Int) (hb : bits ≠ 0) :
-    construction ⟨bits, latency, "on"⟩ = nonemptyGraph true := by
+    construction ⟨bits, latency, "on"⟩ = nonemptyGraph true (hasTrailingStages latency) := by
   simp [construction, hb]
 
 /-- Every successful runtime classification selects exactly its source graph. -/
 theorem runtime_construction (raw : RawParameters) (cfg : ResolvedParameters)
     (h : classify raw = .runtime cfg) :
-    construction raw = nonemptyGraph cfg.async := by
+    construction raw = nonemptyGraph cfg.async (hasTrailingStages cfg.latency) := by
   rcases raw with ⟨bits, latency, text⟩
   cases bits with
   | negSucc n => simp [classify] at h
@@ -433,99 +474,105 @@ theorem runtime_construction (raw : RawParameters) (cfg : ResolvedParameters)
             rfl
           · simp [classify, resolveAsync, hon, hoff] at h
 
-theorem nonempty_interface (mode : Bool) :
-    (nonemptyGraph mode).inputIds =
+theorem nonempty_interface (mode split : Bool) :
+    (nonemptyGraph mode split).inputIds =
       (if mode then [.din, .delay, .en] else [.din, .delay]) ∧
-    (nonemptyGraph mode).outputIds = [.dout] := by
-  cases mode <;> decide
+    (nonemptyGraph mode split).outputIds = [.dout] := by
+  cases mode <;> cases split <;> decide
 
-theorem nonempty_node_and_wire_counts (mode : Bool) :
-    (nonemptyGraph mode).nodes.length = 9 ∧
-    (nonemptyGraph mode).wires.length = (if mode then 14 else 10) := by
-  cases mode <;> decide
+theorem nonempty_node_and_wire_counts (mode split : Bool) :
+    (nonemptyGraph mode split).nodes.length = (if mode && split then 10 else 9) ∧
+    (nonemptyGraph mode split).wires.length =
+      (if mode && split then 16 else if mode then 14 else 10) := by
+  cases mode <;> cases split <;> decide
 
-theorem public_port_numbers :
+theorem public_port_numbers (split : Bool) :
     dinNode.parameter .port = some (.integer 1) ∧
     delayNode.parameter .port = some (.integer 2) ∧
     enableNode.parameter .port = some (.integer 3) ∧
-    doutNode.parameter .port = some (.integer 1) := by
-  decide
+    (doutNode split).parameter .port = some (.integer 1) := by
+  cases split <;> decide
 
-theorem enable_fanout :
-    ((nonemptyGraph true).wires.filter (fun wire => wire.source.node == .en)).map Wire.target =
-      [⟨.writeAddress, 1⟩, ⟨.subtract, 3⟩, ⟨.ram, 3⟩, ⟨.ram, 7⟩, ⟨.ram, 8⟩] := by
-  decide
+theorem enable_fanout (split : Bool) :
+    ((nonemptyGraph true split).wires.filter (fun wire => wire.source.node == .en)).map Wire.target =
+      ([⟨.writeAddress, 1⟩, ⟨.subtract, 3⟩, ⟨.ram, 3⟩, ⟨.ram, 7⟩, ⟨.ram, 8⟩] ++
+       if split then [⟨.doutDelay, 2⟩] else []) := by
+  cases split <;> decide
 
-theorem synchronous_has_no_ghost_enable :
-    (nonemptyGraph false).wires.all
+theorem synchronous_has_no_ghost_enable (split : Bool) :
+    (nonemptyGraph false split).wires.all
       (fun wire => wire.source.node != .en && wire.target.node != .en) = true ∧
-    (nonemptyGraph false).nodes.all (fun node => node.id != .en) = true := by
-  decide
+    (nonemptyGraph false split).nodes.all (fun node => node.id != .en) = true := by
+  cases split <;> decide
 
-theorem write_path (mode : Bool) :
-    (nonemptyGraph mode).wires.filter
+theorem write_path (mode split : Bool) :
+    (nonemptyGraph mode split).wires.filter
       (fun wire => wire.target.node == .ram && wire.target.port == 3) =
       [⟨⟨if mode then .en else .writeEnable, 1⟩, ⟨.ram, 3⟩⟩] := by
-  cases mode <;> decide
+  cases mode <;> cases split <;> decide
 
-theorem ram_port_b_write_disabled (mode : Bool) :
+theorem ram_port_b_write_disabled (mode split : Bool) :
     readDisableNode.parameter .constValue = some (.integer 0) ∧
-    (nonemptyGraph mode).wires.filter
+    (nonemptyGraph mode split).wires.filter
       (fun wire => wire.target.node == .ram && wire.target.port == 6) =
       [⟨⟨.readDisable, 1⟩, ⟨.ram, 6⟩⟩] := by
-  cases mode <;> decide
+  cases mode <;> cases split <;> decide
 
-theorem memory_data_paths (mode : Bool) :
-    (nonemptyGraph mode).wires.filter (fun wire => wire.source.node == .din) =
+theorem memory_data_paths (mode split : Bool) :
+    (nonemptyGraph mode split).wires.filter (fun wire => wire.source.node == .din) =
       [⟨⟨.din, 1⟩, ⟨.ram, 2⟩⟩, ⟨⟨.din, 1⟩, ⟨.ram, 5⟩⟩] := by
-  cases mode <;> decide
+  cases mode <;> cases split <;> decide
 
-theorem output_path (mode : Bool) :
-    (nonemptyGraph mode).wires.filter (fun wire => wire.source.node == .ram) =
-      [⟨⟨.ram, 1⟩, ⟨.terminator, 1⟩⟩, ⟨⟨.ram, 2⟩, ⟨.dout, 1⟩⟩] := by
-  cases mode <;> decide
+theorem output_path (mode split : Bool) :
+    (nonemptyGraph mode split).wires.filter (fun wire => wire.source.node == .ram) =
+      [⟨⟨.ram, 1⟩, ⟨.terminator, 1⟩⟩,
+       ⟨⟨.ram, 2⟩, ⟨if mode && split then .doutDelay else .dout, 1⟩⟩] := by
+  cases mode <;> cases split <;> decide
 
-theorem address_paths (mode : Bool) :
-    (nonemptyGraph mode).wires.filter
+theorem address_paths (mode split : Bool) :
+    (nonemptyGraph mode split).wires.filter
       (fun wire => wire.target.node == .ram &&
         (wire.target.port == 1 || wire.target.port == 4)) =
       [⟨⟨.writeAddress, 1⟩, ⟨.ram, 1⟩⟩, ⟨⟨.subtract, 1⟩, ⟨.ram, 4⟩⟩] := by
-  cases mode <;> decide
+  cases mode <;> cases split <;> decide
 
-theorem subtract_operands (mode : Bool) :
-    (nonemptyGraph mode).wires.filter (fun wire => wire.target.node == .subtract && wire.target.port ≤ 2) =
+theorem subtract_operands (mode split : Bool) :
+    (nonemptyGraph mode split).wires.filter (fun wire => wire.target.node == .subtract && wire.target.port ≤ 2) =
       [⟨⟨.delay, 1⟩, ⟨.subtract, 2⟩⟩,
        ⟨⟨.writeAddress, 1⟩, ⟨.subtract, 1⟩⟩] := by
-  cases mode <;> decide
+  cases mode <;> cases split <;> decide
 
 theorem fixed_arithmetic_requests :
     subtractNode.parameter .mode = some (.text "Subtraction") ∧
     subtractNode.parameter .latency = some (.integer 1) ∧
     subtractNode.parameter .precision = some (.text "User Defined") ∧
-    subtractNode.parameter .nBits = some .addressBits ∧
+    subtractNode.parameter .nBits = some .ramBits ∧
     subtractNode.parameter .binPoint = some (.integer 0) := by
   decide
 
-theorem fixed_memory_requests :
-    ramNode.parameter .depth = some .twoPowAddressBits ∧
-    ramNode.parameter .initVector = some (.integer 0) ∧
-    ramNode.parameter .latency = some .bramLatency ∧
-    ramNode.parameter .writeModeB = some (.text "Read Before Write") ∧
-    ramNode.parameter .optimize = some (.text "Area") := by
-  decide
+theorem fixed_memory_requests (split : Bool) :
+    (ramNode split).parameter .depth = some .twoPowRamBits ∧
+    (ramNode split).parameter .initVector = some (.integer 0) ∧
+    (ramNode split).parameter .latency = some (if split then .integer 1 else .bramLatency) ∧
+    (ramNode split).parameter .writeModeA = some (.text "Read Before Write") ∧
+    (ramNode split).parameter .writeModeB = some (.text "Read Before Write") ∧
+    (ramNode split).parameter .optimize = some (.text "Area") := by
+  cases split <;> decide
 
 theorem counter_requests :
-    counterNode.parameter .nBits = some .addressBits ∧
+    counterNode.parameter .nBits = some .ramBits ∧
     counterNode.parameter .enable = some .async := by
   decide
 
-theorem explicit_control_requests :
+theorem explicit_control_requests (split : Bool) :
     writeEnableNode.parameter .constValue = some (.integer 1) ∧
     counterNode.parameter .startCount = some (.integer 1) ∧
     subtractNode.parameter .arithType = some (.text "Unsigned") ∧
     subtractNode.parameter .overflow = some (.text "Wrap") ∧
     subtractNode.parameter .enable = some .async ∧
-    ramNode.parameter .enA = some .async ∧ ramNode.parameter .enB = some .async := by
-  decide
+    (ramNode split).parameter .enA = some .async ∧ (ramNode split).parameter .enB = some .async ∧
+    doutDelayNode.parameter .latency = some .bramLatencyMinusOne ∧
+    doutDelayNode.parameter .enable = some (.text "on") := by
+  cases split <;> decide
 
 end CasperLean.DelayBramProgDp.Source

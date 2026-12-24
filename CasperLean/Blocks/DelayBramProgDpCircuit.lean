@@ -44,15 +44,22 @@ def uniqueDriver (graph : Source.Graph) (target : Source.InputPin) :
 def nodeMatches (graph : Source.Graph) (expected : Source.Node) : Bool :=
   decide (uniqueNode graph expected.id = some expected)
 
+def usesOutputDelay (cfg : Config) : Bool :=
+  cfg.async && Source.hasTrailingStages cfg.latency
+
+def expectedGraph (cfg : Config) : Source.Graph :=
+  Source.nonemptyGraph cfg.async (Source.hasTrailingStages cfg.latency)
+
 /--
 Validate every primitive and explicit parameter, with no unrecognized or
 duplicate nodes.  Wire identities are consumed later by `route` rather than
 checked against an expected complete edge list.
 -/
-def graphShape (graph : Source.Graph) (mode : Bool) : Bool :=
-  let expected := (Source.nonemptyGraph mode).nodes
+def graphShape (graph : Source.Graph) (mode : Bool) (split : Bool := false) : Bool :=
+  let s := mode && split
+  let expected := (Source.nonemptyGraph mode s).nodes
   decide (graph.nodes.length = expected.length) &&
-    decide (graph.wires.length = if mode then 14 else 10) &&
+    decide (graph.wires.length = if s then 16 else if mode then 14 else 10) &&
     expected.all (nodeMatches graph)
 
 def parameter (graph : Source.Graph) (id : Source.NodeId) (key : Source.ParameterKey) :
@@ -62,9 +69,10 @@ def parameter (graph : Source.Graph) (id : Source.NodeId) (key : Source.Paramete
 
 def resolveNat (cfg : Config) : Source.ParameterValue → Option Nat
   | .integer (.ofNat value) => some value
-  | .addressBits => some (cfg.ramBits + 1)
+  | .ramBits => some cfg.ramBits
   | .bramLatency => some cfg.latency
-  | .twoPowAddressBits => some cfg.depth
+  | .bramLatencyMinusOne => some (cfg.latency - 1)
+  | .twoPowRamBits => some cfg.depth
   | _ => none
 
 def resolveBool (cfg : Config) : Source.ParameterValue → Option Bool
@@ -159,13 +167,20 @@ though the emitted zero write-enable makes that datum operationally unused.
 -/
 def route (graph : Source.Graph) (cfg : Config) (state : State cfg α)
     (input : Input α) : Option (Routed α) := do
-  if graphShape graph cfg.async then
+  let split := usesOutputDelay cfg
+  if graphShape graph cfg.async split then
     let counterBits ← naturalParameter graph cfg .writeAddress .nBits
     let subtractBits ← naturalParameter graph cfg .subtract .nBits
     let addressLatency ← naturalParameter graph cfg .subtract .latency
     let memoryDepth ← naturalParameter graph cfg .ram .depth
     let memoryLatency ← naturalParameter graph cfg .ram .latency
-    if memoryDepth = cfg.depth ∧ memoryLatency = cfg.latency ∧ addressLatency = 1 then
+    let trailingLatency ←
+      if split then naturalParameter graph cfg .doutDelay .latency
+      else some 0
+    let latencyMatches : Bool :=
+      if split then decide (memoryLatency = 1 ∧ trailingLatency = cfg.latency - 1)
+      else decide (memoryLatency = cfg.latency)
+    if memoryDepth = cfg.depth ∧ latencyMatches = true ∧ addressLatency = 1 then
       let counterHasEnable ← booleanParameter graph cfg .writeAddress .enable
       let counterAdvance ←
         if counterHasEnable then logicInput graph cfg input ⟨.writeAddress, 1⟩
@@ -175,7 +190,13 @@ def route (graph : Source.Graph) (cfg : Config) (state : State cfg α)
       let enb ← booleanParameter graph cfg .ram .enB
       let subAdvance ← if subEn then logicInput graph cfg input ⟨.subtract, 3⟩ else some true
       let portA ← if ena then logicInput graph cfg input ⟨.ram, 7⟩ else some true
-      let portB ← if enb then logicInput graph cfg input ⟨.ram, 8⟩ else some true
+      let portB ←
+        if split then do
+          let ramB ← if enb then logicInput graph cfg input ⟨.ram, 8⟩ else some true
+          let pipeEnFlag ← booleanParameter graph cfg .doutDelay .enable
+          let pipeEn ← if pipeEnFlag then logicInput graph cfg input ⟨.doutDelay, 2⟩ else some true
+          some (ramB && pipeEn)
+        else if enb then logicInput graph cfg input ⟨.ram, 8⟩ else some true
       let subtractLeft ← addressInput graph cfg state input ⟨.subtract, 1⟩
       let subtractRight ← addressInput graph cfg state input ⟨.subtract, 2⟩
       let writeAddress ← addressInput graph cfg state input ⟨.ram, 1⟩
@@ -184,9 +205,16 @@ def route (graph : Source.Graph) (cfg : Config) (state : State cfg α)
       let writeEnabled ← logicInput graph cfg input ⟨.ram, 3⟩
       let readAddress ← addressInput graph cfg state input ⟨.ram, 4⟩
       let portBWrite ← logicInput graph cfg input ⟨.ram, 6⟩
+      let validOutputPath : Bool :=
+        if split then
+          decide (uniqueDriver graph ⟨.doutDelay, 1⟩ = some ⟨.ram, 2⟩ ∧
+                  uniqueDriver graph ⟨.dout, 1⟩ = some ⟨.doutDelay, 1⟩ ∧
+                  uniqueDriver graph ⟨.terminator, 1⟩ = some ⟨.ram, 1⟩)
+        else
+          decide (uniqueDriver graph ⟨.dout, 1⟩ = some ⟨.ram, 2⟩ ∧
+                  uniqueDriver graph ⟨.terminator, 1⟩ = some ⟨.ram, 1⟩)
       if portBWrite then none
-      else if uniqueDriver graph ⟨.dout, 1⟩ = some ⟨.ram, 2⟩ ∧
-          uniqueDriver graph ⟨.terminator, 1⟩ = some ⟨.ram, 1⟩ then
+      else if validOutputPath then
         some ⟨counterBits, subtractBits, counterAdvance, subAdvance, portA, portB, subtractLeft, subtractRight,
           writeAddress, writeData, writeEnabled, readAddress⟩
       else none
@@ -219,7 +247,7 @@ def graphOutput (graph : Source.Graph) (cfg : Config) (state : State cfg α)
 
 def graphRun (graph : Source.Graph) (cfg : Config) (zero : α) (xs : Nat → Input α) :
     Nat → Option (State cfg α)
-  | 0 => if graphShape graph cfg.async then some (initialState cfg zero) else none
+  | 0 => if graphShape graph cfg.async (usesOutputDelay cfg) then some (initialState cfg zero) else none
   | time + 1 => do
       let state ← graphRun graph cfg zero xs time
       graphStep graph cfg state (xs time)
@@ -236,67 +264,93 @@ def graphDout (graph : Source.Graph) (cfg : Config) (zero : α)
   let observed ← graphObserve graph cfg zero xs time
   some (observed.map Cell.data)
 
-theorem generated_graph_shape (mode : Bool) :
-    graphShape (Source.nonemptyGraph mode) mode = true := by
-  cases mode <;> decide
+theorem generated_graph_shape (mode split : Bool) :
+    graphShape (Source.nonemptyGraph mode split) mode split = true := by
+  cases mode <;> cases split <;> decide
+
+theorem generated_expected_shape (cfg : Config) :
+    graphShape (expectedGraph cfg) cfg.async (usesOutputDelay cfg) = true := by
+  unfold expectedGraph usesOutputDelay
+  cases hm : cfg.async <;> cases hs : Source.hasTrailingStages cfg.latency <;> decide
 
 /-- Complete routed operands of the actual generated graph, at every state. -/
 theorem generated_routing (cfg : Config) (state : State cfg α) (input : Input α) :
-    route (Source.nonemptyGraph cfg.async) cfg state input =
-      some ⟨cfg.ramBits + 1, cfg.ramBits + 1, advances cfg input, advances cfg input,
+    route (expectedGraph cfg) cfg state input =
+      some ⟨cfg.ramBits, cfg.ramBits, advances cfg input, advances cfg input,
         advances cfg input, advances cfg input, state.wrAddr, input.delay,
         state.wrAddr, input.data, advances cfg input, state.rdAddr⟩ := by
   unfold route
-  rw [generated_graph_shape]
-  cases hm : cfg.async <;>
-    simp [hm, naturalParameter, booleanParameter,
+  dsimp only
+  rw [generated_expected_shape]
+  unfold expectedGraph usesOutputDelay
+  cases hm : cfg.async
+  · simp [hm, naturalParameter, booleanParameter,
       parameter, resolveNat, resolveBool, uniqueNode, uniqueDriver, drivers,
       addressInput, payloadInput, logicInput, addressSource, payloadSource,
       logicSource, constantValue, advances,
-      Source.nonemptyGraph, Source.fixedWires, Source.enableWire,
-      Source.dinNode, Source.delayNode, Source.enableNode, Source.counterNode,
+      Source.nonemptyGraph, Source.fixedWires,
+      Source.dinNode, Source.delayNode, Source.counterNode,
       Source.subtractNode, Source.writeEnableNode, Source.readDisableNode,
       Source.ramNode, Source.terminatorNode, Source.doutNode,
       Source.Node.parameter, Source.lookupParameter]
+  · cases hs : Source.hasTrailingStages cfg.latency
+    · simp [hm, naturalParameter, booleanParameter,
+        parameter, resolveNat, resolveBool, uniqueNode, uniqueDriver, drivers,
+        addressInput, payloadInput, logicInput, addressSource, payloadSource,
+        logicSource, constantValue, advances,
+        Source.nonemptyGraph, Source.fixedWires, Source.enableWire,
+        Source.dinNode, Source.delayNode, Source.enableNode, Source.counterNode,
+        Source.subtractNode, Source.readDisableNode,
+        Source.ramNode, Source.terminatorNode, Source.doutNode,
+        Source.Node.parameter, Source.lookupParameter]
+    · simp [hm, naturalParameter, booleanParameter,
+        parameter, resolveNat, resolveBool, uniqueNode, uniqueDriver, drivers,
+        addressInput, payloadInput, logicInput, addressSource, payloadSource,
+        logicSource, constantValue, advances,
+        Source.nonemptyGraph, Source.fixedWires, Source.enableWire,
+        Source.dinNode, Source.delayNode, Source.enableNode, Source.counterNode,
+        Source.subtractNode, Source.readDisableNode,
+        Source.ramNode, Source.terminatorNode, Source.doutDelayNode, Source.doutNode,
+        Source.Node.parameter, Source.lookupParameter]
 
 /-- Each interpreted source-graph transition is exactly the represented model. -/
 theorem graphStep_generated (cfg : Config) (state : State cfg α) (input : Input α) :
-    graphStep (Source.nonemptyGraph cfg.async) cfg state input =
+    graphStep (expectedGraph cfg) cfg state input =
       some (step cfg state input) := by
   rw [graphStep, generated_routing]
   simp [step, Config.depth]
 
 theorem graphOutput_generated (cfg : Config) (state : State cfg α) (input : Input α) :
-    graphOutput (Source.nonemptyGraph cfg.async) cfg state input =
+    graphOutput (expectedGraph cfg) cfg state input =
       some (output cfg state) := by
   rw [graphOutput, generated_routing]
   by_cases h : cfg.latency = 0 <;> simp [output, h]
 
 /-- Graph interpretation agrees on every finite prefix, with no history bound. -/
 theorem graphRun_generated (cfg : Config) (zero : α) (xs : Nat → Input α) (time : Nat) :
-    graphRun (Source.nonemptyGraph cfg.async) cfg zero xs time =
+    graphRun (expectedGraph cfg) cfg zero xs time =
       some (run cfg zero xs time) := by
   induction time with
-  | zero => simp [graphRun, generated_graph_shape, run]
+  | zero => simp [graphRun, generated_expected_shape, run]
   | succ time ih => simp [graphRun, ih, graphStep_generated, run]
 
 theorem graphObserve_generated (cfg : Config) (zero : α)
     (xs : Nat → Input α) (time : Nat) :
-    graphObserve (Source.nonemptyGraph cfg.async) cfg zero xs time =
+    graphObserve (expectedGraph cfg) cfg zero xs time =
       some (observe cfg zero xs time) := by
   simp [graphObserve, graphRun_generated, graphOutput_generated, observe]
 
 /-- The actual interpreted source graph satisfies the independent history contract. -/
 theorem graphObserve_contract (cfg : Config) (zero : α)
     (xs : Nat → Input α) (time : Nat) :
-    graphObserve (Source.nonemptyGraph cfg.async) cfg zero xs time =
+    graphObserve (expectedGraph cfg) cfg zero xs time =
       some (contract cfg zero xs time) := by
   rw [graphObserve_generated, observe_eq_contract]
 
 /-- The interpreted public data output agrees after erasing instrumentation. -/
 theorem graphDout_contract (cfg : Config) (zero : α)
     (xs : Nat → Input α) (time : Nat) :
-    graphDout (Source.nonemptyGraph cfg.async) cfg zero xs time =
+    graphDout (expectedGraph cfg) cfg zero xs time =
       some (publicContract cfg zero xs time) := by
   rw [graphDout, graphObserve_contract]
   rfl
@@ -321,7 +375,7 @@ theorem classified_runtime_contract (raw : Source.RawParameters)
     (h : Source.classify raw = .runtime parameters)
     (zero : α) (xs : Nat → Input α) (time : Nat) :
     RuntimeConfig (ofResolved parameters) ∧
-    Source.construction raw = Source.nonemptyGraph parameters.async ∧
+    Source.construction raw = expectedGraph (ofResolved parameters) ∧
     graphRun (Source.construction raw) (ofResolved parameters) zero xs time =
       some (run (ofResolved parameters) zero xs time) ∧
     graphObserve (Source.construction raw) (ofResolved parameters) zero xs time =
@@ -347,16 +401,17 @@ theorem duplicate_driver_rejected (left right : Source.OutputPin)
   simp [uniqueDriver, drivers]
 
 theorem invalid_shape_has_no_step (graph : Source.Graph) (cfg : Config)
-    (state : State cfg α) (input : Input α) (h : graphShape graph cfg.async = false) :
+    (state : State cfg α) (input : Input α)
+    (h : graphShape graph cfg.async (usesOutputDelay cfg) = false) :
     graphStep graph cfg state input = none := by
   simp [graphStep, route, h]
 
-theorem empty_is_not_a_runtime_graph (mode : Bool) :
-    graphShape Source.emptyGraph mode = false := by
-  cases mode <;> decide
+theorem empty_is_not_a_runtime_graph (mode split : Bool) :
+    graphShape Source.emptyGraph mode split = false := by
+  cases mode <;> cases split <;> decide
 
 theorem empty_runtime_has_no_step (cfg : Config) (state : State cfg α) (input : Input α) :
     graphStep Source.emptyGraph cfg state input = none := by
-  exact invalid_shape_has_no_step _ _ _ _ (empty_is_not_a_runtime_graph cfg.async)
+  exact invalid_shape_has_no_step _ _ _ _ (empty_is_not_a_runtime_graph cfg.async (usesOutputDelay cfg))
 
 end CasperLean.DelayBramProgDp.Circuit

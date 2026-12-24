@@ -26,11 +26,11 @@ def adderSpec (c : RuntimeConfig) (seed : ControlState)
 
 def effectiveSpec (c : RuntimeConfig) (seed : ControlState)
     (xs : Nat → Input α) (t : Nat) : Nat :=
-  if c.singlePort then adderSpec c seed xs t else registerSpec seed xs t
+  if c.singlePort then adderSpec c seed xs t else min (registerSpec seed xs t) (cap c)
 
 def quotientSpec (c : RuntimeConfig) (seed : ControlState)
     (xs : Nat → Input α) (t : Nat) : Nat :=
-  (effectiveSpec c seed xs t / lanes c) % addressDepth c
+  (effectiveSpec c seed xs t / lanes c) % depth c
 
 def remainderSpec (c : RuntimeConfig) (seed : ControlState)
     (xs : Nat → Input α) (t : Nat) : Nat :=
@@ -43,7 +43,7 @@ def carrySpec (c : RuntimeConfig) (seed : ControlState)
 def addressSpec (c : RuntimeConfig) (seed : ControlState)
     (xs : Nat → Input α) (t lane : Nat) : Nat :=
   if lane = 0 then quotientSpec c seed xs t
-  else (quotientSpec c seed xs t + if carrySpec c seed xs t lane then 1 else 0) % addressDepth c
+  else (quotientSpec c seed xs t + if carrySpec c seed xs t lane then 1 else 0) % depth c
 
 /-- A pipeline register at index i contains exactly the input from i+1 clocks
 ago, or the corresponding explicit startup register. -/

@@ -4,10 +4,11 @@ import Std
 # Resolved physical-clock model of `delay_bram_prog_dp`
 
 This is a represented circuit interpreter, not `CasperLean.Core.Netlist.run`.
-The delay input has ramBits bits. The physical ring has one guard bit for
-the registered subtractor. Its initial read address is zero and the counter
-starts at one. The old-memory convention is immaterial for legal commands
-because the read and write addresses are proved distinct.
+The delay input and physical ring both have `ramBits` bits (`depth = 2^ramBits`,
+avoiding any silent 2x BRAM doubling). Its initial read address is zero and the
+counter starts at `1 % depth`. The old-memory convention is immaterial for
+collision-free commands (`delay <= 2^ramBits - 2`) because the read and write
+addresses are proved distinct on every clock.
 
 The runtime family has `0 < ramBits`. The successful empty source branch and
 raw signed/unresolved configurations are classified in the separate source
@@ -29,9 +30,9 @@ structure Config where
   async : Bool
   deriving DecidableEq, Repr
 
-def Config.depth (c : Config) : Nat := 2 ^ (c.ramBits + 1)
+def Config.depth (c : Config) : Nat := 2 ^ c.ramBits
 
-def Config.maxDelay (c : Config) : Nat := 2 ^ c.ramBits - 1
+def Config.maxDelay (c : Config) : Nat := 2 ^ c.ramBits - 2
 
 def RuntimeConfig (c : Config) : Prop := 0 < c.ramBits
 
@@ -78,7 +79,7 @@ structure State (c : Config) (α : Type u) where
 
 def initialState (c : Config) (zero : α) : State c α where
   clock := 0
-  wrAddr := 1
+  wrAddr := 1 % c.depth
   rdAddr := 0
   memory := fun _ => initialCell zero
   registers := fun _ => none

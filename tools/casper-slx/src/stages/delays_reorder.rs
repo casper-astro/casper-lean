@@ -363,12 +363,7 @@ fn wideband(ctx: &StageEmit) -> Result<StageSpec> {
         !single || (!gated && u64::from(l) + 1 < (1u64 << bits)),
         "single-port wideband delay requires async off and RAM depth > bram_latency + 1"
     );
-    let timing_note = if single {
-        "-- Single Port uses Lean's pre-barrel sync latency L+1. The local MATLAB initializer uses L+2+(L+1)*2^n.\n"
-    } else {
-        ""
-    };
-    let config = format!("{timing_note}def cfg{i} : Casper.DelayWidebandProg.RuntimeConfig := ⟨{n}, {bits}, {l}, {single}, {gated}⟩
+    let config = format!("def cfg{i} : Casper.DelayWidebandProg.RuntimeConfig := ⟨{n}, {bits}, {l}, {single}, {gated}⟩
 theorem ok{i} : Casper.DelayWidebandProg.SourceLegal cfg{i} := by
   unfold Casper.DelayWidebandProg.SourceLegal
   decide

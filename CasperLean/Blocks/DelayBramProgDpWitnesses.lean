@@ -12,7 +12,7 @@ are properties of the source-shaped resolved circuit, not repaired behavior.
 
 namespace CasperLean.DelayBramProgDp
 
-def synchronousSmall : Config := ⟨1, 0, false⟩
+def synchronousSmall : Config := ⟨2, 0, false⟩
 
 def asynchronousSmall : Config := ⟨1, 0, true⟩
 
@@ -37,11 +37,11 @@ theorem address_cycle_is_not_elided :
 
 theorem stalled_memory_and_pipeline :
     let cfg : Config := ⟨2, 1, true⟩
-    let inputs := zeroDelayInputs (fun t => t + 10) (fun t => decide (t ≠ 8))
-    (run cfg 0 inputs 9).wrAddr = 1 ∧
-    (run cfg 0 inputs 9).memory 1 = ⟨some 0, 10⟩ ∧
-    observe cfg 0 inputs 9 = some ⟨some 6, 16⟩ ∧
-    observe cfg 0 inputs 10 = some ⟨some 7, 17⟩ := by
+    let inputs := zeroDelayInputs (fun t => t + 10) (fun t => decide (t ≠ 4))
+    (run cfg 0 inputs 5).wrAddr = 1 ∧
+    (run cfg 0 inputs 5).memory 1 = ⟨some 0, 10⟩ ∧
+    observe cfg 0 inputs 5 = some ⟨some 2, 12⟩ ∧
+    observe cfg 0 inputs 6 = some ⟨some 3, 13⟩ := by
   decide
 
 def retuningConfig : Config := ⟨2, 0, false⟩
@@ -102,7 +102,7 @@ theorem empty_branch_priority_witness :
 theorem smallest_positive_parameter_witness :
     Source.classify ⟨1, 0, "on"⟩ = .runtime ⟨1, 0, true⟩ ∧
     Source.classify ⟨1, 0, "off"⟩ = .runtime ⟨1, 0, false⟩ ∧
-    asynchronousSmall.depth = 4 := by
+    asynchronousSmall.depth = 2 := by
   decide
 
 end CasperLean.DelayBramProgDp

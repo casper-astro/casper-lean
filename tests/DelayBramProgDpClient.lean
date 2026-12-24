@@ -9,12 +9,12 @@ example (cfg : Config) (hc : RuntimeConfig cfg) (zero : α)
   (family_contract cfg hc zero inputs time).1
 
 example (cfg : Config) (zero : α) (inputs : Nat → Input α) (time : Nat) :
-    Circuit.graphObserve (Source.nonemptyGraph cfg.async) cfg zero inputs time =
+    Circuit.graphObserve (Circuit.expectedGraph cfg) cfg zero inputs time =
       some (contract cfg zero inputs time) :=
   Circuit.graphObserve_contract cfg zero inputs time
 
 example (cfg : Config) (zero : α) (inputs : Nat → Input α) (time : Nat) :
-    Circuit.graphDout (Source.nonemptyGraph cfg.async) cfg zero inputs time =
+    Circuit.graphDout (Circuit.expectedGraph cfg) cfg zero inputs time =
       some (publicContract cfg zero inputs time) :=
   Circuit.graphDout_contract cfg zero inputs time
 
@@ -94,8 +94,9 @@ example (cfg : Config) (s : State cfg Nat) (x : Input Nat)
     step cfg s x = {s with clock := s.clock + 1} :=
   (async_stall_preserves cfg s x mode stall).1
 
-example (cfg : Config) (xs : Nat → Input Nat) (limit : ∀ t, (xs t).delay ≤ cfg.maxDelay)
+example (cfg : Config) (hc : RuntimeConfig cfg) (xs : Nat → Input Nat)
+    (limit : ∀ t, (xs t).delay ≤ cfg.maxDelay)
     (t : Nat) : (run cfg 0 xs t).wrAddr ≠ (run cfg 0 xs t).rdAddr :=
-  advertised_collision_free cfg 0 xs limit t
+  advertised_collision_free cfg hc 0 xs limit t
 
 end CasperLean.DelayBramProgDp.Client

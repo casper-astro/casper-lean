@@ -208,8 +208,8 @@ theorem dp_state_contract (c : RuntimeConfig) (zero : α) (seed : Seed α)
     CasperLean.DelayBramProgDp.run_registers _ _ _ _⟩
 
 theorem lane_address_bounded (c : RuntimeConfig) (s : ControlState) (lane : Nat) :
-    laneAddress c s lane < addressDepth c := by
-  have hd : 0 < addressDepth c := Nat.pow_pos (by decide)
+    laneAddress c s lane < depth c := by
+  have hd : 0 < depth c := Nat.pow_pos (by decide)
   unfold laneAddress quotient
   split <;> exact Nat.mod_lt _ hd
 
@@ -218,11 +218,11 @@ theorem selector_bounded (c : RuntimeConfig) (s : ControlState) :
 
 /-- Both slices are taken from this edge's effective word, even on retuning. -/
 theorem current_lane_address (c : RuntimeConfig) (s : ControlState) (j : Nat) :
-    let word := if c.singlePort then s.adder else s.delayReg
+    let word := if c.singlePort then s.adder else min s.delayReg (cap c)
     laneAddress c s j =
-      if j = 0 then (word / lanes c) % addressDepth c else
-        ((word / lanes c) % addressDepth c +
-          if lanes c - 1 - j < word % lanes c then 1 else 0) % addressDepth c := by
+      if j = 0 then (word / lanes c) % depth c else
+        ((word / lanes c) % depth c +
+          if lanes c - 1 - j < word % lanes c then 1 else 0) % depth c := by
   by_cases h : j = 0
   · simp [laneAddress, h, quotient, effective]
   · simp [laneAddress, h, carryBit, show 0 < j by omega, quotient, remainder, effective]
@@ -291,49 +291,65 @@ theorem frame_decomposition (c : RuntimeConfig) (d j : Nat) (hj : j < lanes c) :
       Nat.mod_eq_of_lt (show lanes c - 1 - (j + d % lanes c) + d % lanes c < lanes c by omega)]
     omega
 
-theorem dual_address_exact (c : RuntimeConfig) (hc : SourceLegal c) (dp : c.singlePort = false)
-    (seed : ControlState) (xs : Nat → Input α) (t d j : Nat) (hj : j < lanes c)
-    (cmd : registerSpec seed xs t = d) (hd : d ≤ lanes c * depth c) :
+theorem dual_clipped_exact (c : RuntimeConfig) (hc : SourceLegal c) (dp : c.singlePort = false)
+    (seed : ControlState) (xs : Nat → Input α) (t j : Nat) (hj : j < lanes c) :
+    let d := min (registerSpec seed xs t) (cap c)
     addressSpec c seed xs t j = frameDelay c d j ∧
     frameDelay c d j + 1 < (dpConfig c).depth := by
+  intro d
+  have hd : d ≤ (depth c - 2) * lanes c := by
+    have hmin : d ≤ cap c := Nat.min_le_right _ _
+    simpa [cap, dp] using hmin
   have h := (frame_decomposition c d j hj).2.1
-  have hb : frameDelay c d j ≤ depth c := by
-    apply Nat.le_of_not_gt
-    intro gt
-    have hm := Nat.mul_le_mul_left (lanes c) gt
-    rw [Nat.mul_succ] at hm
+  have h2 : 2 ≤ depth c := by
+    unfold depth
+    have := Nat.one_lt_pow (Nat.ne_of_gt hc.2.2.1) (by decide : 1 < 2)
     omega
-  have h2 : 1 < depth c := Nat.one_lt_pow (Nat.ne_of_gt hc.2.2.1) (by decide)
-  have hsize : addressDepth c = depth c * 2 := by
-    simp [addressDepth, addressBits, depth, dp, Nat.pow_succ]
+  have hb : frameDelay c d j + 1 < depth c := by
+    apply Nat.lt_of_not_ge
+    intro ge
+    have hge : depth c - 1 ≤ frameDelay c d j := by omega
+    have hm := Nat.mul_le_mul_left (lanes c) hge
+    have hrhs : lanes c * (depth c - 1) = (depth c - 2) * lanes c + lanes c := by
+      have hsplit : depth c - 1 = (depth c - 2) + 1 := by omega
+      rw [hsplit, Nat.mul_add, Nat.mul_one, Nat.mul_comm]
+    omega
   have hp : 0 < lanes c := by omega
   have hr := Nat.mod_lt d hp
-  have hq : d / lanes c < addressDepth c := by unfold frameDelay at hb; omega
+  have hq : d / lanes c < depth c := by unfold frameDelay at hb; omega
   have hcarry : (0 < j ∧ lanes c - 1 - j < d % lanes c) ↔ lanes c ≤ j + d % lanes c := by omega
   refine ⟨?_, ?_⟩
   · simp only [addressSpec, quotientSpec, carrySpec, remainderSpec, effectiveSpec,
-      dp, Bool.false_eq_true, ↓reduceIte, cmd, Nat.mod_eq_of_lt hq, hcarry, decide_eq_true_eq]
+      dp, Bool.false_eq_true, ↓reduceIte, show min (registerSpec seed xs t) (cap c) = d from rfl,
+      Nat.mod_eq_of_lt hq, hcarry, decide_eq_true_eq]
     split
     · rename_i hj0
       unfold frameDelay
       rw [ite_eq_right (by omega), Nat.add_zero]
-    · exact Nat.mod_eq_of_lt (show frameDelay c d j < addressDepth c by omega)
-  · have : (dpConfig c).depth = addressDepth c := by
-      simp [dpConfig, CasperLean.DelayBramProgDp.Config.depth, addressDepth, addressBits, dp]
-    omega
+    · exact Nat.mod_eq_of_lt (show frameDelay c d j < depth c by omega)
+  · simpa [dpConfig, CasperLean.DelayBramProgDp.Config.depth, depth] using hb
+
+theorem dual_address_exact (c : RuntimeConfig) (hc : SourceLegal c) (dp : c.singlePort = false)
+    (seed : ControlState) (xs : Nat → Input α) (t d j : Nat) (hj : j < lanes c)
+    (cmd : registerSpec seed xs t = d) (hd : d ≤ cap c) :
+    addressSpec c seed xs t j = frameDelay c d j ∧
+    frameDelay c d j + 1 < (dpConfig c).depth := by
+  have hclip := dual_clipped_exact c hc dp seed xs t j hj
+  have hmin : min (registerSpec seed xs t) (cap c) = d := by rw [cmd]; exact Nat.min_eq_left hd
+  simpa only [hmin] using hclip
 
 /-- All bank addresses are separated at startup and on every subsequent
-clock, even when the registered delay changes between consecutive requests. -/
+clock for *arbitrary* runtime delay words (combinational clipping bounds
+every dual-port request to `<= (2^ramBits - 2)*N` without doubling BRAM). -/
 theorem dual_banks_collision_free (c : RuntimeConfig) (hc : SourceLegal c)
     (dp : c.singlePort = false) (zero : α) (seed : Seed α) (xs : Nat → Input α)
-    (limit : ∀ t, registerSpec seed.control xs t ≤ lanes c * depth c)
     (j t : Nat) (hj : j < lanes c) :
     let state := CasperLean.DelayBramProgDp.run (dpConfig c) (initialSample zero)
       (dpInputSpec c seed xs j) t
     state.wrAddr ≠ state.rdAddr := by
-  apply CasperLean.DelayBramProgDp.addresses_distinct
+  apply CasperLean.DelayBramProgDp.addresses_distinct (dpConfig c) hc.2.2.1
   intro u
-  obtain ⟨ha, hm⟩ := dual_address_exact c hc dp seed.control xs u _ j hj rfl (limit u)
+  obtain ⟨ha, hm⟩ := dual_clipped_exact c hc dp seed.control xs u j hj
   simp only [dpInputSpec, ha]
   exact hm
 
@@ -366,7 +382,7 @@ The serialized index equality includes the carry across frame boundaries. -/
 theorem dual_coherent_delivery (c : RuntimeConfig) (hc : SourceLegal c)
     (dp : c.singlePort = false) (zero : α) (seed : Seed α) (xs : Nat → Input α)
     (event request bankTime d j : Nat) (hj : j < lanes c)
-    (cmd : registerSpec seed.control xs request = d) (hd : d ≤ lanes c * depth c)
+    (cmd : registerSpec seed.control xs request = d) (hd : d ≤ cap c)
     (accepted : (!c.async || (xs event).enable) = true)
     (service : CasperLean.DelayBramProgDp.sampleClock (dpConfig c)
       (dpInputSpec c seed xs j) bankTime (c.bramLatency + 1) = some request)
@@ -378,6 +394,7 @@ theorem dual_coherent_delivery (c : RuntimeConfig) (hc : SourceLegal c)
      lanes c * count request + destination c d j = lanes c * count event + j + d) := by
   obtain ⟨hout, he, hrev⟩ := frame_decomposition c d j hj
   obtain ⟨ha, hm⟩ := dual_address_exact c hc dp seed.control xs request d j hj cmd hd
+  have hmin : min d (cap c) = d := Nat.min_eq_left hd
   dsimp only at rank
   refine ⟨?_, ?_⟩
   · have hs := enabled_history_sample c seed xs seed.control.selectorPipe
@@ -385,7 +402,7 @@ theorem dual_coherent_delivery (c : RuntimeConfig) (hc : SourceLegal c)
     have hsel : Casper.Blocks.BarrelSwitcher.selectorField (barrelConfig c)
         (barrelInputSpec c zero seed xs bankTime).sel = d % lanes c := by
       simp only [barrelInputSpec, selectorLatency, dp, Bool.false_eq_true, ↓reduceIte,
-        Nat.add_sub_cancel, hs, remainderSpec, effectiveSpec, cmd]
+        Nat.add_sub_cancel, hs, remainderSpec, effectiveSpec, cmd, hmin]
       simp [Casper.Blocks.BarrelSwitcher.selectorField, Casper.Blocks.BarrelSwitcher.topField,
         barrelConfig, lanes]
     rw [data_after_barrel _ _ _ _ _ _ (by omega) hout, Nat.add_sub_cancel, hsel, hrev]
@@ -628,7 +645,7 @@ variable (c : RuntimeConfig) (ty : Casper.HW.Ty)
 def outputs : Ports := join (bus (Fin (lanes c)) ty) (bus (Fin c.async.toNat) flagTy)
 
 def inputs : Ports :=
-  join (single (unsignedTy (c.n + addressBits c))) (join (single flagTy) (outputs c ty))
+  join (single (unsignedTy (c.n + c.ramBits))) (join (single flagTy) (outputs c ty))
 
 def encode (x : Stream (inputs c ty)) (t : Nat) : Input (BitVec ty.w) :=
   { delay := ((x t).data (.inl ())).toNat
